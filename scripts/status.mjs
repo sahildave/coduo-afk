@@ -93,7 +93,7 @@ export const routingLines = (state) => {
  */
 export const gateRerunLines = (state, limit = 5) =>
   (state?.gateReruns ?? []).slice(-limit).map((rerun) => {
-    const where = rerun.kind === 'baseline' ? 'baseline' : `post-merge #${rerun.taskId}`;
+    const where = rerun.kind === 'baseline' ? 'baseline' : rerun.kind === 'fix' ? 'closeout' : `post-merge #${rerun.taskId}`;
     const outcome = rerun.passed === true ? 'passed on rerun' : rerun.passed === false ? 'red again' : 'rerunning';
     return `gate rerun · ${where} · \`${rerun.command}\` exited ${rerun.firstExitCode ?? '?'} · ${rerun.classification ?? 'unread'} (${rerun.confidence ?? '?'}) · ${outcome}${rerun.evidence?.length ? ` — ${rerun.evidence.join('; ')}` : ''}`;
   });

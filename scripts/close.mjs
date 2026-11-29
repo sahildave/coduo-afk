@@ -47,7 +47,7 @@ const loadEpicDefault = async ({ repo, number, config }) => {
  * prompt says the runner ran them and the verifier must not. Never throws: a
  * gate that could not run is an `unavailable` record the prompt says so about.
  */
-const gateDefault = async ({ root, config, number }) => {
+const gateDefault = async ({ root, config, number, state = null, saveState = () => {} }) => {
   try {
     const { runCloseoutGate } = await import("./fixer.mjs");
     const { runBaselineChecks, DEFAULT_BASELINE_TIMEOUT_MS } = await import("./auto.mjs");
@@ -57,6 +57,8 @@ const gateDefault = async ({ root, config, number }) => {
       epicId: number,
       headBefore: headSha(root),
       force: true,
+      state,
+      saveState,
       runChecks: ({ commands, cwd }) => runBaselineChecks({
         commands,
         cwd,
@@ -84,7 +86,7 @@ const reviewOnly = async ({ root, state, config, dag, epicBody, epicBase, number
   close.redos.push({ verifier: close.verifier ?? null, fixer: close.fixer ?? null, fixGate: close.fixGate ?? null, reports, supersededAt: stamp, reviewOnly: true });
   const statePath = resolve(root, ".afk", "state.json");
   atomicWrite(statePath, `${JSON.stringify(state, null, 2)}\n`);
-  const gate = await runGate({ root, config, number });
+  const gate = await runGate({ root, config, number, state, saveState: () => atomicWrite(statePath, `${JSON.stringify(state, null, 2)}\n`) });
   close.fixGate = gate;
   atomicWrite(statePath, `${JSON.stringify(state, null, 2)}\n`);
   const report = await verify({ root, config, dag, epicBody, branch: dag.branch ?? null, baseBranch: epicBase, outstanding: [], gate, reuse: true });

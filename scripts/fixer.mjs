@@ -28,6 +28,7 @@ import { reportText } from "./agent-stats.mjs";
 import { modelCheck } from "./model-check.mjs";
 import { recordGate } from "./measure.mjs";
 import { withGateLock } from "./gate-lock.mjs";
+import { classifyGateFailure, earnsGateRerun, recordGateRerun } from "./supervisor.mjs";
 import { roleAgent, roleFor, rolePrompt, settingsArg } from "./roles.mjs";
 import { lastJsonBlock, readVerifierReport, verifierReportCounts } from "./verifier.mjs";
 import { gitMetadataDirs, taskBranch } from "./worktree.mjs";
@@ -1108,6 +1109,12 @@ export const readCloseoutGate = (root, epicId) => {
   }
 };
 
+const readGateFailure = (outcome, changedFiles) => classifyGateFailure({
+  output: `${outcome.result?.stdout ?? ""}${outcome.result?.stderr ?? ""}`,
+  timedOut: outcome.result?.timedOut === true,
+  changedFiles: changedFiles(),
+});
+
 /**
  * Re-run the project's check chain over whatever the fix pass committed.
  *
@@ -1154,6 +1161,12 @@ export const runCloseoutGate = async ({
   // gate, whose record the verifier cites instead of re-running the checks.
   force = false,
   say = console.log,
+  // (#77) Where a rerun is recorded (`state.gateReruns`) and how it is saved;
+  // null state records the rerun on the gate record only.
+  state = null,
+  saveState = () => {},
+  // The epic's diff, read only when a command goes red (`classifyGateFailure`).
+  changedFiles = () => null,
 }) => {
   const id = normalizeId(epicId ?? null);
   const head = headSha(root);
@@ -1194,6 +1207,10 @@ export const runCloseoutGate = async ({
     // assertion that does not exist.
     timedOut: false,
     output: null,
+    // (#77) `classifyGateFailure`'s reading of the red that stands, and the one
+    // rerun it earned (the `state.gateReruns` entry), or null.
+    failureReading: null,
+    rerun: null,
     problem: null,
   };
   if (headBefore && head && (force || head !== headBefore || tipUngated)) {
@@ -1209,8 +1226,45 @@ export const runCloseoutGate = async ({
       try {
         // (#178) A full gate: it waits for the machine-wide gate lock, and the
         // chain's own time bounds start once it holds it.
-        const outcome = await withGateLock({ root, config, epic: id, kind: "fix", say },
-          ({ lockWaitS }) => recordGate({ root, kind: "fix", commands, lockWaitS }, () => runChecks({ commands, cwd: root })));
+        const outcome = await withGateLock({ root, config, epic: id, kind: "fix", say }, async ({ lockWaitS }) => {
+          const first = await recordGate({ root, kind: "fix", commands, lockWaitS }, () => runChecks({ commands, cwd: root }));
+          if (first.ok) return first;
+          record.failureReading = readGateFailure(first, changedFiles);
+          if (!earnsGateRerun(record.failureReading) || !commands.includes(first.command)) return first;
+          // (#77) The baseline's rerun (#179), for the red command alone: the
+          // commands before it passed on this tree, and the ones after it never
+          // ran, so they run now for the first time. Still under this lock.
+          // FAIL DIRECTION: closed, as #179's — the green counts only when the
+          // rerun passes on the same head, and at most one rerun per gate.
+          const after = commands.slice(commands.indexOf(first.command) + 1);
+          record.rerun = {
+            kind: "fix", at: new Date().toISOString(), headSha: head, command: first.command,
+            firstExitCode: first.result?.status ?? null, ...record.failureReading, passed: null,
+          };
+          if (state) {
+            recordGateRerun(state, record.rerun);
+            saveState(state);
+          }
+          say(`AUTO: closeout fix gate check failed on the environment, not the code — ${record.failureReading.evidence.join("; ")}. Rerunning \`${first.command}\` once on the same tree.`);
+          let again = await recordGate({ root, kind: "fix", commands: [first.command, ...after] },
+            () => runChecks({ commands: [first.command, ...after], cwd: root }));
+          // The runner stops at the first red and names it, so a red on a later
+          // command means the rerun command itself went green.
+          record.rerun.passed = again.ok || (again.command != null && again.command !== first.command);
+          if (again.ok && headSha(root) !== head) {
+            again = {
+              ok: false,
+              command: "(closeout rerun)",
+              result: { stdout: "", stderr: `the head moved from ${head} to ${headSha(root)} during the rerun; its green is not this tree's.` },
+            };
+          }
+          record.failureReading = again.ok ? null : readGateFailure(again, changedFiles);
+          if (state) saveState(state);
+          say(again.ok
+            ? "AUTO: closeout fix gate rerun passed on the same tree."
+            : `AUTO: closeout fix gate failed again on the same tree at \`${again.command}\`.`);
+          return again;
+        });
         // The chain as it was asked for, in order — never a per-command exit code
         // reconstructed here. The runner stops at the first failure and reports
         // only that one, and inventing zeroes for the rest would say a check ran
