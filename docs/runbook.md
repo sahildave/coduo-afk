@@ -711,7 +711,11 @@ quiet host first. The runner ran the whole baseline once more, through the gate
 lock like any gate, on the same tree. `passed on rerun` means the run went on;
 `red again` means it halted as before. A post-merge check that failed and was
 re-run (#176) is listed the same way, as `post-merge #<task>`, with the reading
-of its first red. `.afk/state.json` holds the entries under `gateReruns`.
+of its first red. A closeout gate's red is read the same way (#77) and listed
+as `closeout`: only the red command reruns, still holding the gate lock, and
+the commands after it then run for the first time. A green rerun does not
+excuse a later command that fails, and the gate record (`gate.json`) carries
+the rerun as `rerun`. `.afk/state.json` holds the entries under `gateReruns`.
 
 A red with no such line (`unclear`), or with a broken assertion or compile error
 (`ticket`), halts with no rerun. A command killed at its own time bound is never

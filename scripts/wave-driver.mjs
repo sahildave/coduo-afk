@@ -14,6 +14,11 @@
 // wave boundary, because `.afk/` is archived wholesale at each one. Everything
 // below reads it and nothing below writes it.
 
+// (#77) A green that took one rerun is not "all exited 0" on the first try.
+const allPassed = (gate) => (gate.rerun?.passed
+  ? `all exited 0, \`${gate.rerun.command}\` on one rerun after a red read as the environment (${(gate.rerun.evidence ?? []).join("; ")})`
+  : "all exited 0");
+
 /**
  * One sentence, rendered by both the orchestrator log (auto.mjs imports it from
  * here) and the digest below. `fixerStateRecord`'s comment is the reason it is
@@ -42,13 +47,13 @@ export const renderCloseoutGateLine = (gate) => {
   // than the full chain, so this was the epic's only full gate after the baseline.
   const tipOnly = Boolean(gate.fixSha && gate.fixSha === gate.headBefore);
   if (tipOnly && gate.status === "passed") {
-    return `closeout tip ${at} gated: **yes** — no fix commit; the full chain (${count} check(s)) ran over the tip before the closeout review; all exited 0.`;
+    return `closeout tip ${at} gated: **yes** — no fix commit; the full chain (${count} check(s)) ran over the tip before the closeout review; ${allPassed(gate)}.`;
   }
   if (tipOnly && gate.status === "failed") {
     return `closeout tip ${at} gated: **yes**, and it ${gate.timedOut ? "TIMED OUT" : "FAILED"} — \`${gate.failingCommand}\` ${gate.timedOut ? "was killed at the bound" : `exited ${gate.failingCode ?? "non-zero"}`}. The epic's outcome is unchanged.`;
   }
   if (gate.status === "passed") {
-    return `closeout fix ${at} gated: **yes** — ${count} check(s) re-run over it after the gates had passed below it; all exited 0.`;
+    return `closeout fix ${at} gated: **yes** — ${count} check(s) re-run over it after the gates had passed below it; ${allPassed(gate)}.`;
   }
   if (gate.status === "failed") {
     // A BOUND FIRING IS NOT A RED CHECK, and saying so is the whole of ccae24b:

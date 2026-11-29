@@ -13,7 +13,9 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runAuto } from "./auto.mjs";
+import { runAuto, runBaselineChecks } from "./auto.mjs";
+import { runCloseoutGate } from "./fixer.mjs";
+import { renderCloseoutGateLine } from "./wave-driver.mjs";
 import { applyPrDelivery, persistPrDelivery } from "./pr.mjs";
 import { freePort } from "./free-port.mjs";
 import { readConfig, writeConfig } from "./test-helpers.mjs";
@@ -330,6 +332,143 @@ test("a baseline timeout in a test outside the epic's diff reruns once (#223)", 
     assert.equal(code, 0, fx.log());
     assert.equal(fx.runs(), 2);
     assert.equal(fx.state().gateReruns[0].classification, "environment");
+  } finally {
+    fx.cleanup();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// The closeout gate (#77)
+// ---------------------------------------------------------------------------
+
+/**
+ * A repo with a fix commit on top, and a closeout chain of `first` (red with
+ * `failOutput` on its first `failRuns` runs), `second` (red with
+ * `laterFailOutput` when given) and `third`. Each script appends its name to a
+ * log outside the repo, so the assertions read runs that really happened. The
+ * gate lock lives in a temp dir, and each run notes whether it was held then.
+ */
+const closeoutWith = ({ failRuns, failOutput, laterFailOutput = null }) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "afk-closeout-rerun-")));
+  const scratch = realpathSync(mkdtempSync(join(tmpdir(), "afk-closeout-rerun-count-")));
+  const ran = join(scratch, "ran");
+  const lockDir = join(scratch, "lock");
+  const script = (name, body) => {
+    const path = join(scratch, `${name}.sh`);
+    writeFileSync(path, ["#!/bin/sh", `echo ${name} >> ${ran}`, ...body, "exit 0", ""].join("\n"));
+    chmodSync(path, 0o755);
+    return path;
+  };
+  const first = script("first", [
+    `if [ $(grep -c first ${ran}) -le ${failRuns} ]; then echo ${JSON.stringify(failOutput)} >&2; exit 1; fi`,
+  ]);
+  const second = script("second", laterFailOutput ? [`echo ${JSON.stringify(laterFailOutput)}`, "exit 1"] : []);
+  const third = script("third", []);
+  const git = (...args) => spawnSync("git", ["-c", "user.email=t@t.t", "-c", "user.name=t", ...args], { cwd: root, encoding: "utf8" });
+  git("init", "-q", "-b", "main");
+  writeFileSync(join(root, ".gitignore"), ".afk/\n");
+  git("add", ".");
+  git("commit", "-qm", "base");
+  const headBefore = git("rev-parse", "HEAD").stdout.trim();
+  writeFileSync(join(root, "fix.txt"), "fixed\n");
+  git("add", ".");
+  git("commit", "-qm", "fix: closeout findings");
+  const lockHeld = [];
+  const state = {};
+  const gate = async () => {
+    const previous = process.env.AFK_GATE_LOCK_DIR;
+    process.env.AFK_GATE_LOCK_DIR = lockDir;
+    try {
+      return await runCloseoutGate({
+        root, config: { baselineChecks: [first, second, third] }, epicId: "77", headBefore, state, say: () => {},
+        runChecks: (args) => {
+          lockHeld.push(existsSync(join(lockDir, "gate.lock")));
+          return runBaselineChecks({ ...args, say: () => {} });
+        },
+      });
+    } finally {
+      if (previous === undefined) delete process.env.AFK_GATE_LOCK_DIR;
+      else process.env.AFK_GATE_LOCK_DIR = previous;
+    }
+  };
+  return {
+    gate, state, lockHeld, first, second, third,
+    ran: () => (existsSync(ran) ? readFileSync(ran, "utf8").split("\n").filter(Boolean) : []),
+    head: () => git("rev-parse", "HEAD").stdout.trim(),
+    cleanup: () => { rmSync(root, { recursive: true, force: true }); rmSync(scratch, { recursive: true, force: true }); },
+  };
+};
+
+test("an environment-classed red closeout gate reruns that command once under the same lock, then runs the rest (#77)", async () => {
+  const fx = closeoutWith({ failRuns: 1, failOutput: PORT_HELD });
+  try {
+    const record = await fx.gate();
+    assert.equal(record.status, "passed", JSON.stringify(record));
+    assert.equal(record.failingCommand, null);
+    assert.deepEqual(fx.ran(), ["first", "first", "second", "third"],
+      "the red command ran once more, and the commands after it ran once each");
+    assert.ok(fx.lockHeld.length > 1 && fx.lockHeld.every(Boolean), "every run held the gate lock");
+    const [rerun, ...more] = fx.state.gateReruns ?? [];
+    assert.equal(more.length, 0);
+    assert.equal(rerun.kind, "fix");
+    assert.equal(rerun.command, fx.first);
+    assert.equal(rerun.headSha, fx.head());
+    assert.equal(rerun.firstExitCode, 1);
+    assert.equal(rerun.classification, "environment");
+    assert.equal(rerun.confidence, "high");
+    assert.match(rerun.evidence.join("\n"), /EADDRINUSE: address already in use :::5173/, "the quoted line");
+    assert.equal(rerun.passed, true);
+    assert.deepEqual(record.rerun, rerun, "the gate record carries the rerun too, for a reader of gate.json");
+    assert.match(gateRerunLines(fx.state)[0], /gate rerun · closeout · .* environment \(high\) · passed on rerun/);
+    assert.match(renderCloseoutGateLine(record), /all exited 0, `[^`]*first\.sh` on one rerun after a red read as the environment \(a port was already held/);
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test("a red closeout gate whose failure earns no rerun is recorded failed as today (#77)", async () => {
+  const fx = closeoutWith({ failRuns: 99, failOutput: "not ok 3 - adds two numbers" });
+  try {
+    const record = await fx.gate();
+    assert.equal(record.status, "failed");
+    assert.equal(record.failingCommand, fx.first);
+    assert.equal(record.failingCode, 1);
+    assert.match(record.output, /not ok 3/);
+    assert.deepEqual(fx.ran(), ["first"], "no rerun, and the chain stopped at the red command");
+    assert.equal(fx.state.gateReruns, undefined);
+    assert.equal(record.rerun, null);
+    assert.equal(record.failureReading?.classification, "unclear", "the reading is kept on the record");
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test("a closeout rerun that passes does not excuse a later command that fails (#77)", async () => {
+  const fx = closeoutWith({ failRuns: 1, failOutput: PORT_HELD, laterFailOutput: "AssertionError: expected 1 to equal 2" });
+  try {
+    const record = await fx.gate();
+    assert.equal(record.status, "failed");
+    assert.equal(record.failingCommand, fx.second, "the red is the later command's, not the rerun one's");
+    assert.match(record.output, /AssertionError/);
+    assert.deepEqual(fx.ran(), ["first", "first", "second"], "one rerun per gate; the red after it is not rerun");
+    assert.equal(fx.state.gateReruns?.length, 1);
+    assert.equal(fx.state.gateReruns[0].passed, true, "the rerun itself did pass");
+    assert.equal(record.failureReading?.classification, "ticket");
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test("a closeout rerun that fails again records the second red, with the first's reading on the rerun (#77)", async () => {
+  const fx = closeoutWith({ failRuns: 2, failOutput: PORT_HELD });
+  try {
+    const record = await fx.gate();
+    assert.equal(record.status, "failed");
+    assert.equal(record.failingCommand, fx.first);
+    assert.deepEqual(fx.ran(), ["first", "first"]);
+    assert.equal(fx.state.gateReruns?.[0]?.passed, false);
+    assert.equal(fx.state.gateReruns[0].classification, "environment");
+    assert.match(gateRerunLines(fx.state)[0], /closeout .* red again/);
   } finally {
     fx.cleanup();
   }

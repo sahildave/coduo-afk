@@ -104,7 +104,7 @@ import { ARTEFACT_PREFIXES } from "./sweep.mjs";
 import { appendCloseRow, appendLaunchRow, recordGate } from "./measure.mjs";
 import { GATE_HEARTBEAT_MS, gateWaitPath, quietHostLoad, readGateHolder, waitForQuietHost, withGateLock } from "./gate-lock.mjs";
 import { restoreMain, runIntegration } from "./integrate.mjs";
-import { classifyGateFailure, earnsGateRerun } from "./supervisor.mjs";
+import { classifyGateFailure, earnsGateRerun, recordGateRerun } from "./supervisor.mjs";
 import { infisicalBlocker, infisicalSessionMissing, usesInfisicalRun } from "./infisical.mjs";
 import { modelSwitchLine } from "./model-check.mjs";
 import { quotaExhaustedUntil } from "./agent-stats.mjs";
@@ -651,17 +651,6 @@ export const appendSupervisorObservation = (existing, record, cap = SUPERVISOR_L
   const list = [...prior, record];
   const dropped = Math.max(0, list.length - Math.max(1, cap));
   return { list: dropped ? list.slice(dropped) : list, dropped };
-};
-
-/**
- * (#179) Append one gate rerun to `state.gateReruns`, keeping the newest
- * `GATE_RERUNS_MAX`. One entry per rerun: at most one per start for the
- * baseline, one per failed post-merge check otherwise.
- */
-export const GATE_RERUNS_MAX = 20;
-export const recordGateRerun = (state, entry) => {
-  state.gateReruns = [...(state.gateReruns ?? []), entry].slice(-GATE_RERUNS_MAX);
-  return entry;
 };
 
 /**
@@ -3863,6 +3852,9 @@ export const runAuto = async ({
         headBefore,
         force,
         say,
+        state,
+        saveState,
+        changedFiles: () => epicChangedFiles(root, epicBase ?? "main"),
         // The same chain `integrate.mjs` re-runs after a merge, and the same one
         // the run's own baseline ran: `baselineChecks ?? defaultChecks`.
         runChecks: ({ commands, cwd }) => runBaselineChecks({
