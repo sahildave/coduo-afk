@@ -3908,9 +3908,10 @@ export const runAuto = async ({
   /**
    * The run's reflection, written into the RUNNER's repository.
    *
-   * Last on this path, and after the fix pass, because it reads that pass's
-   * report as evidence. Never throws, and never blocks the close: a run whose
-   * reflection failed is a run that happened, with a document missing.
+   * Last on this path, after the fix pass and the epic-issue posts, because
+   * it reads that pass's report, and whether those posts landed, as evidence.
+   * Never throws, and never blocks the close: a run whose reflection failed
+   * is a run that happened, with a document missing.
    *
    * It writes no commit anywhere. The file lands in a different repository from
    * the one this run touched, and the operator commits it.
@@ -4430,13 +4431,29 @@ export const runAuto = async ({
     // anything written there is overwritten without trace. Five reflections
     // reached that conclusion separately before it was ever written down.
     await postRunAccount({ markdown, fixReport });
-    // Second comment, not appended to the first. The account above is about the
-    // CODE and is read before merging; this is about the RUN and is read when
-    // the same thing goes wrong again. One comment carrying both would be
+    // The issue posts come BEFORE the reflection, because the reflector reads a
+    // copy of state.json and would otherwise see both posts as never made (#57).
+    // Fails open: a post that fails or throws records its error in state, so
+    // the reflection is still written and reads the failure rather than a
+    // post. The re-entry path above retries either.
+    try {
+      postCloseoutToIssue(markdown);
+    } catch (error) {
+      close.closeout.issueCommentError = error.message.slice(0, 400);
+      say(`AUTO: could not post the closeout to the epic issue (${error.message}); it is at ${close.closeout.path}.`);
+    }
+    try {
+      postMinorsToIssue();
+    } catch (error) {
+      if (close.minorsComment) close.minorsComment = { ...close.minorsComment, error: error.message.slice(0, 400) };
+      say(`AUTO: could not post the minor findings to the epic issue (${error.message}); they are retried on the next run.`);
+    }
+    saveState(state);
+    // Second PR comment, not appended to the first. The account above is about
+    // the CODE and is read before merging; this is about the RUN and is read
+    // when the same thing goes wrong again. One comment carrying both would be
     // scrolled past by whichever reader came for the other half.
     await postReflection(await runCloseoutReflection(outcome));
-    postCloseoutToIssue(markdown);
-    postMinorsToIssue();
     saveState(state);
     // Last, after every step that could still want a pane.
     await reapIntegratorPane();
