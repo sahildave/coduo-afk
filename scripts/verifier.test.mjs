@@ -1070,6 +1070,24 @@ test("a review answered on another model records the switch on its report", asyn
   rmSync(root, { recursive: true, force: true });
 });
 
+test("--reuse re-reviews a report that still scores a gate: after task's criteria (#78 review)", async () => {
+  const root = workspace();
+  let spawned = 0;
+  const runAgent = fakeAgent(() => {
+    spawned += 1;
+    return streamWith(agentText());
+  });
+  // Written before #78: task 256's criteria were scored like a built task's.
+  await runVerifier({ root, config: {}, dag: DAG, runAgent });
+  assert.ok(readVerifierReport(root, "255").criteria.some((entry) => entry.id === "256.1"));
+  const gated = { ...DAG, tasks: DAG.tasks.map((task) => (task.id === "256" ? { ...task, gateAfter: true } : task)) };
+  const report = await runVerifier({ root, config: {}, dag: gated, reuse: true, runAgent });
+  assert.equal(spawned, 2, "the stale report was not reused");
+  assert.notEqual(report.reused, true);
+  assert.ok(!report.criteria.some((entry) => entry.taskId === "256"), "the gate's criteria are out of the new review");
+  rmSync(root, { recursive: true, force: true });
+});
+
 test("the report survives a restart, and --reuse costs no second review", async () => {
   const root = workspace();
   let spawned = 0;

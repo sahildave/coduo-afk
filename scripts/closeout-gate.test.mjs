@@ -345,7 +345,7 @@ const verifierReport = (over = {}) => ({
  * merely being recorded as having, and the fixer's agent is injected so the
  * pass leaves a real commit.
  */
-const closedEpic = async ({ mustFix, commit, before = null, fixAgent = null, config = {} }) => {
+const closedEpic = async ({ mustFix, commit, before = null, fixAgent = null, config = {}, baselineCheck = null }) => {
   const repo = realpathSync(mkdtempSync(join(tmpdir(), "afk-gate-close-")));
   const marker = join(repo, "..", `${repo.split("/").pop()}-gates.txt`);
   const git = (...args) => spawnSync("git", args, { cwd: repo, encoding: "utf8" });
@@ -357,7 +357,7 @@ const closedEpic = async ({ mustFix, commit, before = null, fixAgent = null, con
   writeConfig(repo, {
     maxParallel: 1,
     defaultChecks: ["true"],
-    baselineChecks: [`git rev-parse HEAD >> '${marker}'`],
+    baselineChecks: [baselineCheck ? baselineCheck(marker) : `git rev-parse HEAD >> '${marker}'`],
     ...config,
   });
   writeFileSync(join(repo, "docs", "progress.md"), "# Progress\n");
@@ -519,6 +519,27 @@ test("a closeout that commits nothing pays for no chain run after the pre-review
   assert.equal(gate.status, "passed");
   assert.equal(gate.fixSha, run.head);
   assert.equal(run.gateHeads.length, 2, "the run's baseline and the gate before the review, nothing after the fixer");
+});
+
+test("runAuto's closeout gate records an environment rerun in state.gateReruns (#77 review)", async (t) => {
+  // The run's baseline is run 1; the gate before the review is run 2, and goes
+  // red on a held port; its rerun is run 3. The rerun only reaches state when
+  // runAuto hands the gate its state and saver.
+  const run = await closedEpic({
+    mustFix: [],
+    commit: false,
+    baselineCheck: (marker) => `n=$(cat '${marker}' 2>/dev/null | wc -l); git rev-parse HEAD >> '${marker}'; `
+      + `if [ "$n" -eq 1 ]; then echo 'Error: listen EADDRINUSE: address already in use :::5173' >&2; exit 1; fi`,
+  });
+  t.after(run.cleanup);
+
+  assert.equal(run.gateHeads.length, 3, "baseline, the red gate, then its one rerun");
+  const gate = run.state.epicClose.fixGate;
+  assert.equal(gate.status, "passed", JSON.stringify(gate));
+  const reruns = (run.state.gateReruns ?? []).filter((entry) => entry.kind === "fix");
+  assert.equal(reruns.length, 1, JSON.stringify(run.state.gateReruns));
+  assert.equal(reruns[0].classification, "environment");
+  assert.equal(reruns[0].passed, true);
 });
 
 // ---------------------------------------------------------------------------

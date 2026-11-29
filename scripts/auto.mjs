@@ -907,7 +907,10 @@ export const renderCloseout = (dag, state, report, fixReport) => {
         const accepted = close.acceptances?.[task.id];
         const delegated = state.delegations?.[task.id];
         // The criteria the closeout review left out (#78), as the human's checklist.
-        const checklist = gateChecklist({ tasks: [task] }).map((entry) => `  - [${accepted ? "x" : " "}] ${entry.text}`);
+        // Ticked only for a person's acceptance: a delegate accepts on a
+        // condition, which says nothing about each check being done.
+        const ticked = Boolean(accepted) && accepted.by !== "delegate";
+        const checklist = gateChecklist({ tasks: [task] }).map((entry) => `  - [${ticked ? "x" : " "}] ${entry.text}`);
         if (accepted) {
           const by = accepted.by === "delegate" ? ` by the delegate under "${accepted.condition}"` : "";
           return [`- ✅ ${task.id} accepted ${accepted.at}${by}${accepted.note ? ` — ${accepted.note}` : ""}`, ...checklist];

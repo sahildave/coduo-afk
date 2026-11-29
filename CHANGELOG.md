@@ -9,8 +9,10 @@
   review's met/unmet/unknown counts, its recommendation and the fixer's queue.
   The closeout lists them under the gate as the human's checklist, marked
   awaiting acceptance or accepted at a time; an unaccepted gate's line reads
-  "awaiting acceptance" instead of "was never accepted". A review reused at the
-  same head keeps its old counts until the next review. No config change.
+  "awaiting acceptance" instead of "was never accepted". A delegate's acceptance
+  leaves the boxes unticked. A saved review that still scores a gate's criteria
+  is not reused (`--reuse`, `afk close --redo`); it is reviewed again. No config
+  change.
 
 - **A red closeout gate is classified and, on an environment failure, rerun once (2026-11-29, #77).**
   `runCloseoutGate` now reads a red chain with `classifyGateFailure`, as the
@@ -23,14 +25,16 @@
   `gate.json` as `rerun`; `afk status` lists it as `gate rerun · closeout`. A
   green rerun does not excuse a later red, and counts only on the same head. A
   red that does not earn a rerun is recorded `failed` as before, now with
-  `failureReading`. No config change.
+  `failureReading`. `afk close --redo` reads the epic's diff too, so a timeout
+  in a test the epic touched is not rerun. The close row counts a passing
+  closeout rerun as a false red. No config change.
 
 - **A red builder attempt or a red baseline names what was red (2026-11-29, #79).**
   The builder's retry and give-up lines carry the first failing check and its
   exit code, e.g. `AUTO: builder 12 failed — check failed: swift test (exit 1);
   retrying with a fresh agent process.` A builder that failed without a red
   check gets no reason. The baseline's excerpt keeps `: error:` lines (swiftlint
-  serious violations, Swift compiler and XCTest failures) alongside TAP `not ok`
+  serious violations, Swift compiler and XCTest failures) after TAP `not ok`
   lines, still capped at 20 and printed before the 25-line tail.
   `afk orchestrator-lag` reads the longer retry line as a retry. No config change.
 

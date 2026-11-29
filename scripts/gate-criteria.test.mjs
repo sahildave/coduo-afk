@@ -81,4 +81,14 @@ test("#78: the closeout lists the gate's criteria under the gate with its accept
   ));
   assert.match(accepted, /✅ 3 accepted 2026-11-29T09:30:00.000Z/);
   assert.match(accepted, /\n {2}- \[x\] `afk epic 1 --accept=3` has run\n {2}- \[x\] the running app shows the new panel/);
+
+  // (#78 review) A delegate's acceptance is a condition met, not a person who did
+  // each check, so its boxes stay unticked.
+  const delegated = section(renderCloseout(
+    dag({ gateAfter: true }),
+    closed({ 3: { at: "2026-11-29T09:30:00.000Z", by: "delegate", condition: "CI green", note: null } }),
+    null,
+  ));
+  assert.match(delegated, /✅ 3 accepted 2026-11-29T09:30:00.000Z by the delegate under "CI green"/);
+  assert.match(delegated, /\n {2}- \[ \] `afk epic 1 --accept=3` has run\n {2}- \[ \] the running app shows the new panel/);
 });

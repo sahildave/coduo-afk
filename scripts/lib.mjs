@@ -1801,18 +1801,23 @@ export const builderFailureReason = (verification) => {
   return `${checkFailureReason(failed)}${exit}`;
 };
 
-const BASELINE_FAILURE_LINE = /^\s*not ok\b|: error:/;
+const TAP_FAILURE_LINE = /^\s*not ok\b/;
+const ERROR_LINE = /: error:/;
 const BASELINE_FAILURE_CAP = 20;
 const BASELINE_TAIL_LINES = 25;
 
 // What a red baseline prints: the lines that name a failure, then a blind tail.
 // A suite that fails one test of 73 buries the name far above its summary, which
 // a tail alone cannot show. TAP prints `not ok`; swiftlint's serious violations,
-// the Swift compiler and XCTest print `<path>:<line>: error:` (#79).
+// the Swift compiler and XCTest print `<path>:<line>: error:` (#79). `not ok`
+// lines come first, so a run of compiler errors cannot push a failing test's
+// name out of the cap.
 export const baselineExcerpt = (output) => {
   const lines = output ? output.trimEnd().split("\n") : [];
+  const tap = lines.filter((line) => TAP_FAILURE_LINE.test(line));
+  const errors = lines.filter((line) => !TAP_FAILURE_LINE.test(line) && ERROR_LINE.test(line));
   return {
-    failures: lines.filter((line) => BASELINE_FAILURE_LINE.test(line)).slice(0, BASELINE_FAILURE_CAP),
+    failures: [...tap, ...errors].slice(0, BASELINE_FAILURE_CAP),
     tail: lines.slice(-BASELINE_TAIL_LINES),
   };
 };

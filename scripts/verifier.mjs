@@ -1820,7 +1820,11 @@ export const runVerifier = async ({
     //     can have moved, so there is nothing to invalidate.
     // `reused` tells the caller no agent ran this time (the supervisor's cache
     // says the same), so nothing it recorded is announced again.
-    if (existing && (existing.head ?? null) === (head ?? null)) return { ...existing, reused: true };
+    // (#78) A report that still scores a `gate: after` task's criteria predates
+    // that rule, and reusing it would bring back the criteria-unmet it fixed.
+    const gateIds = new Set(gateChecklist(dag).map((entry) => entry.id));
+    const scoresGate = (existing?.criteria ?? []).some((entry) => gateIds.has(entry?.id));
+    if (existing && !scoresGate && (existing.head ?? null) === (head ?? null)) return { ...existing, reused: true };
   }
 
   const criteria = extractAcceptanceCriteria(dag, epicBody);

@@ -126,7 +126,7 @@ test("the baseline excerpt keeps a `: error:` line that sits above the tail (#79
   assert.equal(tail.at(-1), "Done linting! Found 41 violations, 1 serious in 41 files.");
 });
 
-test("the baseline excerpt keeps TAP `not ok` and `: error:` lines in output order, capped at 20 (#79)", () => {
+test("the baseline excerpt keeps TAP `not ok` lines, then `: error:` lines, capped at 20 (#79)", () => {
   const output = [
     "ok 1 - fine",
     "not ok 2 - broken",
@@ -138,6 +138,16 @@ test("the baseline excerpt keeps TAP `not ok` and `: error:` lines in output ord
   assert.equal(failures[0], "not ok 2 - broken");
   assert.match(failures[1], /XCTAssertEqual failed/);
   assert.deepEqual(lib.baselineExcerpt(""), { failures: [], tail: [] });
+});
+
+test("a run of `: error:` lines before the TAP section cannot crowd out its `not ok` line (#79 review)", () => {
+  const output = [
+    ...Array.from({ length: 25 }, (_, i) => `/w/a${i}.swift:1:1: error: cannot find 'x' in scope`),
+    "not ok 12 - checkout total",
+  ].join("\n");
+  const { failures } = lib.baselineExcerpt(output);
+  assert.equal(failures.length, 20);
+  assert.equal(failures[0], "not ok 12 - checkout total", "the failing test's name comes first");
 });
 
 test("a red baseline logs its swiftlint serious violation before the tail (#79)", async (t) => {
