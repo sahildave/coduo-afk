@@ -312,6 +312,18 @@ const looksLikeReview = (block) =>
     || (Array.isArray(block.criteria) && block.criteria.length > 0)
   );
 
+/**
+ * A block in the report's shape, even an empty one (#74): the keys a report
+ * carries, whatever their contents. Looser than `looksLikeReview`, which wants
+ * content, because a clean review of an epic with no criteria has none.
+ */
+const reportShaped = (block) =>
+  Boolean(block) && typeof block === "object" && !Array.isArray(block) && (
+    typeof block.summary === "string"
+    || Array.isArray(block.findings)
+    || Array.isArray(block.criteria)
+  );
+
 /** A dedicated report file may be the JSON object itself, with no Markdown. */
 const wholeJsonObject = (text) => {
   try {
@@ -1922,22 +1934,30 @@ export const runVerifier = async ({
   let nudge = null;
   // A report already in hand, by either channel, is never nudged: the wait is
   // then chatter after the answer, and a nudge would buy a second session.
-  const alreadyReported = () => {
+  const alreadyReported = (counts = looksLikeReview) => {
     let scratch = "";
     try {
       scratch = readFileSync(reportPath, "utf8");
     } catch { /* nothing written */ }
     // A REVIEW, not any fenced JSON: a quoted verification.json parses too.
-    return [lastJsonBlock(scratch) ?? wholeJsonObject(scratch), lastJsonBlock(reportText(raw))].some(looksLikeReview);
+    return [lastJsonBlock(scratch) ?? wholeJsonObject(scratch), lastJsonBlock(reportText(raw))].some(counts);
   };
   let cwdHeld = true;
   // A clean exit with no review in hand is nudged whether it ended waiting or
   // just stopped (#74): a nudge costs one turn, a lost report a wrong verdict.
+  // A session that just stopped is nudged only when it left no report-SHAPED
+  // block at all: an empty but well-formed report (no criteria, no findings,
+  // no summary) is a clean review, and nudging it would buy a second session
+  // over a good file. One that ended waiting keeps the stricter test it had.
   const waiting = endsWaiting(raw);
-  if (result?.status === 0 && !result?.timedOut && !alreadyReported()) {
+  const unreported = waiting ? !alreadyReported() : !alreadyReported(reportShaped);
+  if (result?.status === 0 && !result?.timedOut && unreported) {
     const sessionId = sessionIdOf(raw);
     if (!sessionId) {
-      nudge = { sent: false, waiting, reason: "no session id in the transcript to resume" };
+      // Recorded only for a wait, as before #74: a stream with no session id
+      // (Codex) can never be resumed, so a stop without one is not a nudge
+      // that failed, and the missing block is already a problem of its own.
+      if (waiting) nudge = { sent: false, waiting, reason: "no session id in the transcript to resume" };
     } else {
       const nudgePromptPath = resolve(dir, "nudge.md");
       const nudgeStreamPath = resolve(dir, "stream-nudge.jsonl");

@@ -2135,7 +2135,9 @@ test("a session with no report that answers the nudge with prose again is harves
   rmSync(root, { recursive: true, force: true });
 });
 
-test("a session with no report and no session to resume says it could not be nudged, not that it was waiting", async () => {
+test("a session with no report and no session to resume records no nudge: it never could be (#74 review)", async () => {
+  // Codex streams carry no session id. A stop without one is not a nudge that
+  // failed, and its missing block is already reported as a problem of its own.
   const root = workspace();
   const report = await runVerifier({
     root,
@@ -2144,9 +2146,28 @@ test("a session with no report and no session to resume says it could not be nud
     scratchReportPath: scratchPath(root),
     runAgent: fakeAgent(() => streamWith(PROSE_ONLY)),
   });
-  const line = report.problems.find((problem) => /could not be nudged/.test(problem));
-  assert.ok(line, JSON.stringify(report.problems));
-  assert.doesNotMatch(line, /waiting/);
+  assert.equal(report.problems.some((problem) => /could not be nudged/.test(problem)), false, JSON.stringify(report.problems));
+  assert.equal(report.nudge ?? null, null);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test("an empty but well-formed report in the scratch file is never nudged (#74 review)", async () => {
+  // A clean review of an epic with no criteria: no summary, no findings, no
+  // criteria, and still the review. Nudging it buys a second session over it.
+  const root = workspace();
+  let calls = 0;
+  await runVerifier({
+    root,
+    config: {},
+    dag: { ...DAG, tasks: [] },
+    scratchReportPath: scratchPath(root),
+    runAgent: fakeAgent(() => {
+      calls += 1;
+      writeFileSync(scratchPath(root), "```json\n" + JSON.stringify({ summary: "", findings: [], criteria: [] }) + "\n```\n");
+      return `${initLine("sess-74e")}${streamWith(PROSE_ONLY)}`;
+    }),
+  });
+  assert.equal(calls, 1, "no nudge over a report already written");
   rmSync(root, { recursive: true, force: true });
 });
 

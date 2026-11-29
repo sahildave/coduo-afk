@@ -2008,3 +2008,32 @@ test("an issue post that throws still gets a reflection, which reads the error (
   assert.equal(seen.minorsPostedAt, null);
   assert.match(seen.minorsError, /ENOSPC/);
 });
+
+test("an issue post that throws a non-Error still gets a reflection (#57 review)", async (t) => {
+  // A rejected value with no .message used to make the catch itself throw.
+  const { seen } = await closeWithReflector(t, ({ body }) => {
+    if (isMinors(body)) throw "rate limited"; // eslint-disable-line no-throw-literal
+    return { status: 0 };
+  });
+  assert.ok(seen.closeoutPostedAt);
+  assert.equal(seen.minorsPostedAt, null);
+  assert.match(seen.minorsError, /rate limited/);
+});
+
+test("a re-entry retry whose post throws logs it and does not stop the run (#57 review)", async () => {
+  const { repo, dag } = makeRepo([task("204")], { 204: "passed" });
+  stateBelongsToEpic(repo, "203");
+  const verify = async () => report();
+  assert.equal(
+    await close({ repo, dag, verify, commentOnEpic: () => ({ status: 1, stderr: "gh: API rate limit" }) }),
+    0,
+  );
+  assert.equal(
+    await close({ repo, dag, verify, commentOnEpic: () => { throw new Error("ENOSPC: no space left on device"); } }),
+    0,
+    autoLog(repo),
+  );
+  const state = readState(repo);
+  assert.equal(state.epicClose.closeout.issueCommentedAt, null, "still owed, so the next run retries it");
+  assert.match(state.epicClose.closeout.issueCommentError, /ENOSPC/);
+});
