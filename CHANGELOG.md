@@ -2,6 +2,38 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **A `gate: after` task's criteria no longer make the closeout review `criteria-unmet` (2026-11-29, #78).**
+  The human gate's criteria describe what a person does at the gate, so the
+  verifier could only score them `unknown` or `unmet`, and every epic ending in
+  a human gate was reviewed `criteria-unmet`. They are now left out of the
+  review's met/unmet/unknown counts, its recommendation and the fixer's queue.
+  The closeout lists them under the gate as the human's checklist, marked
+  awaiting acceptance or accepted at a time; an unaccepted gate's line reads
+  "awaiting acceptance" instead of "was never accepted". A review reused at the
+  same head keeps its old counts until the next review. No config change.
+
+- **A red closeout gate is classified and, on an environment failure, rerun once (2026-11-29, #77).**
+  `runCloseoutGate` now reads a red chain with `classifyGateFailure`, as the
+  baseline and integration gates already did. When the failing command's output
+  names the machine rather than the code (a held port, a refused local
+  connection, a schema cache not ready, a GitHub 5xx, a timeout outside the
+  epic's diff), that one command reruns once under the same gate lock, then the
+  commands after it run. The rerun is recorded in `state.gateReruns` as
+  `kind: "fix"` with the first red's class and quoted evidence, and on
+  `gate.json` as `rerun`; `afk status` lists it as `gate rerun · closeout`. A
+  green rerun does not excuse a later red, and counts only on the same head. A
+  red that does not earn a rerun is recorded `failed` as before, now with
+  `failureReading`. No config change.
+
+- **A red builder attempt or a red baseline names what was red (2026-11-29, #79).**
+  The builder's retry and give-up lines carry the first failing check and its
+  exit code, e.g. `AUTO: builder 12 failed — check failed: swift test (exit 1);
+  retrying with a fresh agent process.` A builder that failed without a red
+  check gets no reason. The baseline's excerpt keeps `: error:` lines (swiftlint
+  serious violations, Swift compiler and XCTest failures) alongside TAP `not ok`
+  lines, still capped at 20 and printed before the 25-line tail.
+  `afk orchestrator-lag` reads the longer retry line as a retry. No config change.
+
 - **The verifier reads the feature map, and `afk validate` warns without one (2026-11-27).**
   Verifier Step 1d looked for a `.claude/skills/verify-*/features/` folder that
   no repo has, so it never ran. It now reads `docs/feature-map.md` (or
