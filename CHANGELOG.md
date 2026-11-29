@@ -2,6 +2,25 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **The closeout reflection is written after the closeout and the minor findings reach the epic issue (2026-11-29, #57).**
+  The reflector used to run first, so its copy of `state.json` always had
+  `closeout.issueCommentedAt` and `epicClose.minorsComment.postedAt` null, and
+  every reflection said the closeout and minors were never posted. Both posts
+  now run before the reflector, so the reflection reads whether they landed. A
+  post that fails or throws records its error in state instead of stopping the
+  close, so the reflection is still written and reports the failure. No config
+  change.
+
+- **A verifier that finishes with no report is nudged, not only one that ends waiting (2026-11-29, #74).**
+  A closeout verifier whose report write was refused, and whose final message
+  carried no fenced block, was harvested as prose; once that read 0 of 47
+  criteria met, all unknown. The one nudge now fires on any clean exit that
+  leaves no review in either channel. A session that ended waiting is still
+  told to finish in the foreground; one that just stopped is told to put the
+  verdicts it already reached in the fenced `json` block, last in its final
+  message, and not to fight a refused write. Still one nudge, never two, and
+  the `problems` line names the cause. No config change.
+
 - **A `gate: after` task's criteria no longer make the closeout review `criteria-unmet` (2026-11-29, #78).**
   The human gate's criteria describe what a person does at the gate, so the
   verifier could only score them `unknown` or `unmet`, and every epic ending in
