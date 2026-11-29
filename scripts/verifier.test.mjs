@@ -2090,6 +2090,66 @@ test("a session that answers the nudge with another wait is harvested, not nudge
   rmSync(root, { recursive: true, force: true });
 });
 
+// #74: the closeout that read 0 of 47 met, all unknown. Its heredoc to the
+// report path was refused, and it finished with prose and no block, so no
+// wait was ever said and no nudge was sent.
+test("a session that finishes with prose and no report is nudged once for the block", async () => {
+  const root = workspace();
+  const calls = [];
+  const report = await runVerifier({
+    root,
+    config: {},
+    dag: DAG,
+    scratchReportPath: scratchPath(root),
+    runAgent: fakeAgent((args) => {
+      calls.push(args);
+      return calls.length === 1 ? `${initLine("sess-74")}${streamWith(PROSE_ONLY)}` : streamWith(agentText());
+    }),
+  });
+  assert.equal(calls.length, 2, "one nudge");
+  assert.equal(calls[1].resume, "sess-74", "the nudge resumes the session that ended without a report");
+  const prompt = readFileSync(calls[1].promptPath, "utf8");
+  assert.match(prompt, /no report/i, "the nudge names the cause");
+  assert.doesNotMatch(prompt, /waiting on a background command/, "the waiting wording is not used for a finished session");
+  assert.equal(report.status, "ok", JSON.stringify(report.problems));
+  assert.equal(report.counts.criteria.met, 2, "the nudge's block is the report");
+  assert.deepEqual(report.nudge, { sent: true, status: 0 });
+  rmSync(root, { recursive: true, force: true });
+});
+
+test("a session with no report that answers the nudge with prose again is harvested, not nudged twice", async () => {
+  const root = workspace();
+  let calls = 0;
+  const report = await runVerifier({
+    root,
+    config: {},
+    dag: DAG,
+    scratchReportPath: scratchPath(root),
+    runAgent: fakeAgent(() => {
+      calls += 1;
+      return `${initLine("sess-74b")}${streamWith(PROSE_ONLY)}`;
+    }),
+  });
+  assert.equal(calls, 2);
+  assert.equal(report.status, "unparseable");
+  rmSync(root, { recursive: true, force: true });
+});
+
+test("a session with no report and no session to resume says it could not be nudged, not that it was waiting", async () => {
+  const root = workspace();
+  const report = await runVerifier({
+    root,
+    config: {},
+    dag: DAG,
+    scratchReportPath: scratchPath(root),
+    runAgent: fakeAgent(() => streamWith(PROSE_ONLY)),
+  });
+  const line = report.problems.find((problem) => /could not be nudged/.test(problem));
+  assert.ok(line, JSON.stringify(report.problems));
+  assert.doesNotMatch(line, /waiting/);
+  rmSync(root, { recursive: true, force: true });
+});
+
 test("a transcript that ends in its report is never nudged", async () => {
   const root = workspace();
   let calls = 0;

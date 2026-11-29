@@ -64,15 +64,19 @@ The verifier is asked for a fenced `json` block, written to a scratch file and
 repeated as the last thing in its final message. When neither arrives the report
 is `unparseable`, and three things keep the review from being lost (#142):
 
-- **One nudge first.** If the transcript's last message is a wait on a command
-  ("Still running. I'll check again when it finishes.", "Let me wait for the
-  build to finish") and no review has arrived by either channel (a fenced block
-  that carries no summary, findings or criteria, such as a quoted
-  `verification.json`, does not count), the runner
-  resumes that same session once with `--resume`, in the checkout the first
-  session left, and tells it to finish in the foreground and write the report.
-  A finished review that mentions waiting ("waiting on a human sign-off",
-  "nothing is still running") is not nudged. The nudge gets ten minutes, or the
+- **One nudge first.** If a session exits cleanly and no review has arrived by
+  either channel (a fenced block that carries no summary, findings or criteria,
+  such as a quoted `verification.json`, does not count), the runner resumes that
+  same session once with `--resume`, in the checkout the first session left.
+  The wording follows the cause. A transcript whose last message is a wait on a
+  command ("Still running. I'll check again when it finishes.", "Let me wait
+  for the build to finish") is told to finish in the foreground and write the
+  report. One that just stopped with prose (#74: its heredoc to the scratch
+  path was refused and its final message had no block) is told not to redo the
+  review but to put its verdicts in the fenced block as the last thing in its
+  final message, and not to fight a refused write. A finished review that
+  mentions waiting ("waiting on a human sign-off", "nothing is still running")
+  gets the second wording. The nudge gets ten minutes, or the
   role's timeout if that is shorter, and never a second try. If it exits
   non-zero, times out or dies on auth, the first session's review stands and
   `problems` says why. A stream with no session id to resume (Codex) is
