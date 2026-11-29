@@ -69,6 +69,7 @@ import {
   untouchedAllowed,
 } from "./reach.mjs";
 import { describeFate, findingId, readFates } from "./fate.mjs";
+import { gateOf } from "./forecast.mjs";
 
 export const VERIFIER_REPORT_VERSION = 1;
 
@@ -212,6 +213,7 @@ export const criteriaLinesIn = (body) => {
 
 /**
  * Every acceptance criterion this epic can be checked against, with a stable id.
+ * A `gate: after` task's criteria are not among them: see `gateChecklist`.
  *
  * The id is `<taskId>.<n>` (`epic.<n>` for the epic body). Stable ids are what
  * let the model answer per criterion without echoing the text back, and what let
@@ -228,13 +230,31 @@ export const extractAcceptanceCriteria = (dag = {}, epicBody = null) => {
     out.push({ id: `epic.${index + 1}`, taskId: epicId, source: "epic", text });
   });
   for (const task of dag.tasks ?? []) {
-    const id = normalizeId(task.id);
-    criteriaLinesIn(task.body).forEach((text, index) => {
-      out.push({ id: `${id}.${index + 1}`, taskId: id, source: "task", text });
-    });
+    if (gateOf(task) === "after") continue;
+    out.push(...taskCriteria(task));
   }
   return out;
 };
+
+const taskCriteria = (task) => {
+  const id = normalizeId(task.id);
+  return criteriaLinesIn(task.body).map((text, index) => ({ id: `${id}.${index + 1}`, taskId: id, source: "task", text }));
+};
+
+/**
+ * A `gate: after` task's criteria: the human's checklist at the gate (#78).
+ *
+ * Kept out of `extractAcceptanceCriteria`, so out of the review's counts, its
+ * recommendation and the fixer's queue. They describe what a person does, which
+ * a review can only call unknown or unmet, so judging them made every gated
+ * epic's review `criteria-unmet`. No guard is lost: no agent builds a gate, and
+ * the gate holds the epic until a person accepts it against this list.
+ *
+ * @param {{tasks?: object[]}} dag the in-memory DAG; a task may carry `gateAfter` or a spec's `gate`
+ * @returns {{id: string, taskId: string, source: string, text: string}[]}
+ */
+export const gateChecklist = (dag = {}) =>
+  (dag.tasks ?? []).filter((task) => gateOf(task) === "after").flatMap(taskCriteria);
 
 // ---------------------------------------------------------------------------
 // Seam 2 — prose in, structure out

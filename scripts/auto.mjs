@@ -92,6 +92,7 @@ import { evaluateMergeGuards, guardsNotPassed, guardsPassed, mergeDelegations, r
 import { builderRunDir, laneResponded, priorAttemptsFor, runBuilder, STAGGER_MAX_WAIT_MS, staggerGate } from "./worker.mjs";
 import { describeShapeChange, graphShapeHash } from "./epic.mjs";
 import {
+  gateChecklist,
   readVerifierReport,
   renderVerifierMarkdown,
   runVerifier,
@@ -902,16 +903,21 @@ export const renderCloseout = (dag, state, report, fixReport) => {
       "",
       "## Human acceptance (`gate: after`)",
       "",
-      ...gates.map((task) => {
+      ...gates.flatMap((task) => {
         const accepted = close.acceptances?.[task.id];
         const delegated = state.delegations?.[task.id];
+        // The criteria the closeout review left out (#78), as the human's checklist.
+        const checklist = gateChecklist({ tasks: [task] }).map((entry) => `  - [${accepted ? "x" : " "}] ${entry.text}`);
         if (accepted) {
           const by = accepted.by === "delegate" ? ` by the delegate under "${accepted.condition}"` : "";
-          return `- ✅ ${task.id} accepted ${accepted.at}${by}${accepted.note ? ` — ${accepted.note}` : ""}`;
+          return [`- ✅ ${task.id} accepted ${accepted.at}${by}${accepted.note ? ` — ${accepted.note}` : ""}`, ...checklist];
         }
-        return delegated
-          ? `- ⏳ ${task.id} delegated, waiting on ${(close.delegateWaits?.[task.id]?.waitingOn ?? ["an evaluation that has not run"]).join(", ")}`
-          : `- ⏳ ${task.id} was never accepted`;
+        return [
+          delegated
+            ? `- ⏳ ${task.id} delegated, waiting on ${(close.delegateWaits?.[task.id]?.waitingOn ?? ["an evaluation that has not run"]).join(", ")}`
+            : `- ⏳ ${task.id} awaiting acceptance`,
+          ...checklist,
+        ];
       }),
     );
   }
