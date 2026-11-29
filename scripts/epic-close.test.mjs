@@ -303,10 +303,10 @@ const report = (extra = {}) => ({
 const headOf = (root) =>
   spawnSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).stdout.trim();
 
-const close = async ({ repo, dag, ...rest }) => {
+const close = async ({ repo, dag, bin = fakeClaude, ...rest }) => {
   const previousPath = process.env.PATH;
   const previousPort = process.env.PORT;
-  process.env.PATH = `${fakeClaude}:${previousPath}`;
+  process.env.PATH = `${bin}:${previousPath}`;
   process.env.PORT = String(await freePort());
   try {
     return await runAuto({
@@ -1925,4 +1925,86 @@ test("runAuto with redoClose refuses a lane in flight and changes nothing", asyn
   assert.equal(await close({ repo, dag, redoClose: true, ...hooks }), 1);
   assert.equal(readFileSync(path, "utf8"), before);
   assert.match(readFileSync(join(repo, ".afk", "agent-auto.log"), "utf8"), /cannot redo the closeout: lane\(s\) 204/);
+});
+
+// ---------------------------------------------------------------------------
+// #57 — the reflection reads whether the closeout and the minors were posted
+// ---------------------------------------------------------------------------
+
+// A `gh` that names a repo, so the reflector has a project to file under, and
+// a `claude` that plays the reflector: it writes, as its reflection, what the
+// STAGED copy of state.json says about the two issue posts. The issue posts
+// themselves go through `commentOnEpic`, never through this `gh`.
+const reflectorBin = (() => {
+  const bin = mkdtempSync(join(tmpdir(), "afk-close-reflect-bin-"));
+  writeFileSync(join(bin, "gh"), '#!/bin/sh\ncase "$1 $2" in\n  "repo view") echo "owner/close" ;;\n  *) exit 1 ;;\nesac\n', { mode: 0o755 });
+  writeFileSync(join(bin, "claude"), [
+    "#!/usr/bin/env node",
+    "const fs = require('node:fs');",
+    "let input = '';",
+    "process.stdin.on('data', (chunk) => (input += chunk));",
+    "process.stdin.on('end', () => {",
+    "  const file = input.match(/as `(epic-[^`]+\\.md)`/)?.[1];",
+    "  if (file) {",
+    "    const close = JSON.parse(fs.readFileSync('state.json', 'utf8')).epicClose ?? {};",
+    "    fs.writeFileSync(file, '# Reflection\\n\\n' + JSON.stringify({",
+    "      closeoutPostedAt: close.closeout?.issueCommentedAt ?? null,",
+    "      closeoutError: close.closeout?.issueCommentError ?? null,",
+    "      minorsPostedAt: close.minorsComment?.postedAt ?? null,",
+    "      minorsError: close.minorsComment?.error ?? null,",
+    "    }) + '\\n');",
+    "  }",
+    "  process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', result: 'done' }) + '\\n');",
+    "});",
+  ].join("\n"), { mode: 0o755 });
+  return bin;
+})();
+
+const closeWithReflector = async (t, commentOnEpic) => {
+  const { repo, dag } = makeRepo([task("204")], { 204: "passed" });
+  stateBelongsToEpic(repo, "203");
+  const reflections = mkdtempSync(join(tmpdir(), "afk-close-reflections-"));
+  const previous = process.env.AFK_REFLECTIONS_ROOT;
+  process.env.AFK_REFLECTIONS_ROOT = reflections;
+  t.after(() => {
+    if (previous === undefined) delete process.env.AFK_REFLECTIONS_ROOT;
+    else process.env.AFK_REFLECTIONS_ROOT = previous;
+  });
+  assert.equal(
+    await close({ repo, dag, bin: reflectorBin, verify: async () => report({ findings: minorFindings }), commentOnEpic }),
+    0,
+  );
+  const path = join(reflections, "close", "epic-203.md");
+  assert.ok(existsSync(path), `no reflection at ${path}:\n${autoLog(repo)}`);
+  return { repo, seen: JSON.parse(readFileSync(path, "utf8").split("\n").find((line) => line.startsWith("{"))) };
+};
+
+test("the reflection is written after the closeout and the minors reach the epic issue (#57)", async (t) => {
+  // Every reflection claimed the minors were never posted: it read a copy of
+  // state taken before either issue comment was made.
+  const { repo, seen } = await closeWithReflector(t, () => ({ status: 0 }));
+  const state = readState(repo);
+  assert.ok(seen.closeoutPostedAt, "the reflector's copy of state has the closeout posted");
+  assert.ok(seen.minorsPostedAt, "the reflector's copy of state has the minors posted");
+  assert.equal(seen.minorsPostedAt, state.epicClose.minorsComment.postedAt);
+  assert.equal(state.epicClose.reflection?.ok, true);
+});
+
+test("a failed issue post still gets a reflection, which reads the failure rather than a post (#57)", async (t) => {
+  const { repo, seen } = await closeWithReflector(t, ({ body }) =>
+    (isMinors(body) ? { status: 1, stderr: "HTTP 502" } : { status: 0 }));
+  assert.ok(seen.closeoutPostedAt);
+  assert.equal(seen.minorsPostedAt, null);
+  assert.match(seen.minorsError, /HTTP 502/);
+  assert.equal(readState(repo).epicClose.reflection?.ok, true);
+});
+
+test("an issue post that throws still gets a reflection, which reads the error (#57)", async (t) => {
+  const { seen } = await closeWithReflector(t, ({ body }) => {
+    if (isMinors(body)) throw new Error("ENOSPC: no space left on device");
+    return { status: 0 };
+  });
+  assert.ok(seen.closeoutPostedAt);
+  assert.equal(seen.minorsPostedAt, null);
+  assert.match(seen.minorsError, /ENOSPC/);
 });
