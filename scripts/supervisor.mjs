@@ -484,6 +484,17 @@ export const classifyGateFailure = ({ output = "", timedOut = false, changedFile
 export const earnsGateRerun = (reading) =>
   reading?.classification === "environment" && reading?.confidence === "high";
 
+/**
+ * (#179) Append one gate rerun to `state.gateReruns`, keeping the newest
+ * `GATE_RERUNS_MAX`. One entry per rerun: at most one per start for the
+ * baseline, one per failed post-merge check, one per closeout gate (#77).
+ */
+export const GATE_RERUNS_MAX = 20;
+export const recordGateRerun = (state, entry) => {
+  state.gateReruns = [...(state.gateReruns ?? []), entry].slice(-GATE_RERUNS_MAX);
+  return entry;
+};
+
 // ---------------------------------------------------------------------------
 // Seam 2 — the runner's own reading, before any model runs
 // ---------------------------------------------------------------------------

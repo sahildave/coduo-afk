@@ -36,7 +36,7 @@ export const LANE_EVENTS = [
 
 const LOG_LINE = /^\[(\d{4}-\d\d-\d\dT[^\]]+)\] (AUTO: .*)$/;
 // A timeout or a silent exit followed by a retry is not an event: the lane is still working.
-const RETRY = /^AUTO: builder (\S+) (?:failed; retrying|attempt \d+ started)/;
+const RETRY = /^AUTO: builder (\S+) (?:failed(?: — .*)?; retrying with a fresh agent|attempt \d+ started)/;
 const RETRIED = new Set(["timed-out", "died"]);
 
 /** `{ task, kind, at }` for every lane event in a runner log, in log order. */

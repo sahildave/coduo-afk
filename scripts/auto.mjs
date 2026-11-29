@@ -31,6 +31,8 @@ import {
   details,
   renderTaskGraphSection,
   resolveBackend,
+  baselineExcerpt,
+  builderFailureReason,
 } from "./lib.mjs";
 import {
   AWAITING_ACCEPTANCE,
@@ -90,6 +92,7 @@ import { evaluateMergeGuards, guardsNotPassed, guardsPassed, mergeDelegations, r
 import { builderRunDir, laneResponded, priorAttemptsFor, runBuilder, STAGGER_MAX_WAIT_MS, staggerGate } from "./worker.mjs";
 import { describeShapeChange, graphShapeHash } from "./epic.mjs";
 import {
+  gateChecklist,
   readVerifierReport,
   renderVerifierMarkdown,
   runVerifier,
@@ -102,7 +105,7 @@ import { ARTEFACT_PREFIXES } from "./sweep.mjs";
 import { appendCloseRow, appendLaunchRow, recordGate } from "./measure.mjs";
 import { GATE_HEARTBEAT_MS, gateWaitPath, quietHostLoad, readGateHolder, waitForQuietHost, withGateLock } from "./gate-lock.mjs";
 import { restoreMain, runIntegration } from "./integrate.mjs";
-import { classifyGateFailure, earnsGateRerun } from "./supervisor.mjs";
+import { classifyGateFailure, earnsGateRerun, recordGateRerun } from "./supervisor.mjs";
 import { infisicalBlocker, infisicalSessionMissing, usesInfisicalRun } from "./infisical.mjs";
 import { modelSwitchLine } from "./model-check.mjs";
 import { quotaExhaustedUntil } from "./agent-stats.mjs";
@@ -406,6 +409,16 @@ export const onlyIntegratedMergesSince = (root, recorded, head, merges, inert = 
  * timeout in the epic's own test stays a code red. Tries the local base, then
  * `origin/<base>`.
  */
+/**
+ * The tasks whose criteria the closeout fix pass never queues: lanes that did
+ * not land (#145), and every `gate: after` task (#78), whose criteria are the
+ * human's checklist, even in a review saved before they were left out of it.
+ */
+export const closeoutFixerSkips = (dag, state) => [
+  ...unpassedTaskIds(dag, state),
+  ...gateAfterTasks(dag).map((task) => String(task.id)),
+];
+
 export const epicChangedFiles = (root, epicBase = "main") => {
   for (const base of [epicBase, `origin/${epicBase}`]) {
     const forkPoint = run(`git merge-base ${shellQuote(base)} HEAD`, { cwd: root });
@@ -649,17 +662,6 @@ export const appendSupervisorObservation = (existing, record, cap = SUPERVISOR_L
   const list = [...prior, record];
   const dropped = Math.max(0, list.length - Math.max(1, cap));
   return { list: dropped ? list.slice(dropped) : list, dropped };
-};
-
-/**
- * (#179) Append one gate rerun to `state.gateReruns`, keeping the newest
- * `GATE_RERUNS_MAX`. One entry per rerun: at most one per start for the
- * baseline, one per failed post-merge check otherwise.
- */
-export const GATE_RERUNS_MAX = 20;
-export const recordGateRerun = (state, entry) => {
-  state.gateReruns = [...(state.gateReruns ?? []), entry].slice(-GATE_RERUNS_MAX);
-  return entry;
 };
 
 /**
@@ -911,16 +913,24 @@ export const renderCloseout = (dag, state, report, fixReport) => {
       "",
       "## Human acceptance (`gate: after`)",
       "",
-      ...gates.map((task) => {
+      ...gates.flatMap((task) => {
         const accepted = close.acceptances?.[task.id];
         const delegated = state.delegations?.[task.id];
+        // The criteria the closeout review left out (#78), as the human's checklist.
+        // Ticked only for a person's acceptance: a delegate accepts on a
+        // condition, which says nothing about each check being done.
+        const ticked = Boolean(accepted) && accepted.by !== "delegate";
+        const checklist = gateChecklist({ tasks: [task] }).map((entry) => `  - [${ticked ? "x" : " "}] ${entry.text}`);
         if (accepted) {
           const by = accepted.by === "delegate" ? ` by the delegate under "${accepted.condition}"` : "";
-          return `- ✅ ${task.id} accepted ${accepted.at}${by}${accepted.note ? ` — ${accepted.note}` : ""}`;
+          return [`- ✅ ${task.id} accepted ${accepted.at}${by}${accepted.note ? ` — ${accepted.note}` : ""}`, ...checklist];
         }
-        return delegated
-          ? `- ⏳ ${task.id} delegated, waiting on ${(close.delegateWaits?.[task.id]?.waitingOn ?? ["an evaluation that has not run"]).join(", ")}`
-          : `- ⏳ ${task.id} was never accepted`;
+        return [
+          delegated
+            ? `- ⏳ ${task.id} delegated, waiting on ${(close.delegateWaits?.[task.id]?.waitingOn ?? ["an evaluation that has not run"]).join(", ")}`
+            : `- ⏳ ${task.id} awaiting acceptance`,
+          ...checklist,
+        ];
       }),
     );
   }
@@ -2396,15 +2406,10 @@ export const runAuto = async ({
       // before a single lane starts, and a bare "baseline check failed" sends
       // the operator to re-run it by hand — where it often passes, because the
       // orchestrator that was loading the machine has just exited.
-      //
-      // TAP `not ok` lines first and a blind tail second: a suite that fails one
-      // test of 73 buries the name hundreds of lines above the summary, which is
-      // exactly the case a tail alone cannot show.
-      const output = `${baseline.stdout ?? ""}${baseline.stderr ?? ""}`.trimEnd();
-      const failures = output.split("\n").filter((line) => /^\s*not ok\b/.test(line));
+      const { failures, tail } = baselineExcerpt(`${baseline.stdout ?? ""}${baseline.stderr ?? ""}`);
       say(`AUTO: baseline check failed before scheduling: ${command}`);
-      if (failures.length) say(failures.slice(0, 20).join("\n"));
-      if (output) say(output.split("\n").slice(-25).join("\n"));
+      if (failures.length) say(failures.join("\n"));
+      if (tail.length) say(tail.join("\n"));
       exitBeforeScheduler();
       return 1;
     }
@@ -3307,12 +3312,14 @@ export const runAuto = async ({
       // (#215) Held until a later attempt passes; a lane that never does
       // records no defect, it fails.
       noteLaneDefect(taskRuntime, { verification: result.verification, attempt: taskRuntime.builderAttempt });
+      const reason = builderFailureReason(result.verification);
       taskRuntime.lifecycle = "pending";
       taskRuntime.retryAt = Date.now();
       if (resetForRetry(taskId, taskRuntime))
-        say(`AUTO: builder ${taskId} failed; retrying with a fresh agent process.`);
+        say(`AUTO: builder ${taskId} failed${reason ? ` — ${reason}` : ""}; retrying with a fresh agent process.`);
     } else {
-      say(`AUTO: builder ${taskId} failed after ${maxBuilderRetries} ${maxBuilderRetries === 1 ? "retry" : "retries"}.`);
+      const reason = builderFailureReason(result.verification);
+      say(`AUTO: builder ${taskId} failed after ${maxBuilderRetries} ${maxBuilderRetries === 1 ? "retry" : "retries"}${reason ? ` — ${reason}` : ""}.`);
       if (recordOutcome(taskId, true, result.verification?.durationMs) === "infra") {
         // Suspected environmental failure: leave the ticket unmarked. It never got
         // a fair run, so marking it failed would poison a good ticket and block
@@ -3808,7 +3815,7 @@ export const runAuto = async ({
           branch: state.branch ?? dag.branch ?? null,
           baseBranch: epicBase ?? "main",
           verifierReport: report,
-          skipTasks: unpassedTaskIds(dag, state),
+          skipTasks: closeoutFixerSkips(dag, state),
           reuse: true,
           ...(fixAgent ? { runAgent: fixAgent } : {}),
         });
@@ -3864,6 +3871,9 @@ export const runAuto = async ({
         headBefore,
         force,
         say,
+        state,
+        saveState,
+        changedFiles: () => epicChangedFiles(root, epicBase ?? "main"),
         // The same chain `integrate.mjs` re-runs after a merge, and the same one
         // the run's own baseline ran: `baselineChecks ?? defaultChecks`.
         runChecks: ({ commands, cwd }) => runBaselineChecks({

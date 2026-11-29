@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  appendCloseRow, appendLaunchRow, buildLaunchRow, buildMergeRow, builderMeasures, gateEventsPath, measurePath, recordGate,
+  appendCloseRow, appendLaunchRow, buildLaunchRow, buildMergeRow, builderMeasures, gateEventsPath, gateFields, measurePath, recordGate,
 } from "./measure.mjs";
 import { runBaselineChecks, withRuntime } from "./auto.mjs";
 
@@ -602,4 +602,17 @@ test("the launch row carries the same builder numbers, and an unknown model leav
   unknown.tasks[403].builderRuns[0].model = null;
   assert.equal(builderMeasures(unknown).builderOpusShare, null, "unknown is not zero and not Opus");
   assert.deepEqual(builderMeasures({ tasks: {} }), { builderOpusShare: null, firstAttemptPassRate: null });
+});
+
+test("a closeout rerun that goes green on the same tree overturns its red (#77 review)", () => {
+  const check = (command, code) => ({ command, code, durationMs: 1 });
+  const events = [
+    { kind: "fix", treeSha: "t1", declared: ["a", "b", "c"], commands: [check("a", 0), check("b", 1)] },
+    { kind: "fix", treeSha: "t1", declared: ["b", "c"], commands: [check("b", 0), check("c", 0)] },
+  ];
+  const fields = gateFields(events);
+  assert.equal(fields.falseReds, 1);
+  assert.equal(fields.reds[0].falseRed, true);
+  // A green tail on another tree is not this red's rerun.
+  assert.equal(gateFields([events[0], { ...events[1], treeSha: "t2" }]).falseReds, 0);
 });

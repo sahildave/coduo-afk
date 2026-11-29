@@ -312,7 +312,8 @@ const gateMsOf = (events) => {
  * Gate counts from the event log. A repeat is an all-green run whose tree and
  * command list match an earlier all-green run. A false red is a red run later
  * followed by an all-green run with the same command list on the same tree —
- * which includes a #176 recheck of the one failed command passing.
+ * which includes a #176 recheck of the one failed command passing, and a #77
+ * closeout rerun of the failed command and the ones after it passing.
  */
 export const gateFields = (events, decisions = []) => {
   if (!events) return { gateRuns: null, gateMs: null, repeats: null, falseReds: null, reds: null };
@@ -331,8 +332,15 @@ export const gateFields = (events, decisions = []) => {
     if (!red(event)) return;
     const failed = event.commands.find((check) => check.code !== 0 && check.code != null);
     const later = events.slice(index + 1).filter((next) => allGreen(next) && next.treeSha && next.treeSha === event.treeSha);
+    // (#77) A closeout rerun reruns the red command and then the ones after it,
+    // so its declared list is the red chain's tail from the failed command.
+    const declared = Array.isArray(event.declared) ? event.declared : null;
+    const tail = declared && declared.includes(failed.command)
+      ? JSON.stringify(declared.slice(declared.indexOf(failed.command)))
+      : null;
     const overturned = later.some((next) => commandsOf(next) === commandsOf(event)
-      || (next.kind === "recheck" && next.taskId === event.taskId && commandsOf(next) === JSON.stringify([failed.command])));
+      || (next.kind === "recheck" && next.taskId === event.taskId && commandsOf(next) === JSON.stringify([failed.command]))
+      || (next.kind === "fix" && event.kind === "fix" && tail !== null && commandsOf(next) === tail));
     if (overturned) falseReds += 1;
     const decision = event.taskId ? decisions.find((entry) => entry.taskId === event.taskId) : null;
     reds.push({
