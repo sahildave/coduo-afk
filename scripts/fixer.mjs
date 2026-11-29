@@ -1252,6 +1252,8 @@ export const runCloseoutGate = async ({
           // command means the rerun command itself went green.
           record.rerun.passed = again.ok || (again.command != null && again.command !== first.command);
           if (again.ok && headSha(root) !== head) {
+            // Not this tree's green, so not a rerun that passed either.
+            record.rerun.passed = false;
             again = {
               ok: false,
               command: "(closeout rerun)",
@@ -1293,6 +1295,12 @@ export const runCloseoutGate = async ({
         // reached `gate.json` at all.
         record.status = "unavailable";
         record.problem = error.message;
+        // A rerun that threw never finished: say so, or status reads it as
+        // "rerunning" for good.
+        if (record.rerun && record.rerun.passed == null) {
+          record.rerun.passed = false;
+          if (state) saveState(state);
+        }
       }
     }
   }

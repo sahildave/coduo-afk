@@ -348,7 +348,7 @@ test("a baseline timeout in a test outside the epic's diff reruns once (#223)", 
  * log outside the repo, so the assertions read runs that really happened. The
  * gate lock lives in a temp dir, and each run notes whether it was held then.
  */
-const closeoutWith = ({ failRuns, failOutput, laterFailOutput = null }) => {
+const closeoutWith = ({ failRuns, failOutput, laterFailOutput = null, beforeRun = null }) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "afk-closeout-rerun-")));
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), "afk-closeout-rerun-count-")));
   const ran = join(scratch, "ran");
@@ -383,6 +383,7 @@ const closeoutWith = ({ failRuns, failOutput, laterFailOutput = null }) => {
         root, config: { baselineChecks: [first, second, third] }, epicId: "77", headBefore, state, say: () => {},
         runChecks: (args) => {
           lockHeld.push(existsSync(join(lockDir, "gate.lock")));
+          beforeRun?.(lockHeld.length, { git });
           return runBaselineChecks({ ...args, say: () => {} });
         },
       });
@@ -469,6 +470,43 @@ test("a closeout rerun that fails again records the second red, with the first's
     assert.equal(fx.state.gateReruns?.[0]?.passed, false);
     assert.equal(fx.state.gateReruns[0].classification, "environment");
     assert.match(gateRerunLines(fx.state)[0], /closeout .* red again/);
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test("a closeout rerun that went green after the head moved is not a rerun that passed (#77 review)", async () => {
+  const fx = closeoutWith({
+    failRuns: 1, failOutput: PORT_HELD,
+    beforeRun: (n, { git }) => {
+      if (n !== 2) return;
+      writeFileSync(join(git("rev-parse", "--show-toplevel").stdout.trim(), "late.txt"), "late\n");
+      git("add", ".");
+      git("commit", "-qm", "a commit during the rerun");
+    },
+  });
+  try {
+    const record = await fx.gate();
+    assert.equal(record.status, "failed");
+    assert.equal(record.failingCommand, "(closeout rerun)");
+    assert.equal(fx.state.gateReruns?.[0]?.passed, false, "the green was not this tree's");
+    assert.match(gateRerunLines(fx.state)[0], /closeout .* red again/);
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test("a closeout rerun that throws is recorded as not passed, never left rerunning (#77 review)", async () => {
+  const fx = closeoutWith({
+    failRuns: 1, failOutput: PORT_HELD,
+    beforeRun: (n) => { if (n === 2) throw new Error("spawn failed"); },
+  });
+  try {
+    const record = await fx.gate();
+    assert.equal(record.status, "unavailable");
+    assert.match(record.problem, /spawn failed/);
+    assert.equal(fx.state.gateReruns?.[0]?.passed, false);
+    assert.doesNotMatch(gateRerunLines(fx.state)[0], /rerunning/);
   } finally {
     fx.cleanup();
   }

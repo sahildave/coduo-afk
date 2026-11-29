@@ -100,6 +100,9 @@ test("S7: a redo after the fix pass re-reviews the head and runs no fixer", asyn
   // The prompt no longer tells the verifier to run the checks, so the re-review
   // must get the runner's gate over the tip, as a close's review does.
   assert.equal(gates.length, 1, "the tip is gated before the re-review");
+  // (#77 review) The gate reads the epic's diff from this base, so a timeout in
+  // a test the epic touched is the ticket, not the environment, on a redo too.
+  assert.equal(gates[0].epicBase, "main", "the redo's gate gets the epic base");
   assert.deepEqual(reviews[0].gate, tipGate, "the re-review cites the tip gate");
   const close = JSON.parse(readFileSync(join(root, ".afk", "state.json"), "utf8")).epicClose;
   assert.equal(close.verifier.head, second);
