@@ -312,6 +312,18 @@ const looksLikeReview = (block) =>
     || (Array.isArray(block.criteria) && block.criteria.length > 0)
   );
 
+/**
+ * A block in the report's shape, even an empty one (#74): the keys a report
+ * carries, whatever their contents. Looser than `looksLikeReview`, which wants
+ * content, because a clean review of an epic with no criteria has none.
+ */
+const reportShaped = (block) =>
+  Boolean(block) && typeof block === "object" && !Array.isArray(block) && (
+    typeof block.summary === "string"
+    || Array.isArray(block.findings)
+    || Array.isArray(block.criteria)
+  );
+
 /** A dedicated report file may be the JSON object itself, with no Markdown. */
 const wholeJsonObject = (text) => {
   try {
@@ -1542,7 +1554,7 @@ export const spawnVerifier = async ({ root, agent, promptPath, streamPath, epicI
   // Resolved BEFORE the command is built, because Codex takes the same boundary
   // from `--cd` and would otherwise be pointed at the project it is reviewing.
   const key = verifierCwdKey(epicId);
-  // `resume` is the nudge (`endsWaiting`). It runs in the checkout the first
+  // `resume` is the nudge (`runVerifier`). It runs in the checkout the first
   // session left behind (`keepCwd`), so the session resumes where it ran and
   // no `worktreeSetup` is paid twice. Recreated only if that checkout is gone.
   const kept = resume && branch && existsSync(roleCwd(root, key)) ? roleCwd(root, key) : null;
@@ -1708,7 +1720,7 @@ const collectUnwired = ({ root, branch, baseBranch, dag, config }) => {
 };
 
 // ---------------------------------------------------------------------------
-// The one nudge, for a transcript that ended waiting
+// The one nudge, for a transcript that ended waiting or ended with no report
 // ---------------------------------------------------------------------------
 //
 // On #878 and #896 the verifier's last message was "The waiter is armed. I'll
@@ -1748,13 +1760,26 @@ export const VERIFIER_NUDGE_TIMEOUT_MS = 10 * 60 * 1000;
 // Moved to agent-stats.mjs so the builder's checklist continuation can share it.
 export { sessionIdOf };
 
-export const verifierNudge = (reportPath) =>
-  [
+/**
+ * The nudge text, by cause. `waiting`: the session promised to come back to a
+ * background command. Otherwise it finished and no report arrived by either
+ * channel (#74: its heredoc to the report path was refused, and its final
+ * message carried no block), so it asks for the block in the final message,
+ * the channel no shell check can refuse.
+ */
+export const verifierNudge = (reportPath, { waiting = true } = {}) =>
+  waiting ? [
     "Your last message said you were waiting on a background command. Nothing will wake this session when it finishes: once this turn ends, what you have said is harvested as your review.",
     "",
     "Finish in the foreground of THIS turn. Run whatever you were waiting on again, in the foreground, and wait for it here. Start nothing in the background.",
     "",
     `Then write the report now: the fenced \`json\` block to ${reportPath}, and the same block as the last thing in your final message. If a check still cannot finish, say so in \`skipped\` and write the report anyway.`,
+  ].join("\n") : [
+    `Your session ended with no report: nothing readable was written to ${reportPath}, and your final message carried no fenced \`json\` block. Once this turn ends, your prose is harvested as the review, and every criterion it does not state in the schema reads \`unknown\`.`,
+    "",
+    "Do not redo the review. Turn the verdicts you already reached into the fenced `json` block, in the schema you were given, and make it the LAST thing in your final message. That message is the channel the runner always reads.",
+    "",
+    `You may also write the same block to ${reportPath}, but if the shell refuses that write, do not retry it or work around it: the block in your final message is enough.`,
   ].join("\n");
 
 /**
@@ -1909,23 +1934,34 @@ export const runVerifier = async ({
   let nudge = null;
   // A report already in hand, by either channel, is never nudged: the wait is
   // then chatter after the answer, and a nudge would buy a second session.
-  const alreadyReported = () => {
+  const alreadyReported = (counts = looksLikeReview) => {
     let scratch = "";
     try {
       scratch = readFileSync(reportPath, "utf8");
     } catch { /* nothing written */ }
     // A REVIEW, not any fenced JSON: a quoted verification.json parses too.
-    return [lastJsonBlock(scratch) ?? wholeJsonObject(scratch), lastJsonBlock(reportText(raw))].some(looksLikeReview);
+    return [lastJsonBlock(scratch) ?? wholeJsonObject(scratch), lastJsonBlock(reportText(raw))].some(counts);
   };
   let cwdHeld = true;
-  if (result?.status === 0 && !result?.timedOut && endsWaiting(raw) && !alreadyReported()) {
+  // A clean exit with no review in hand is nudged whether it ended waiting or
+  // just stopped (#74): a nudge costs one turn, a lost report a wrong verdict.
+  // A session that just stopped is nudged only when it left no report-SHAPED
+  // block at all: an empty but well-formed report (no criteria, no findings,
+  // no summary) is a clean review, and nudging it would buy a second session
+  // over a good file. One that ended waiting keeps the stricter test it had.
+  const waiting = endsWaiting(raw);
+  const unreported = waiting ? !alreadyReported() : !alreadyReported(reportShaped);
+  if (result?.status === 0 && !result?.timedOut && unreported) {
     const sessionId = sessionIdOf(raw);
     if (!sessionId) {
-      nudge = { sent: false, reason: "no session id in the transcript to resume" };
+      // Recorded only for a wait, as before #74: a stream with no session id
+      // (Codex) can never be resumed, so a stop without one is not a nudge
+      // that failed, and the missing block is already a problem of its own.
+      if (waiting) nudge = { sent: false, waiting, reason: "no session id in the transcript to resume" };
     } else {
       const nudgePromptPath = resolve(dir, "nudge.md");
       const nudgeStreamPath = resolve(dir, "stream-nudge.jsonl");
-      atomicWrite(nudgePromptPath, `${verifierNudge(reportPath)}\n`);
+      atomicWrite(nudgePromptPath, `${verifierNudge(reportPath, { waiting })}\n`);
       rmSync(nudgeStreamPath, { force: true });
       const second = await spawnAndRead({
         ...spawnArgs,
@@ -1948,10 +1984,10 @@ export const runVerifier = async ({
           : status !== 0
             ? `the nudge exited ${status}`
             : null;
-      if (problem) nudge = { sent: true, status, ...(timedOut ? { timedOut } : {}), problem };
+      if (problem) nudge = { sent: true, waiting, status, ...(timedOut ? { timedOut } : {}), problem };
       else {
         raw = `${raw}\n${second.raw}`;
-        nudge = { sent: true, status };
+        nudge = { sent: true, waiting, status };
       }
     }
   }
@@ -2007,11 +2043,13 @@ export const runVerifier = async ({
     },
   });
   if (nudge) {
-    report.nudge = nudge;
+    const { waiting: endedWaiting, ...recorded } = nudge;
+    report.nudge = recorded;
+    const cause = endedWaiting ? "the review ended waiting on a background command" : "the review ended with no report block";
     if (!nudge.sent)
-      report.problems.push(`the review ended waiting on a background command and could not be nudged (${nudge.reason}); harvested as it stood`);
+      report.problems.push(`${cause} and could not be nudged (${nudge.reason}); harvested as it stood`);
     else if (nudge.problem)
-      report.problems.push(`the review ended waiting on a background command; ${nudge.problem}, so the first session's review is kept as it stood`);
+      report.problems.push(`${cause}; ${nudge.problem}, so the first session's review is kept as it stood`);
   }
   // Which model(s) answered this review; scripts/model-check.mjs.
   report.modelCheck = modelCheck(raw);

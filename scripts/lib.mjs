@@ -1354,7 +1354,8 @@ const claudeAgentCommand = (agent, paths) => {
     ? ` --settings ${shellQuote(agent.settings)}`
     : "";
   // Only the closeout verifier's one nudge sets it (scripts/verifier.mjs,
-  // `endsWaiting`); every other command line is unchanged.
+  // `runVerifier`: a clean exit with no report, waiting or not, #74); every
+  // other command line is unchanged.
   const resume = agent.resume ? ` --resume ${shellQuote(agent.resume)}` : "";
   // The standing instruction for unattended roles (`roleAgent`). One quoted
   // word however many apostrophes the paragraph carries.

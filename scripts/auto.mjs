@@ -3908,9 +3908,10 @@ export const runAuto = async ({
   /**
    * The run's reflection, written into the RUNNER's repository.
    *
-   * Last on this path, and after the fix pass, because it reads that pass's
-   * report as evidence. Never throws, and never blocks the close: a run whose
-   * reflection failed is a run that happened, with a document missing.
+   * Last on this path, after the fix pass and the epic-issue posts, because
+   * it reads that pass's report, and whether those posts landed, as evidence.
+   * Never throws, and never blocks the close: a run whose reflection failed
+   * is a run that happened, with a document missing.
    *
    * It writes no commit anywhere. The file lands in a different repository from
    * the one this run touched, and the operator commits it.
@@ -4163,6 +4164,29 @@ export const runAuto = async ({
   };
 
   /**
+   * One epic-issue post that cannot stop the close (#57). A post that throws,
+   * or whose state save throws after it, is logged; its error is recorded only
+   * when the post did not land, so state never says both "posted" and
+   * "failed". Anything thrown counts, not only an Error. FAIL DIRECTION: open —
+   * a lost comment is retried on the next run, a stopped close loses the
+   * reflection and the pane reap.
+   */
+  const postIssueSafely = (post, which) => {
+    try {
+      post();
+    } catch (error) {
+      const message = String(error?.message ?? error).slice(0, 400);
+      if (which === "closeout" && close.closeout && !close.closeout.issueCommentedAt) {
+        close.closeout.issueCommentError = message;
+      }
+      if (which === "minors" && close.minorsComment && !close.minorsComment.postedAt) {
+        close.minorsComment = { ...close.minorsComment, error: message };
+      }
+      say(`AUTO: the ${which === "closeout" ? "closeout" : "minor findings"} post to the epic issue threw (${message}); ${which === "closeout" ? `the closeout is at ${close.closeout?.path ?? "its folder"}` : "it is retried on the next run"}.`);
+    }
+  };
+
+  /**
    * One commit removing `.afk-runs/<id>/` and `.agents/evidence/<id>/` for this
    * epic's tasks (#110). Default on; `sweepRunArtefacts: false` in
    * `.afk-setup/config.yaml` keeps them. Never throws and never changes the
@@ -4286,8 +4310,8 @@ export const runAuto = async ({
           return;
         }
         say("AUTO: the epic is closed but its closeout never reached the issue; posting it now.");
-        postCloseoutToIssue(readFileSync(close.closeout.path, "utf8"));
-        postMinorsToIssue();
+        postIssueSafely(() => postCloseoutToIssue(readFileSync(close.closeout.path, "utf8")), "closeout");
+        postIssueSafely(() => postMinorsToIssue(), "minors");
         return;
       }
       // Same retry, for the minors checklist: owed and never posted, and still
@@ -4297,7 +4321,7 @@ export const runAuto = async ({
         && (close.closeout?.head ?? null) === (headSha(root) ?? null)
       ) {
         say("AUTO: the epic is closed but its minor findings never reached the issue; posting them now.");
-        postMinorsToIssue();
+        postIssueSafely(() => postMinorsToIssue(), "minors");
         return;
       }
       sayMinorsStillOwed();
@@ -4430,13 +4454,23 @@ export const runAuto = async ({
     // anything written there is overwritten without trace. Five reflections
     // reached that conclusion separately before it was ever written down.
     await postRunAccount({ markdown, fixReport });
-    // Second comment, not appended to the first. The account above is about the
-    // CODE and is read before merging; this is about the RUN and is read when
-    // the same thing goes wrong again. One comment carrying both would be
+    // The issue posts come BEFORE the reflection, because the reflector reads a
+    // copy of state.json and would otherwise see both posts as never made (#57).
+    // Fails open: a post that fails or throws records its error in state, so
+    // the reflection is still written and reads the failure rather than a
+    // post. The re-entry path above retries either.
+    postIssueSafely(() => postCloseoutToIssue(markdown), "closeout");
+    postIssueSafely(() => postMinorsToIssue(), "minors");
+    try {
+      saveState(state);
+    } catch (error) {
+      say(`AUTO: could not save state after the epic-issue posts (${String(error?.message ?? error)}); the reflection runs anyway.`);
+    }
+    // Second PR comment, not appended to the first. The account above is about
+    // the CODE and is read before merging; this is about the RUN and is read
+    // when the same thing goes wrong again. One comment carrying both would be
     // scrolled past by whichever reader came for the other half.
     await postReflection(await runCloseoutReflection(outcome));
-    postCloseoutToIssue(markdown);
-    postMinorsToIssue();
     saveState(state);
     // Last, after every step that could still want a pane.
     await reapIntegratorPane();
