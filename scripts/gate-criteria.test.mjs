@@ -12,7 +12,7 @@ import {
   verifierReportCounts,
 } from "./verifier.mjs";
 import { fixerItems } from "./fixer.mjs";
-import { renderCloseout } from "./auto.mjs";
+import { closeoutFixerSkips, renderCloseout } from "./auto.mjs";
 
 const BUILT = "## Objective\nBuild it.\n\n## Acceptance criteria\n- `npm test` passes\n- the CLI exits 0\n";
 const GATE = "## Objective\nLook at it.\n\n## Acceptance criteria\n- `afk epic 1 --accept=3` has run\n- the running app shows the new panel\n";
@@ -91,4 +91,14 @@ test("#78: the closeout lists the gate's criteria under the gate with its accept
   ));
   assert.match(delegated, /✅ 3 accepted 2026-11-29T09:30:00.000Z by the delegate under "CI green"/);
   assert.match(delegated, /\n {2}- \[ \] `afk epic 1 --accept=3` has run\n {2}- \[ \] the running app shows the new panel/);
+});
+
+test("#78 review: the closeout fix pass skips a gate's criteria, even from a report saved before #78", () => {
+  const gated = dag({ gateAfter: true });
+  const skips = closeoutFixerSkips(gated, { tasks: { 2: { lifecycle: "passed" }, 3: { lifecycle: "passed" } } });
+  assert.ok(skips.includes("3"), JSON.stringify(skips));
+  assert.ok(!skips.includes("2"), "a built task that passed is still the fixer's");
+  // A pre-#78 report that scored the gate's criteria queues none of them.
+  const stale = { criteria: [{ id: "3.1", taskId: "3", verdict: "unknown", text: "`afk epic 1 --accept=3` has run", evidence: "a person does this" }], findings: [], mustFix: [] };
+  assert.deepEqual(fixerItems(stale, { skipTasks: skips }), []);
 });

@@ -47,7 +47,7 @@ const loadEpicDefault = async ({ repo, number, config }) => {
  * prompt says the runner ran them and the verifier must not. Never throws: a
  * gate that could not run is an `unavailable` record the prompt says so about.
  */
-const gateDefault = async ({ root, config, number, state = null, saveState = () => {}, epicBase = null }) => {
+export const gateDefault = async ({ root, config, number, state = null, saveState = () => {}, epicBase = null }) => {
   try {
     const { runCloseoutGate } = await import("./fixer.mjs");
     const { runBaselineChecks, DEFAULT_BASELINE_TIMEOUT_MS, epicChangedFiles } = await import("./auto.mjs");

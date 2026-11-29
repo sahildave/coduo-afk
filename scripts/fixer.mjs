@@ -1264,7 +1264,9 @@ export const runCloseoutGate = async ({
           if (state) saveState(state);
           say(again.ok
             ? "AUTO: closeout fix gate rerun passed on the same tree."
-            : `AUTO: closeout fix gate failed again on the same tree at \`${again.command}\`.`);
+            : again.command === "(closeout rerun)"
+              ? `AUTO: closeout fix gate rerun is not counted — ${again.result.stderr}`
+              : `AUTO: closeout fix gate failed again on the same tree at \`${again.command}\`.`);
           return again;
         });
         // The chain as it was asked for, in order — never a per-command exit code
@@ -1299,7 +1301,13 @@ export const runCloseoutGate = async ({
         // "rerunning" for good.
         if (record.rerun && record.rerun.passed == null) {
           record.rerun.passed = false;
-          if (state) saveState(state);
+          // Best effort: a save that fails here (the throw may have been a full
+          // disk) must not stop gate.json below from being written.
+          try {
+            if (state) saveState(state);
+          } catch (saveError) {
+            say(`AUTO: could not save the closeout rerun's outcome: ${saveError.message}`);
+          }
         }
       }
     }

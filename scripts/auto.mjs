@@ -409,6 +409,16 @@ export const onlyIntegratedMergesSince = (root, recorded, head, merges, inert = 
  * timeout in the epic's own test stays a code red. Tries the local base, then
  * `origin/<base>`.
  */
+/**
+ * The tasks whose criteria the closeout fix pass never queues: lanes that did
+ * not land (#145), and every `gate: after` task (#78), whose criteria are the
+ * human's checklist, even in a review saved before they were left out of it.
+ */
+export const closeoutFixerSkips = (dag, state) => [
+  ...unpassedTaskIds(dag, state),
+  ...gateAfterTasks(dag).map((task) => String(task.id)),
+];
+
 export const epicChangedFiles = (root, epicBase = "main") => {
   for (const base of [epicBase, `origin/${epicBase}`]) {
     const forkPoint = run(`git merge-base ${shellQuote(base)} HEAD`, { cwd: root });
@@ -3805,7 +3815,7 @@ export const runAuto = async ({
           branch: state.branch ?? dag.branch ?? null,
           baseBranch: epicBase ?? "main",
           verifierReport: report,
-          skipTasks: unpassedTaskIds(dag, state),
+          skipTasks: closeoutFixerSkips(dag, state),
           reuse: true,
           ...(fixAgent ? { runAgent: fixAgent } : {}),
         });

@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 import { writeConfig } from "./test-helpers.mjs";
-import { cli } from "./close.mjs";
+import { cli, gateDefault } from "./close.mjs";
 import { fixerReportPath } from "./fixer.mjs";
 import { verifierReportPath } from "./verifier.mjs";
 
@@ -113,4 +113,39 @@ test("S7: a redo after the fix pass re-reviews the head and runs no fixer", asyn
   assert.deepEqual(close.fixer, fixer, "the pass's record stays, so the next redo is review-only too");
   assert.equal(readFileSync(fixerReportPath(root, "545"), "utf8"), fixerBefore, "no fixer ran");
   assert.match(lines.join("\n"), /re-reviewed .* 1 must-fix/);
+});
+
+test("the redo's default gate reads the epic's diff: a timeout in a test the epic added is not rerun (#77 review)", async (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "afk-close-gate-")));
+  const scratch = realpathSync(mkdtempSync(join(tmpdir(), "afk-close-gate-runs-")));
+  t.after(() => { rmSync(root, { recursive: true, force: true }); rmSync(scratch, { recursive: true, force: true }); });
+  const git = (...args) => spawnSync("git", ["-c", "user.email=t@t.t", "-c", "user.name=t", ...args], { cwd: root, encoding: "utf8" });
+  git("init", "-q", "-b", "main");
+  writeFileSync(join(root, ".gitignore"), ".afk/\n");
+  git("add", ".");
+  git("commit", "-qm", "base");
+  git("checkout", "-qb", "feat/80");
+  mkdirSync(join(root, "e2e"));
+  writeFileSync(join(root, "e2e", "board.spec.ts"), "// the epic's own test\n");
+  git("add", ".");
+  git("commit", "-qm", "the epic adds a test");
+  const ran = join(scratch, "ran");
+  const check = join(scratch, "e2e.sh");
+  writeFileSync(check, [
+    "#!/bin/sh",
+    `echo run >> ${ran}`,
+    "echo '  1) [chromium] \u203a e2e/board.spec.ts:12:3 \u203a a Board loads'",
+    "echo '    Test timeout of 30000ms exceeded.'",
+    "exit 1",
+    "",
+  ].join("\n"), { mode: 0o755 });
+  const previous = process.env.AFK_GATE_LOCK_DIR;
+  process.env.AFK_GATE_LOCK_DIR = join(scratch, "lock");
+  t.after(() => { if (previous === undefined) delete process.env.AFK_GATE_LOCK_DIR; else process.env.AFK_GATE_LOCK_DIR = previous; });
+  const state = {};
+  const record = await gateDefault({ root, config: { baselineChecks: [check] }, number: "80", state, epicBase: "main" });
+  assert.equal(record.status, "failed", JSON.stringify(record));
+  assert.equal(record.failureReading?.classification, "ticket", "the epic's own test timing out is the epic's red");
+  assert.equal(readFileSync(ran, "utf8").trim().split("\n").length, 1, "no rerun");
+  assert.equal(state.gateReruns, undefined);
 });
