@@ -1789,6 +1789,34 @@ export const checkFailureReason = (check) =>
     ? `check timed out after ${Math.round(check.timeoutMs / 1000)}s: ${check.command}`
     : `check failed: ${check.command}`;
 
+// The first red check of a builder attempt, for the retry and give-up log lines
+// (#79). Null when no check was red: a builder that died or stopped before its
+// checks ran gets no reason rather than a guessed one, since a named check sends
+// the reader to that check.
+export const builderFailureReason = (verification) => {
+  const checks = Array.isArray(verification?.checks) ? verification.checks : [];
+  const failed = checks.find((check) => checkFailed(check));
+  if (!failed) return null;
+  const exit = !failed.timedOut && Number.isInteger(failed.code) ? ` (exit ${failed.code})` : "";
+  return `${checkFailureReason(failed)}${exit}`;
+};
+
+const BASELINE_FAILURE_LINE = /^\s*not ok\b|: error:/;
+const BASELINE_FAILURE_CAP = 20;
+const BASELINE_TAIL_LINES = 25;
+
+// What a red baseline prints: the lines that name a failure, then a blind tail.
+// A suite that fails one test of 73 buries the name far above its summary, which
+// a tail alone cannot show. TAP prints `not ok`; swiftlint's serious violations,
+// the Swift compiler and XCTest print `<path>:<line>: error:` (#79).
+export const baselineExcerpt = (output) => {
+  const lines = output ? output.trimEnd().split("\n") : [];
+  return {
+    failures: lines.filter((line) => BASELINE_FAILURE_LINE.test(line)).slice(0, BASELINE_FAILURE_CAP),
+    tail: lines.slice(-BASELINE_TAIL_LINES),
+  };
+};
+
 export { existsSync };
 
 // ---------------------------------------------------------------------------

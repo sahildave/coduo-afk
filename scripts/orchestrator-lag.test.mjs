@@ -103,6 +103,15 @@ test("a timeout or a silent exit the runner retries is not an event; the final f
   ]);
 });
 
+test("a retry line that names its failing check is still a retry, not an event (#79)", () => {
+  const log = [
+    "[2026-11-12T13:00:00.000Z] AUTO: builder 641 hit the 3600000ms agent deadline at 3600100ms having produced 2 files and 1000 tokens.",
+    "[2026-11-12T13:00:01.000Z] AUTO: builder 641 failed — check failed: swift test (exit 1); retrying with a fresh agent process.",
+    "[2026-11-12T14:00:01.000Z] AUTO: builder 641 failed after 1 retry — check failed: swift test (exit 1).",
+  ].join("\n");
+  assert.deepEqual(laneEvents(log).map((e) => [e.task, e.kind, e.at.slice(11, 16)]), [["641", "failed", "14:00"]]);
+});
+
 test("--project=<main checkout> measures an epic-worktree run", (t) => {
   const { repo, root } = fixture(t);
   const before = process.env.AFK_EPIC_ROOT;

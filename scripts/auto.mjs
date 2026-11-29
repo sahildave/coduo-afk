@@ -31,6 +31,8 @@ import {
   details,
   renderTaskGraphSection,
   resolveBackend,
+  baselineExcerpt,
+  builderFailureReason,
 } from "./lib.mjs";
 import {
   AWAITING_ACCEPTANCE,
@@ -2396,15 +2398,10 @@ export const runAuto = async ({
       // before a single lane starts, and a bare "baseline check failed" sends
       // the operator to re-run it by hand — where it often passes, because the
       // orchestrator that was loading the machine has just exited.
-      //
-      // TAP `not ok` lines first and a blind tail second: a suite that fails one
-      // test of 73 buries the name hundreds of lines above the summary, which is
-      // exactly the case a tail alone cannot show.
-      const output = `${baseline.stdout ?? ""}${baseline.stderr ?? ""}`.trimEnd();
-      const failures = output.split("\n").filter((line) => /^\s*not ok\b/.test(line));
+      const { failures, tail } = baselineExcerpt(`${baseline.stdout ?? ""}${baseline.stderr ?? ""}`);
       say(`AUTO: baseline check failed before scheduling: ${command}`);
-      if (failures.length) say(failures.slice(0, 20).join("\n"));
-      if (output) say(output.split("\n").slice(-25).join("\n"));
+      if (failures.length) say(failures.join("\n"));
+      if (tail.length) say(tail.join("\n"));
       exitBeforeScheduler();
       return 1;
     }
@@ -3307,12 +3304,14 @@ export const runAuto = async ({
       // (#215) Held until a later attempt passes; a lane that never does
       // records no defect, it fails.
       noteLaneDefect(taskRuntime, { verification: result.verification, attempt: taskRuntime.builderAttempt });
+      const reason = builderFailureReason(result.verification);
       taskRuntime.lifecycle = "pending";
       taskRuntime.retryAt = Date.now();
       if (resetForRetry(taskId, taskRuntime))
-        say(`AUTO: builder ${taskId} failed; retrying with a fresh agent process.`);
+        say(`AUTO: builder ${taskId} failed${reason ? ` — ${reason}` : ""}; retrying with a fresh agent process.`);
     } else {
-      say(`AUTO: builder ${taskId} failed after ${maxBuilderRetries} ${maxBuilderRetries === 1 ? "retry" : "retries"}.`);
+      const reason = builderFailureReason(result.verification);
+      say(`AUTO: builder ${taskId} failed after ${maxBuilderRetries} ${maxBuilderRetries === 1 ? "retry" : "retries"}${reason ? ` — ${reason}` : ""}.`);
       if (recordOutcome(taskId, true, result.verification?.durationMs) === "infra") {
         // Suspected environmental failure: leave the ticket unmarked. It never got
         // a fair run, so marking it failed would poison a good ticket and block
