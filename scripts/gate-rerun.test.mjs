@@ -31,6 +31,8 @@ const deliveryLine = (...args) => status.deliveryLine(...args);
 const gateRerunLines = (...args) => status.gateRerunLines(...args);
 
 process.setMaxListeners(60);
+// The machine's gate lock is shared with live epics; waiting on theirs hangs this suite.
+process.env.AFK_GATE_LOCK_DIR ??= mkdtempSync(join(tmpdir(), "afk-gate-rerun-lock-"));
 
 const fakeBin = (() => {
   const bin = mkdtempSync(join(tmpdir(), "afk-gate-rerun-bin-"));
@@ -173,6 +175,21 @@ test("an environment-classed red baseline that fails twice halts with no third r
     assert.equal(fx.state().lastGreenBaseline, undefined);
     assert.match(fx.log(), /baseline rerun failed again on the same tree; halting/);
     assert.match(fx.log(), /baseline check failed before scheduling/);
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test("a baseline that hits baselineTimeoutMs says it timed out, not that it failed", async () => {
+  // coduo-games #65: the baseline was killed at 600s, and the log's last line was
+  // a harmless Dart build notice that read as the cause.
+  const fx = repoWith({ failRuns: 0, failOutput: "" });
+  try {
+    writeConfig(fx.repo, { ...readConfig(fx.repo), baselineChecks: ["sleep 30"], baselineTimeoutMs: 500 });
+    fx.git("commit", "-qam", "slow baseline");
+    assert.equal(await start(fx.repo), 1);
+    assert.match(fx.log(), /AUTO: baseline check timed out after 0\.5s \(baselineTimeoutMs\): sleep 30/);
+    assert.doesNotMatch(fx.log(), /baseline check failed before scheduling/);
   } finally {
     fx.cleanup();
   }

@@ -146,9 +146,9 @@ parser the epic's `afk:` block uses, so the runner stays dependency-free.
   shape #365 shipped. Unset, the closeout asks the reviewer for the list by grep
   and says on its face that nobody computed it. The command's exit code is
   ignored — knip exits non-zero whenever it finds anything.
-- **`checkTimeoutMs`** (optional) bounds a single check command, in both places
-  one runs: inside a lane worktree, and in the post-merge gate where a hang
-  holds the whole epic because integration is serial. Defaults to `1800000` —
+- **`checkTimeoutMs`** (optional) bounds a single check command inside a lane
+  worktree and in the post-merge gate, where a hang holds the whole epic
+  because integration is serial. Defaults to `1800000` —
   30 minutes, matching `agent.timeoutMs`, and deliberately not 10, because a
   cold `xcodebuild` lane pays for a full Swift compile before the first test
   runs. A check that hits the bound fails its attempt with `check timed out
@@ -156,7 +156,10 @@ parser the epic's `afk:` block uses, so the runner stays dependency-free.
   in the log, in `verification.json` (`timedOut: true`) and in the evidence the
   retry is handed. Raise it if your suite is genuinely slower. There is no way
   to switch it off: "no bound" is how a `swift test` sat behind a macOS consent
-  dialog for six hours with nobody awake to click it.
+  dialog for six hours with nobody awake to click it. It does not reach the
+  baseline: each `baselineChecks` command is bounded by `baselineTimeoutMs`
+  instead, default `600000` (10 minutes), and one that hits it halts the start
+  with `baseline check timed out after Ns (baselineTimeoutMs): <command>`.
 - **`requiredEnv`** (optional) names secrets the preflight verifies are present
   before the first builder is spawned, so a missing token fails with a message
   instead of looking like a run of bad tickets.
