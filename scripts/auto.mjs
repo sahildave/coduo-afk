@@ -2407,7 +2407,10 @@ export const runAuto = async ({
       // the operator to re-run it by hand — where it often passes, because the
       // orchestrator that was loading the machine has just exited.
       const { failures, tail } = baselineExcerpt(`${baseline.stdout ?? ""}${baseline.stderr ?? ""}`);
-      say(`AUTO: baseline check failed before scheduling: ${command}`);
+      // A killed check's tail is whatever it printed last, which is not the cause.
+      say(baseline.timedOut
+        ? `AUTO: baseline check timed out after ${baselineTimeoutMs / 1000}s (baselineTimeoutMs): ${command}`
+        : `AUTO: baseline check failed before scheduling: ${command}`);
       if (failures.length) say(failures.join("\n"));
       if (tail.length) say(tail.join("\n"));
       exitBeforeScheduler();

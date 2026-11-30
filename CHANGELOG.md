@@ -2,6 +2,12 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **A baseline that hits `baselineTimeoutMs` says so (2026-11-30).** It used to
+  print "baseline check failed before scheduling" and a tail that ended on
+  whatever the killed command printed last; it now prints `baseline check timed
+  out after Ns (baselineTimeoutMs): <command>`. No config or behaviour change.
+  `checkTimeoutMs` never bounded the baseline; `docs/first-hour.md` now says so.
+
 - **The closeout reflection is written after the closeout and the minor findings reach the epic issue (2026-11-29, #57).**
   The reflector used to run first, so its copy of `state.json` always had
   `closeout.issueCommentedAt` and `epicClose.minorsComment.postedAt` null, and
