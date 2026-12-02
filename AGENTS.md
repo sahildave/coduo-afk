@@ -226,6 +226,11 @@ Not built in yet. Until it is, a builder that runs out of context is lost work.
 
 - `node afk.mjs selftest` exercises the runner without making real agent calls.
   Run it before and after any change to `scripts/`.
+- No new code comments. `scripts/no-comments` (run by `scripts/no-comments.test.mjs`)
+  fails when a file has more comment lines than `scripts/no-comments.baseline` allows;
+  a file not listed gets none. Say it in the code (a name, a constant, a test) or in a
+  doc. After deleting comments run `scripts/no-comments --update`, which only lowers
+  the baseline; `--show <file>` prints a file's comment lines.
 - A test that needs a port takes one from `freePort()` in `scripts/free-port.mjs`,
   which binds 0 and lets the kernel choose. Fourteen call sites used to compute
   one from `process.pid` with a per-file base and modulus; the ranges overlapped,
