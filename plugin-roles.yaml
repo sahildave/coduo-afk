@@ -20,7 +20,7 @@ _baseline:
   verifier:
     offer: [diagnosing-bugs]
   fixer:
-    always: [karpathy-guidelines]
+    always: [karpathy-guidelines, coduo-no-comments]
     offer: [diagnosing-bugs]
   reflector:
     # No skills. `/reflect` and `/debrief` write to the operator's own memory and
