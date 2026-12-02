@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-cd "$(git rev-parse --show-toplevel)"
+cd "$(dirname "$0")/.."
 baseline=scripts/no-comments.baseline
 count='
 function quotes(s,   n) { n = gsub(/["\047`]/, "", s); return n }
