@@ -690,7 +690,9 @@ test("a process on `::` at the dashboard's port does not get the printed link: t
   const logPath = join(dir, "dashboard.log");
   isolateEnv(t, dir);
   const squatter = createServer((_, res) => { res.writeHead(200); res.end("squatter"); });
-  await new Promise((done) => squatter.listen(0, "::", done));
+  const refusal = await new Promise((done) => squatter.once("error", done).listen(0, "::", () => done(null)));
+  if (refusal?.code === "EAFNOSUPPORT") return t.skip("this host has no IPv6, so no process can hold `::`");
+  assert.equal(refusal, null);
   t.after(() => squatter.close());
   const port = squatter.address().port;
 
