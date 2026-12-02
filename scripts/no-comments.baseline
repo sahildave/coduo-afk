@@ -40,7 +40,7 @@
 179	scripts/epic-spec.mjs
 42	scripts/epic-spec.test.mjs
 520	scripts/epic.mjs
-238	scripts/epic.test.mjs
+239	scripts/epic.test.mjs
 10	scripts/failure-reasons.test.mjs
 49	scripts/fate.mjs
 15	scripts/fate.test.mjs
@@ -76,7 +76,7 @@
 30	scripts/hub/inbox.mjs
 77	scripts/hub/page.js
 62	scripts/hub/page.mjs
-51	scripts/hub/plan.mjs
+52	scripts/hub/plan.mjs
 82	scripts/hub/runs.mjs
 18	scripts/hub/send.mjs
 28	scripts/hub/server.mjs
@@ -129,7 +129,7 @@
 126	scripts/permission-broker.mjs
 30	scripts/permission-broker.test.mjs
 39	scripts/plan-review-gate.test.mjs
-302	scripts/plan-review.mjs
+303	scripts/plan-review.mjs
 60	scripts/plan-review.test.mjs
 173	scripts/pr.mjs
 94	scripts/pr.test.mjs
@@ -152,7 +152,7 @@
 56	scripts/restart.test.mjs
 46	scripts/review.mjs
 31	scripts/review.test.mjs
-601	scripts/roles.mjs
+602	scripts/roles.mjs
 6	scripts/root-flag.test.mjs
 7	scripts/run.mjs
 440	scripts/runtime-herdr.mjs
@@ -160,7 +160,7 @@
 31	scripts/salvage.test.mjs
 434	scripts/scheduler.mjs
 518	scripts/selftest.mjs
-72	scripts/stack-lint.test.mjs
+73	scripts/stack-lint.test.mjs
 539	scripts/stack.mjs
 143	scripts/stack.test.mjs
 87	scripts/start.mjs

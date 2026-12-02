@@ -10,9 +10,9 @@ FNR == 1 { hash = FILENAME !~ /\.(dart|swift|kt|kts|gradle|ts|js|mjs)$/; block =
   if (hash) { if ($0 ~ /^[ \t]*#/ && $0 !~ /^#!/ && $0 !~ /^[ \t]*# *shellcheck /) hit = 1 }
   else if (block) { hit = 1; if ($0 ~ /\*\//) block = 0 }
   else if ($0 ~ /^[ \t]*\/\*/) { hit = 1; if ($0 !~ /\*\//) block = 1 }
-  else if ($0 ~ /^[ \t]*\/\/ *(ignore|ignore_for_file|coverage:ignore|dart format|swift-tools-version|@ts-|eslint-)/) hit = 0
+  else if ($0 ~ /^[ \t]*\/\/ *(ignore|ignore_for_file): *[a-z0-9_]+( *, *[a-z0-9_]+)* *$/ || $0 ~ /^[ \t]*\/\/ *(coverage:ignore|dart format|swift-tools-version|@ts-|eslint-)/) hit = 0
   else if ($0 ~ /^[ \t]*\/\//) hit = 1
-  else if ((i = match($0, /[ \t]\/\/[ \t]*[^ \t]/)) && $0 !~ /\/\/ *(ignore|coverage:ignore)/ && quotes(substr($0, 1, i)) % 2 == 0) hit = 1
+  else if ((i = match($0, /[ \t]\/\/[ \t]*[^ \t]/)) && $0 !~ /\/\/ *(ignore: *[a-z0-9_]+( *, *[a-z0-9_]+)*|coverage:ignore-[a-z]+) *$/ && quotes(substr($0, 1, i)) % 2 == 0) hit = 1
   if (hit) { n[FILENAME]++; if (show) print FILENAME ":" FNR ": " $0 }
 }
 END { if (!show) for (f in n) print n[f] "\t" f }'
