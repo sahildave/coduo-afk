@@ -35,4 +35,11 @@ while IFS=$'\t' read -r file have allowed; do
     echo "no-comments: $file is down to $have comment lines from $allowed. Run: scripts/no-comments --update"; fail=1
   fi
 done < <(join -t $'\t' -a 1 -a 2 -e 0 -1 2 -2 2 -o 0,1.1,2.1 <(now) <(sort -k2 "$baseline"))
+if base=$(git merge-base HEAD origin/main 2>/dev/null) && was=$(git show "$base:$baseline" 2>/dev/null); then
+  while IFS=$'\t' read -r file allowed before; do
+    if (( allowed > before )); then
+      echo "no-comments: $baseline raises $file from $before to $allowed. The baseline only goes down, and a moved file starts at 0: say it in the code or in docs/adr"; fail=1
+    fi
+  done < <(join -t $'\t' -a 1 -e 0 -1 2 -2 2 -o 0,1.1,2.1 <(sort -k2 "$baseline") <(sort -k2 <<<"$was"))
+fi
 exit $fail
