@@ -1,13 +1,3 @@
-// The place a human learns a task is gated is `afk status`, and until now it was
-// the one place that would not tell them how to ungate it: `pending (gated)` and
-// nothing else, with the release verb several screens down in `afk help`. The
-// runner holds every value the command needs, so a placeholder is not an option
-// — these tests pin the literal `afk epic 296 --task=260`.
-//
-// The third test is the one that keeps the other two honest. `scripts/status.mjs`
-// used to be a top-level script that read `.afk/state.json` and printed at import
-// time, so there was nothing to call; if the extraction ever regresses, importing
-// the module talks and this test says so.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -46,8 +36,6 @@ test("an ungated run prints no release command", () => {
     }),
     [],
   );
-  // A gated task whose dependencies have not passed is not ready, and a command
-  // that would be refused is worse than no command.
   assert.deepEqual(
     gatedReleaseLines({
       dag: {
@@ -65,8 +53,6 @@ test("an ungated run prints no release command", () => {
 });
 
 test("importing status runs nothing", () => {
-  // A child process, because this file has already imported the module: an
-  // in-process re-import is served from the cache and would prove nothing.
   const status = resolve(here, "status.mjs");
   const out = execFileSync(
     process.execPath,
@@ -76,8 +62,6 @@ test("importing status runs nothing", () => {
   assert.equal(out, "");
 });
 
-// #292: one routing row per task — preferred backend/model, the backend/model
-// the latest attempt ACTUALLY ran on (after a fallback too), and why.
 test("afk status prints a builder routing row per task with preferred and actual model", () => {
   const dir = mkdtempSync(join(tmpdir(), "afk-status-routing-"));
   try {
@@ -104,7 +88,6 @@ test("afk status prints a builder routing row per task with preferred and actual
     const out = execFileSync(process.execPath, [resolve(here, "status.mjs")], { cwd: dir, encoding: "utf8" });
     assert.match(out, /#401: codex\/gpt-5\.6-luna → claude\/claude-opus-5-5 · Codex reported its usage limit exhausted; retried on Claude Opus/);
     assert.match(out, /#402: claude\/claude-opus-5-5 → claude\/claude-opus-5-5 · default/);
-    // #295: an escalated task shows every attempt, not only the last one.
     assert.match(out, /#401: .* · attempts codex\/gpt-5\.6-luna \(rate_limited\), claude\/claude-opus-5-5\n/);
     assert.doesNotMatch(out, /#402: .*attempts/);
   } finally {
@@ -112,9 +95,6 @@ test("afk status prints a builder routing row per task with preferred and actual
   }
 });
 
-// #294: the tier, the Jev answers that decided it and the Jev version per task,
-// "router skipped: <reason>" for a ticket that fell back, and a run with no key
-// says once why the router was skipped.
 const statusOf = (state) => {
   const dir = mkdtempSync(join(tmpdir(), "afk-status-tiers-"));
   try {

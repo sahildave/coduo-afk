@@ -1,8 +1,3 @@
-// scripts/measure-report.test.mjs — `afk measure dashboard` and `afk measure
-// report` over the docs/measure rows (#182).
-//
-// Every test writes its fixture to its own temp directory and points
-// AFK_MEASURE_ROOT there: nothing here reads or writes the real docs/measure.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -90,12 +85,10 @@ test("dashboard writes one svg per graph and names every fixture epic", (t) => {
   const html = readFileSync(path, "utf8");
   assert.equal(html.match(/<svg/g).length, GRAPHS.length);
   assert.equal(GRAPHS.length, 6);
-  // In the order the ticket lists them.
   const order = GRAPHS.map((graph) => html.indexOf(`id="graph-${graph.id}"`));
   assert.ok(order.every((index, i) => index > 0 && (i === 0 || index > order[i - 1])), String(order));
   for (const epic of FIXTURE_EPICS) assert.ok(html.includes(`#${epic}`), `epic #${epic} missing`);
   for (const project of ["alpha", "beta"]) assert.ok(html.includes(`<option value="${project}">`), project);
-  // No network from the page: no external script, stylesheet or image.
   assert.ok(!/<script[^>]+src=|<link[^>]+href=|https?:\/\//.test(html.replace(/http:\/\/www\.w3\.org\/2000\/svg/g, "")));
 });
 

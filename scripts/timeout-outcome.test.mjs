@@ -1,8 +1,3 @@
-// #73: a builder killed at agent.timeoutMs after doing real work must read as its
-// own event, not as a plain builder failure — otherwise a correct ticket is marked
-// DEAD after three timeouts and the operator is sent to the ticket instead of
-// raising the deadline. These lock the classification (`timedOutWithWork`) and the
-// operator-facing label (`timeoutOutcome`) that carry that distinction.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { timedOutWithWork } from "./scheduler.mjs";
@@ -49,10 +44,10 @@ test("timeoutOutcome labels a productive timeout, naming deadline, elapsed, file
   const outcome = timeoutOutcome(deadlineKillWithWork, 900_000);
   assert.ok(outcome, "a productive timeout must produce an outcome, not null");
   assert.equal(outcome.timedOut, true);
-  assert.match(outcome.note, /900000ms agent deadline/); // the configured deadline
-  assert.match(outcome.note, /899000ms/); // elapsed
-  assert.match(outcome.note, /5 files/); // files produced
-  assert.match(outcome.note, /160000 tokens/); // 40k in + 120k out
+  assert.match(outcome.note, /900000ms agent deadline/);
+  assert.match(outcome.note, /899000ms/);
+  assert.match(outcome.note, /5 files/);
+  assert.match(outcome.note, /160000 tokens/);
 });
 
 test("timeoutOutcome leaves unavailable token telemetry unknown", () => {

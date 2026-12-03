@@ -1,9 +1,4 @@
 #!/bin/sh
-# Mock worker for the herdr slice-0 demo (scripts/herdr-demo.mjs).
-# Runs inside a herdr pane; HERDR_PANE_ID is set by herdr itself.
-# The completion sentinel lives in this file, not the invocation line,
-# so `pane wait-output` cannot match the echoed command text.
-
 if [ "$1" = "merge" ]; then
   task="$2"
   herdr pane report-metadata "$HERDR_PANE_ID" --source afk:progress --title "merging #$task" --token "progress=merging #$task" >/dev/null 2>&1

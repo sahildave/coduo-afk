@@ -1,23 +1,3 @@
-// scripts/hub/server.mjs — the hub's HTTP surface (#229). Plain `node:http`,
-// bound to 127.0.0.1 only.
-//
-//   GET  /            the page (scripts/hub/page.mjs)
-//   GET  /favicon.ico the coduo.co icon (icon.png, served as image/png)
-//   GET  /runs.json   the run list the page is drawn from
-//   GET  /usage.html, /lanes.html, /usage, /lanes, /lanes/compare
-//                     the AFK spending and AFK lanes views (scripts/machine-views.mjs)
-//   GET  /targets     [{name, state}], state `warm Nm | cold Nm | no session`
-//   POST /comment     {target, anchor: {run, field}, quote?, text}
-//   POST /respond     {target, verdict, markdown}
-//
-// Any page in the browser can POST to localhost, so every POST must carry the
-// token this process put in its page (`x-afk-hub-token`), an `Origin`, when
-// sent, that is this hub, and a `Host` that is this hub (a DNS-rebound name
-// is refused). The Host check runs on every request, GETs included, so a
-// DNS-rebound page cannot read the page or its token (#236 H2). The token is
-// new on every start: a page left open across a restart is told to reload.
-// GETs send no CORS header, so another origin can trigger them but never read
-// them.
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -53,11 +33,9 @@ const readBody = (req) => new Promise((resolve, reject) => {
 
 const hostsOf = (port) => [`127.0.0.1:${port}`, `localhost:${port}`];
 
-/** Why any request is refused for its Host, or null. */
 export const hostRefusal = (req, { port }) =>
   (hostsOf(port).includes(req.headers.host) ? null : `host ${req.headers.host ?? "(none)"} is not this hub`);
 
-/** Why a POST is refused, or null. */
 export const refusal = (req, { token, port }) => {
   const hosts = hostsOf(port);
   const origin = req.headers.origin;
@@ -66,7 +44,6 @@ export const refusal = (req, { token, port }) => {
   return null;
 };
 
-/** The fields to store for a POST body, or a string saying why it is refused. */
 const parseSend = (path, body) => {
   if (!body || typeof body !== "object") return "body must be a JSON object";
   if (typeof body.target !== "string" || !NAME.test(body.target)) return "target must be a session name";
@@ -98,14 +75,12 @@ export const startHub = ({ port, env = process.env }) => {
         res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
         res.end(renderPage(await hubView(env), { token }));
       } else if (req.method === "GET" && path === "/favicon.ico") {
-        // icon.png is coduo-website app/icon.ico: a PNG despite that name.
         res.writeHead(200, { "content-type": "image/png", "cache-control": "max-age=86400" });
         res.end(readFileSync(new URL("./icon.png", import.meta.url)));
       } else if (req.method === "GET" && path === "/runs.json") {
         json(res, 200, await listRuns(env));
       } else if (req.method === "GET" && serveMachineView(req, res)) {
-        // /usage.html, /lanes.html and their JSON: the AFK spending and AFK
-        // lanes tabs, served from the modules the dashboard uses.
+        return;
       } else if (req.method === "GET" && path === "/targets") {
         json(res, 200, (await listTargets(env)).map(({ name, state }) => ({ name, state })));
       } else if (req.method === "POST" && (path === "/comment" || path === "/respond")) {
@@ -125,8 +100,6 @@ export const startHub = ({ port, env = process.env }) => {
   });
   return new Promise((resolve, reject) => {
     server.once("error", reject);
-    // Only after the port is ours: a second `afk hub` that fails to bind must
-    // not queue the running hub's in-flight items.
     server.listen(port, "127.0.0.1", () => { resolveStranded(env); resolve({ server, token }); });
   });
 };

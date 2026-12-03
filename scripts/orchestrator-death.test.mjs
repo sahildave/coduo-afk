@@ -1,15 +1,3 @@
-// #144 (and #136): the orchestrator died silently on a mid-run throw, four
-// times on atlas-workspace epics, and nothing noticed for up to 2h13m.
-//
-//   #841  TypeError in `ledgerDirty` on a failed spawn           (#136)
-//   #865  ENOSPC from a retry's bootstrap `npm ci`
-//   #874  ENOSPC writing `verification.json`
-//   #790  `git worktree remove` failing after the merge had passed
-//
-// Each test below reproduces one of those shapes, or one of the three things
-// the issue asks for (a visible death, a disk check before launch, cleanup that
-// cannot kill a passed merge). `auto.mjs` is imported as a namespace so a
-// missing export fails its own test, not the whole file.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -30,7 +18,6 @@ import { removeTaskWorktree, taskWorktree, worktreeRoot } from "./worktree.mjs";
 const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" });
 const statusScript = fileURLToPath(new URL("./status.mjs", import.meta.url));
 
-/** A repo whose lanes live in a temp dir this test owns, removed after. */
 const makeRepo = (t, config = null) => {
   const base = realpathSync(mkdtempSync(join(tmpdir(), "afk-death-")));
   const repo = join(base, "repo");
@@ -53,8 +40,6 @@ const makeRepo = (t, config = null) => {
   return { base, repo };
 };
 
-// The auth preflight's `claude`: the only agent any test here would spawn,
-// and every builder and integrator below is stubbed or never reached.
 const fakeClaude = (() => {
   const bin = mkdtempSync(join(tmpdir(), "afk-death-bin-"));
   writeFileSync(join(bin, "claude"), "#!/bin/sh\nexit 0\n");
@@ -87,15 +72,7 @@ const enospc = (message = "ENOSPC: no space left on device, open 'verification.j
   return error;
 };
 
-// ---------------------------------------------------------------------------
-// Separate cleanup from merge
-// ---------------------------------------------------------------------------
-
 test("removeTaskWorktree returns, and the directory is gone, when `git worktree remove` fails with it present", (t) => {
-  // Epic #790: `Cannot remove worktree …: Directory not empty` after all nine
-  // post-merge checks passed. The throw killed the scheduler and left a merged
-  // task with no `worktreeRemoved`. A `git` shim makes exactly that one
-  // subcommand fail, with the directory still on disk.
   const { base, repo } = makeRepo(t);
   const lane = join(worktreeRoot(repo), "7");
   git(repo, "worktree", "add", "-q", "-b", "afk/task-7", lane);
@@ -118,23 +95,17 @@ test("removeTaskWorktree returns, and the directory is gone, when `git worktree 
   assert.equal(existsSync(lane), false, "the rm -rf fallback removed the lane");
   assert.equal(cleanup.removed, true);
   assert.match(cleanup.warning, /git worktree remove failed .*Directory not empty.*fell back to rm -rf/);
-  // `git worktree prune` dropped the registration, so the branch could go too.
   assert.doesNotMatch(git(repo, "worktree", "list"), /task-7|\/7\b/);
   assert.equal(cleanup.branchDeleted, true);
 });
 
 test("reconcile retries the cleanup of a passed task that is missing worktreeRemoved", (t) => {
-  // The state a failed cleanup leaves: merged, `passed`, and the lane still on
-  // disk. The worktree-list sweep only sees lanes git still lists, so state is
-  // the one record that can find the rest.
   const { repo } = makeRepo(t);
   const lane = join(worktreeRoot(repo), "8");
   git(repo, "worktree", "add", "-q", "-b", "afk/task-8", lane);
   const state = {
     tasks: {
       8: { lifecycle: "passed", branch: "afk/task-8", worktreeRemoved: false, cleanupWarning: "old" },
-      // Already clean, and a gate accepted by a human with no lane at all:
-      // neither is touched.
       9: { lifecycle: "passed", branch: "afk/task-9", worktreeRemoved: true },
       10: { lifecycle: "passed" },
     },
@@ -147,14 +118,7 @@ test("reconcile retries the cleanup of a passed task that is missing worktreeRem
   assert.equal(state.tasks[8].cleanupWarning, undefined);
 });
 
-// ---------------------------------------------------------------------------
-// Make death visible
-// ---------------------------------------------------------------------------
-
 test("a throw inside the scheduler loop records a fatal in state.json, notifies, and afk status names it", async (t) => {
-  // A `worktreeSetup.link` naming a missing path throws from `prepareBuilder`,
-  // inside the loop, after a healthy start — the same place #841's TypeError
-  // came from. It is a config fault every lane shares, so it stays fatal.
   const { repo } = makeRepo(t, {
     maxParallel: 1,
     defaultChecks: ["true"],
@@ -184,7 +148,6 @@ test("a throw inside the scheduler loop records a fatal in state.json, notifies,
     status.stdout,
   );
 
-  // The dashboard reads the same record.
   const merged = mergeDashboardState({ tasks: [{ id: "401", dependsOn: [] }] }, state, [], () => false);
   assert.deepEqual(merged.runtime.fatal, state.fatal);
 });
@@ -209,12 +172,6 @@ test("a restart clears the previous run's fatal record", async (t) => {
   assert.equal(stateOf(repo).fatal, undefined);
 });
 
-// ---------------------------------------------------------------------------
-// Check disk before launch
-// ---------------------------------------------------------------------------
-
-// The baseline command writes into the same log the runner does, so the order
-// of the two lines is the order they happened in.
 const BASELINE_MARK = "echo BASELINE-RAN >> .afk/agent-auto.log";
 
 test("free space below maxParallel × perLaneBytes prints a disk warning before any baseline command runs", async (t) => {
@@ -262,21 +219,13 @@ test("diskPreflight: ok above the threshold, and when free space cannot be measu
   assert.equal(auto.diskPreflight({ ...args, freeBytes: Number.NaN }).level, "ok");
 });
 
-// ---------------------------------------------------------------------------
-// ENOSPC is the lane's failure, not the process's
-// ---------------------------------------------------------------------------
-
 test("ENOSPC in a lane's bootstrap fails that task as infra, and the run ends normally", async (t) => {
-  // Epic #865: `npm ci` in `worktreeSetup.run` hit ENOSPC and the throw came up
-  // through `bootstrapWorktree` into `runAuto`, killing the run for 2h13m.
   const { repo } = makeRepo(t, {
     maxParallel: 1,
     defaultChecks: ["true"],
     baselineChecks: [],
     worktreeSetup: { run: ["sh npm-ci.sh"] },
   });
-  // A committed script, so the command line itself says nothing about a disk
-  // and the log line has to come from its stderr, as `npm ci`'s does.
   writeFileSync(
     join(repo, "npm-ci.sh"),
     'echo "npm ERR! code ENOSPC" >&2\necho "npm ERR! nospc ENOSPC: no space left on device, write" >&2\nexit 1\n',
@@ -290,8 +239,6 @@ test("ENOSPC in a lane's bootstrap fails that task as infra, and the run ends no
   assert.equal(state.tasks[401].lifecycle, "infra_failed", log);
   assert.equal(state.tasks[401].diskFull.where, "worktree bootstrap");
   assert.match(log, /builder 401 hit a full disk during worktree bootstrap — npm ERR! nospc ENOSPC/);
-  // `infra_failed` is rebuildable, so the lane gets one more go; the second
-  // full disk trips the harness breaker and the run stops on its own terms.
   assert.match(log, /2 lanes never reached the API/);
   assert.doesNotMatch(log, /AUTO: fatal/);
   assert.equal(state.fatal, undefined);
@@ -317,14 +264,10 @@ test("ENOSPC writing a builder's record fails that task as infra, not the run, a
   assert.equal(state.tasks[401].lifecycle, "infra_failed", log);
   assert.equal(state.tasks[401].diskFull.where, "a record write");
   assert.doesNotMatch(log, /AUTO: fatal/);
-  // Two attempts (the second trips the harness breaker), one teardown each.
   assert.equal(readFileSync(join(base, "lanes", "teardown.log"), "utf8").trim().split("\n").length, 2);
 });
 
 test("ENOSPC writing an integration's record is infra: main restored, ticket unmarked, no retry on the same disk", async (t) => {
-  // Epic #874: ENOSPC writing `verification.json.*.tmp` in `runIntegration`.
-  // It used to become `integration_failed`, retried at once on the same full
-  // disk and charged to the ticket; the builder path already called it infra.
   const { repo } = makeRepo(t, { maxParallel: 1, defaultChecks: ["true"], baselineChecks: [] });
   const head = git(repo, "rev-parse", "HEAD").trim();
   let laneSha = null;
@@ -343,7 +286,6 @@ test("ENOSPC writing an integration's record is infra: main restored, ticket unm
         verification: { checks: [] },
       };
     },
-    // Merges for real, then dies writing its record — the #874 order.
     integrate: async ({ root, branch, onPid }) => {
       integrations += 1;
       onPid(null, git(root, "rev-parse", "HEAD").trim());
@@ -355,25 +297,15 @@ test("ENOSPC writing an integration's record is infra: main restored, ticket unm
   const state = stateOf(repo);
   const log = logOf(repo);
   assert.equal(integrations, 1, "no second integration on the same full disk");
-  // Kept, not rebuilt: `infra_failed` would reset the committed lane to base.
   assert.equal(state.tasks[401].lifecycle, "ready_to_integrate", log);
   assert.equal(state.tasks[401].diskFull.where, "integration");
   assert.match(log, /integration 401 hit a full disk — ENOSPC: no space left on device/);
   assert.doesNotMatch(log, /integration_failed|AUTO: fatal/);
-  // The half-landed merge was rolled back: main never took the lane's commit.
-  // (HEAD itself moved: the runner commits its own status table.)
   assert.notEqual(spawnSync("git", ["merge-base", "--is-ancestor", laneSha, "HEAD"], { cwd: repo }).status, 0);
   assert.ok(spawnSync("git", ["merge-base", "--is-ancestor", head, "HEAD"], { cwd: repo }).status === 0);
 });
 
-// ---------------------------------------------------------------------------
-// #136: a spawn that fails outright is a failed command, not a TypeError
-// ---------------------------------------------------------------------------
-
 test("run() turns a spawn failure into a failed result instead of stdout: null", () => {
-  // Epic #841: `ledgerDirty` read `.stdout.trim()` of a spawn that never
-  // happened (EAGAIN under process pressure) and the TypeError ended the run.
-  // A missing cwd fails the spawn the same way, deterministically.
   const result = run("true", { cwd: join(tmpdir(), "afk-136-no-such-dir") });
   assert.equal(result.stdout, "");
   assert.notEqual(result.status, 0);
@@ -381,19 +313,12 @@ test("run() turns a spawn failure into a failed result instead of stdout: null",
   assert.equal(result.stdout.trim(), "", "the exact call that threw in ledgerDirty");
 });
 
-// ---------------------------------------------------------------------------
-// PR #148 review pass
-// ---------------------------------------------------------------------------
-
-/** Running, as opposed to a zombie still answering signal 0. */
 const running = (pid) => {
   const ps = spawnSync("ps", ["-o", "state=", "-p", String(pid)], { encoding: "utf8" });
   return ps.status === 0 && !/^\s*Z/.test(ps.stdout);
 };
 
 test("a builder whose promise rejects with ENOSPC has its agent stopped before the task is rebuilt", async (t) => {
-  // `saveState` inside `onPid` can throw ENOSPC while the detached agent runs
-  // on. Clearing the pid and rebuilding put two agents in one worktree.
   const { repo } = makeRepo(t, { maxParallel: 1, defaultChecks: ["true"], baselineChecks: [] });
   const pids = [];
   const aliveAtNextSpawn = [];
@@ -460,8 +385,6 @@ test("a restart refused by the disk floor keeps the previous run's fatal record"
   assert.deepEqual(stateOf(repo).fatal, fatal);
 });
 
-// Replace state.json with a non-empty directory, so the next `saveState`'s
-// rename fails — the shape of a state write on a full disk.
 const breakStateWrites = (repo) => {
   const path = join(repo, ".afk", "state.json");
   rmSync(path, { force: true });
@@ -503,17 +426,14 @@ test("a disk refusal whose state write fails still refuses cleanly, through refu
 
 test("retryPassedCleanup leaves an unmerged lane alone, skips what the sweep handled, and never flips branchDeleted back", (t) => {
   const { repo } = makeRepo(t);
-  // Ahead of main, with an uncommitted file an rm -rf would take.
   const ahead = join(worktreeRoot(repo), "11");
   git(repo, "worktree", "add", "-q", "-b", "afk/task-11", ahead);
   writeFileSync(join(ahead, "c.txt"), "c\n");
   git(ahead, "add", "c.txt");
   git(ahead, "commit", "-qm", "ahead");
   writeFileSync(join(ahead, "draft.md"), "uncommitted\n");
-  // Handled by the sweep this start.
   const swept = join(worktreeRoot(repo), "12");
   git(repo, "worktree", "add", "-q", "-b", "afk/task-12", swept);
-  // Its branch already deleted by an earlier pass; only the directory is left.
   const gone = join(worktreeRoot(repo), "13");
   mkdirSync(gone, { recursive: true });
   const state = {
@@ -533,7 +453,6 @@ test("retryPassedCleanup leaves an unmerged lane alone, skips what the sweep han
 });
 
 test("runAuto retries a passed task's cleanup at startup", async (t) => {
-  // The call site, not just the function: removing it must fail a test.
   const { repo } = makeRepo(t, { maxParallel: 1, defaultChecks: ["true"], baselineChecks: [] });
   git(repo, "branch", "afk/task-501");
   const lane = taskWorktree(repo, "501");
@@ -628,11 +547,6 @@ test("runIntegration fails loudly on an unresolvable branch instead of merging a
   assert.throws(() => restoreMain(repo, ""), /no integration base was recorded/);
 });
 
-// ---------------------------------------------------------------------------
-// PR #148 second review pass
-// ---------------------------------------------------------------------------
-
-// 401 → 402, plus a gated task so neither run reaches the epic close.
 const strandDag = () => dagOf(
   TASK,
   { id: "402", title: "Dependent", dependsOn: ["401"], body: "" },
@@ -646,7 +560,6 @@ const commitIn = (worktree, name) => {
   return { outcome: "ready_to_integrate", commitSha: git(worktree, "rev-parse", "HEAD").trim(), verification: { checks: [] } };
 };
 
-// A real `--no-ff` merge, returned as the passing integration it is.
 const mergeFor = async ({ root, branch, onPid }) => {
   const integrationBase = git(root, "rev-parse", "HEAD").trim();
   onPid(null, integrationBase);
@@ -654,7 +567,6 @@ const mergeFor = async ({ root, branch, onPid }) => {
   return { outcome: "passed", integrationBase, head: git(root, "rev-parse", "HEAD").trim(), verification: { checks: [] } };
 };
 
-/** Run 1: 401 builds, then its integration hits a full disk. The operator frees space by deleting the lane. */
 const parkThenDeleteLane = async (repo) => {
   const code = await runIn(repo, {
     dag: strandDag(),
@@ -700,7 +612,6 @@ test("a parked lane whose branch is gone too is failed by name, not left in flig
   assert.match(logOf(repo), /401 was ready_to_integrate but afk\/task-401 no longer exists; marked integration_failed/);
 });
 
-/** A `git` that fails `show-ref` the way a spawn or repository error does: not exit 1. */
 const brokenShowRef = (t, base) => {
   const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
   const shim = join(base, "shim-show-ref");
@@ -730,7 +641,6 @@ test("a branch check git could not answer is never read as 'branch gone'", (t) =
 });
 
 test("a disk-full builder whose agent cannot be signalled (EPERM) and is still alive is fatal, not rebuilt", async (t) => {
-  // pid 1 is always alive and never ours to signal: the EPERM shape, safely.
   const { repo } = makeRepo(t, { maxParallel: 1, defaultChecks: ["true"], baselineChecks: [] });
   let calls = 0;
   await assert.rejects(

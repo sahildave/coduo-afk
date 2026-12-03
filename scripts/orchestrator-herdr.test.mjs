@@ -1,5 +1,3 @@
-// scripts/orchestrator-herdr.test.mjs — the argv that starts an Orchestrator in
-// a herdr pane (#208). Nothing here talks to herdr or a model.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { orchestratorStartArgs, ORCHESTRATOR_SETTINGS } from "./orchestrator-herdr.mjs";
@@ -36,14 +34,12 @@ test("runs main when invoked through a symlinked path (macOS /tmp)", async () =>
   const { join } = await import("node:path");
   const link = join(mkdtempSync(join(tmpdir(), "orch-")), "scripts");
   symlinkSync(new URL(".", import.meta.url).pathname, link);
-  // No <name>: main must run and fail with the usage error, not exit 0 silently.
   assert.throws(
     () => execFileSync(process.execPath, [join(link, "orchestrator-herdr.mjs")], { stdio: "pipe" }),
     (err) => err.status === 1 && /usage: orchestrator-herdr\.mjs/.test(err.stderr.toString()),
   );
 });
 
-// A fake `herdr` on PATH that logs each call, so main's ordering is testable.
 const runWithFakeHerdr = async (argv, env = {}) => {
   const { spawnSync } = await import("node:child_process");
   const { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, utimesSync } = await import("node:fs");
@@ -62,8 +58,6 @@ const runWithFakeHerdr = async (argv, env = {}) => {
     const when = (Date.now() - Number(env.FAKE_TRANSCRIPT_AGE_MIN) * 60_000) / 1000;
     utimesSync(t, when, when);
   }
-  // The chief of staff's store lives in this temp home; an open run is opened
-  // through the store module, as `afk cos start` would leave it.
   const cosRoot = join(dir, "cos");
   if (env.FAKE_OPEN_RUN) {
     const { createRun } = await import("./cos/store.mjs");
@@ -114,17 +108,14 @@ test("start never sends the launch line to a claude that did not reach idle, and
   assert.match(r.calls, /workspace close w1/);
 });
 
-// --- Chief-of-staff command over Orchestrators (2026-10-12) ---
 import { formatRelay, markSuggestion, orchestratorProfile } from "./orchestrator-herdr.mjs";
 
 test("read marks Claude Code's greyed prompt suggestion instead of passing it off as typed text", () => {
-  // `herdr agent read --format ansi` of an idle Orchestrator: the input line is ❯ + a dim (SGR 2) suggestion.
   const ansi = "  done.\r\n❯ \x1b[0m\x1b[2mgo with salvage if the fixer gate is green\x1b[0m\r\n";
   const out = markSuggestion(ansi);
   assert.ok(!/go with salvage/.test(out), out);
   assert.match(out, /❯\s*\[greyed suggestion, not typed\]/);
   assert.ok(!/\x1b/.test(out), "ANSI codes are stripped");
-  // Text the user really typed is not dim, and stays.
   assert.match(markSuggestion("❯ \x1b[0mmerge it\x1b[0m"), /❯ merge it/);
 });
 
@@ -134,7 +125,6 @@ test("a relay quotes the owner verbatim with source and time, or says it is the 
     'Relayed by the chief of staff. The owner said, in "CoS 2026-10-12" at 13:14 IST, verbatim: "I approve the force-push"',
   );
   assert.match(formatRelay({ decided: "salvage 548, not reset" }), /^Chief of staff decision \(rule 5, not a the owner quote\): salvage 548, not reset$/);
-  // A quote with no source is the laundering shape.
   assert.throws(() => formatRelay({ said: "x", at: "13:14 IST" }), /--session/);
   assert.throws(() => formatRelay({ said: "x", session: "s" }), /--at/);
   assert.throws(() => formatRelay({ said: "x", decided: "y", at: "a", session: "s" }), /one of/);
@@ -159,7 +149,6 @@ test("start writes a per-name profile with the owner file merged in, and stop re
   const settingsArg = r.calls.match(/--settings (\S+)/)[1];
   assert.match(settingsArg, /orchestrators\/o\.settings\.json$/);
   assert.ok(JSON.parse(readFileSync(settingsArg, "utf8")).permissions.allow.includes("Bash(afk salvage *)"));
-  // The shared profile the running Orchestrators were started with is never rewritten.
   assert.ok(!existsSync(join(settingsArg, "..", "settings.json")));
   const s = await runWithFakeHerdr(["stop", "o"], { FAKE_HOME: r.home });
   assert.equal(s.status, 0, s.stderr);
@@ -186,8 +175,6 @@ test("read heads the screen with the agent's state and transcript age, and marks
   assert.match(r.stdout, /\[greyed suggestion, not typed\]/);
   assert.ok(!/go with salvage/.test(r.stdout));
 });
-
-// --- Cold guard and start gate (#227) ---
 
 test("cold guard: a prompt to a session idle 56 min exits non-zero with the restart line; at 54 min it is delivered", async () => {
   const cold = await runWithFakeHerdr(["prompt", "o", "status?"], { FAKE_TRANSCRIPT_AGE_MIN: "56" });
@@ -225,7 +212,6 @@ test("start gate: start without an open afk cos run exits non-zero and touches n
 });
 
 test("cold guard fails closed: a session whose idle age is unknown is refused with the restart line", async () => {
-  // No transcript under ~/.claude/projects: the age cannot be read.
   for (const argv of [["prompt", "o", "status?"], ["relay", "o", "--decided", "salvage 548"]]) {
     const r = await runWithFakeHerdr(argv);
     assert.notEqual(r.status, 0, `${argv[0]}: ${r.stdout}`);

@@ -1,20 +1,3 @@
-// scripts/verifier.test.mjs — the epic's closeout review.
-//
-// **No test in this file reaches a model or the network.** Three layers, all
-// offline:
-//
-//   1. the pure functions (extraction, parsing, counting, decision, rendering)
-//      take strings and return values, and touch no process at all;
-//   2. `runVerifier` takes its agent spawn as an injected `runAgent`, so every
-//      test here supplies its own and the real `claude` is never built into a
-//      command line, let alone executed;
-//   3. one end-to-end test puts a fake `claude` shell script on PATH ahead of
-//      anything real, in a throwaway directory, following the fixture pattern in
-//      scripts/pr.test.mjs and scripts/epic.test.mjs.
-//
-// The property most worth holding is the authority split: the verifier produces
-// a report and cannot mark the epic complete. "the schema has no field for a
-// verdict" and "the decision is the runner's arithmetic" below are what hold it.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -49,9 +32,6 @@ import {
   verifierSpawnPlan,
 } from "./verifier.mjs";
 
-// A child issue body in the exact shape PLANNER.md Part 4 mandates. The whole
-// question "are acceptance criteria machine-extractable today" is answered by
-// whether this parses, so the fixture is the real heading set, in order.
 const CHILD_BODY = `## Objective
 Parse the keymap file.
 
@@ -81,10 +61,6 @@ const DAG = {
 
 const CRITERIA = extractAcceptanceCriteria(DAG);
 
-// ---------------------------------------------------------------------------
-// Seam 1 — acceptance criteria, extracted from the format that is actually written
-// ---------------------------------------------------------------------------
-
 test("criteria come from the child issues' `## Acceptance criteria` section", () => {
   assert.deepEqual(
     CRITERIA.map((entry) => entry.id),
@@ -92,8 +68,6 @@ test("criteria come from the child issues' `## Acceptance criteria` section", ()
   );
   assert.equal(CRITERIA[0].taskId, "256");
   assert.equal(CRITERIA[0].text, '`parseKeymap("")` returns `[]`');
-  // Every bullet dialect PLANNER.md's template invites: dash, task checkbox,
-  // and an ordered list.
   assert.equal(CRITERIA[1].text, "a duplicate binding throws `DuplicateBinding`");
   assert.equal(CRITERIA[2].text, "the parser is pure");
 });
@@ -113,11 +87,6 @@ test("a task with no criteria section contributes none, and does not throw", () 
 });
 
 test("a `/to-spec` epic body yields nothing — the criteria are not on the epic", () => {
-  // The honest finding behind this lane's design: `coduo-epic` produces a
-  // `/to-spec` PRD, whose headings are Problem Statement / Solution / User
-  // Stories / Implementation Decisions / Testing Decisions / Out of Scope /
-  // Further Notes, plus the `afk:` block. No acceptance-criteria section exists
-  // to read, so "the epic's acceptance criteria" means its children's.
   const epicBody = [
     "## Problem Statement",
     "Keymaps are hand-rolled.",
@@ -127,7 +96,6 @@ test("a `/to-spec` epic body yields nothing — the criteria are not on the epic
     "- rebinding UI",
   ].join("\n");
   assert.deepEqual(extractAcceptanceCriteria({ tasks: [] }, epicBody), []);
-  // But an epic that does carry the heading is not ignored.
   const withCriteria = extractAcceptanceCriteria(
     { epic: { id: "255" }, tasks: [] },
     "## Acceptance criteria\n- the CLI exits 0\n",
@@ -145,10 +113,6 @@ test("a nested subheading inside the section keeps its bullets", () => {
 });
 
 test("a soft-wrapped criterion folds into one line instead of being cut at the break", () => {
-  // Epic #388's criterion 384.2 reached the Spec axis as "…rather than an
-  // allow/deny" and the fixer queued that half sentence as the item title. The
-  // parser read one criterion per LINE, so the continuation was non-bullet
-  // prose and was dropped, silently, on every ticket written with a soft wrap.
   const body = [
     "## Acceptance criteria",
     "",
@@ -176,9 +140,6 @@ test("a blank line ends a continuation, so a following paragraph stays a preambl
 });
 
 test("a flush-left paragraph ends the fold, so nothing jumps over it", () => {
-  // Without this, an indented line AFTER an intervening preamble paragraph was
-  // glued onto the bullet above the paragraph — a criterion assembled from two
-  // sides of prose the parser had just declared it was ignoring.
   const body = [
     "## Acceptance criteria",
     "- a criterion",
@@ -199,10 +160,6 @@ test("a nested bullet stays its own criterion, and a heading still closes the se
   ].join("\n");
   assert.deepEqual(criteriaLinesIn(body), ["one", "one point five still one point five"]);
 });
-
-// ---------------------------------------------------------------------------
-// Seam 2 — prose in, structure out
-// ---------------------------------------------------------------------------
 
 const GOOD_BLOCK = {
   summary: "Two lanes landed; the parser is solid, the renderer is not.",
@@ -265,8 +222,6 @@ test("a well-formed review parses into the schema", () => {
 });
 
 test("the schema has no field for a verdict, and a model-supplied one is dropped", () => {
-  // The authority split, enforced at the boundary: even if the model claims the
-  // epic is done, nothing downstream can read that claim.
   const report = parsed({
     text: agentText({ ...GOOD_BLOCK, passed: true, complete: true, approved: "yes" }),
   });
@@ -313,8 +268,6 @@ test("out-of-range enums degrade rather than crash", () => {
   assert.deepEqual(report.mustFix, ["real one"]);
 });
 
-// --- the four ways a review fails to arrive ---------------------------------
-
 test("no json block at all is `unparseable`, and the prose survives", () => {
   const report = parsed({ text: "## Standards\nI read the diff and here is prose.\n" });
   assert.equal(report.status, "unparseable");
@@ -331,8 +284,6 @@ test("a non-zero exit is `agent_failed`, and a timeout says so specifically", ()
 });
 
 test("an expired login is `auth_failed` and names the same fix auto.mjs names", () => {
-  // One auth-death policy, not two: scripts/auto.mjs halts the loop and prints
-  // `claude auth login`. This module owns no loop, so it reports and stops.
   const report = parsed({
     agentStatus: 1,
     raw: '{"type":"result","error":"OAuth session expired"}',
@@ -347,14 +298,6 @@ test("an empty-but-valid block is called out rather than read as clean", () => {
   assert.equal(report.status, "ok");
   assert.match(report.problems[0], /treat it as no review, not as a clean one/);
 });
-
-// --- gates that could not run -----------------------------------------------
-//
-// Four separate live runs produced the same artifact: a review whose prose says
-// `gh` was denied and lint/tests could not run, whose criteria are all `met`
-// anyway, and whose report.json reads `"status":"ok","problems":[]`. The prose
-// caveat never reached the structured artifact, so the closeout comment posted
-// to the issue described a clean review of gates that never executed.
 
 test("a skipped gate the model declares is kept in the report", () => {
   const report = parsed({
@@ -388,8 +331,6 @@ test("a `gates` list is honoured too, and gates that ran are not listed", () => 
 });
 
 test("an undeclared skip is recovered from the prose, conservatively", () => {
-  // Every report on disk today was written by an agent that was never asked for
-  // the field, so the fallback is what makes those reviews readable.
   const report = parsed({
     text: agentText(
       { ...GOOD_BLOCK, criteria: [] },
@@ -411,8 +352,6 @@ test("prose that says the gates ran produces no skips", () => {
     ),
   });
   assert.deepEqual(report.skipped, []);
-  // And the JSON block itself is not scanned as prose: a finding that quotes the
-  // word "tests" inside the report block must not invent a skip.
   assert.deepEqual(parsed().skipped, []);
 });
 
@@ -427,9 +366,6 @@ test("a declared list turns the prose detector off, rather than doubling it", ()
 });
 
 test("a declared EMPTY `skipped` turns the prose detector off too", () => {
-  // The schema asks for `"skipped": []` when every gate ran, and that is the one
-  // declaration that matters: an agent saying "nothing was skipped" must not be
-  // overridden by a guess at its own prose.
   const report = parsed({
     text: agentText(
       { ...GOOD_BLOCK, skipped: [] },
@@ -438,11 +374,6 @@ test("a declared EMPTY `skipped` turns the prose detector off too", () => {
   });
   assert.deepEqual(report.skipped, []);
 });
-
-// The detector's boundary, pinned from both sides. This repo's subject matter IS
-// gates, lanes and skipping, so a review OF it is the hardest input the detector
-// sees: every false positive here was produced by a real self-review, and a
-// caveat that is usually wrong is worse than no caveat at all.
 
 test("the prose detector does not fire on review prose about gates", () => {
   for (const line of [
@@ -491,13 +422,8 @@ test("a skipped gate is visible in the verdict surface, not only in the prose", 
   assert.match(renderVerifierOutcome(report), /gh/);
 });
 
-// ---------------------------------------------------------------------------
-// Report → decision. In code, by arithmetic.
-// ---------------------------------------------------------------------------
-
 test("the decision is the runner's arithmetic over the model's observations", () => {
   const report = parsed();
-  // The model claimed nothing about totals; these are recomputed here.
   assert.deepEqual(report.counts.criteria, { met: 2, partial: 0, unmet: 1, unknown: 0 });
   assert.equal(report.counts.findings.blocker, 1);
   assert.equal(report.counts.mustFix, 1);
@@ -521,7 +447,6 @@ test("`verifierDecision` returns a recommendation, never a lifecycle", () => {
   for (const key of ["lifecycle", "passed", "complete", "status", "closed"]) {
     assert.ok(!(key in decision), `no \`${key}\` — this function closes nothing`);
   }
-  // And the whole module contains no lifecycle write.
   const source = readFileSync(
     fileURLToPath(new URL("./verifier.mjs", import.meta.url)),
     "utf8",
@@ -561,10 +486,6 @@ test("clean, criteria-unmet and inconclusive are each reachable", () => {
   );
 });
 
-// ---------------------------------------------------------------------------
-// The Reach axis (scripts/reach.mjs carries the three failures it was built for)
-// ---------------------------------------------------------------------------
-
 const CLEAN_BLOCK = {
   summary: "Everything landed.",
   criteria: CRITERIA.map((entry) => ({ id: entry.id, verdict: "met", evidence: "x" })),
@@ -573,9 +494,6 @@ const CLEAN_BLOCK = {
 };
 
 test("an unwired symbol is a must-fix decided in code, not by the model", () => {
-  // #365: the spec said add a toggle, a toggle existed and was tested, and its
-  // resolver had zero non-test callers. The model here reports a clean review
-  // with an empty `mustFix` — and the runner still blocks.
   const report = parsed({
     text: agentText({
       ...CLEAN_BLOCK,
@@ -590,8 +508,6 @@ test("an unwired symbol is a must-fix decided in code, not by the model", () => 
 });
 
 test("a seam the review did not open is a must-fix; one it read is not", () => {
-  // #642: two lanes wrote one file and every gate was green. `read: false` and
-  // `read: true` must not collapse into one outcome.
   const unread = parsed({
     text: agentText({
       ...CLEAN_BLOCK,
@@ -622,8 +538,6 @@ test("a seam the review did not open is a must-fix; one it read is not", () => {
 });
 
 test("a seam that does not say it was read counts as unread", () => {
-  // Fails closed on purpose: the whole of #642 is an unreviewed join reading as
-  // reviewed, so anything other than an explicit `true` is "nobody opened it".
   for (const value of [undefined, null, "yes", 1]) {
     const report = parsed({
       text: agentText({ ...CLEAN_BLOCK, seams: [{ file: "a.ts", tasks: ["1", "2"], read: value }] }),
@@ -663,10 +577,6 @@ test("the Reach lists render, and an epic with neither gets no empty section", (
 });
 
 test("the runner's Reach evidence reaches the prompt the verifier reads", () => {
-  // `render` blanks any mark the role's value set does not name, so a
-  // `{{reachBlock}}` nobody supplied is erased silently — the trap
-  // `VERIFIER_REPORT_PATH_MARK` exists to dodge. This is the test that the
-  // wiring in roles.mjs is present at all.
   const prompt = rolePrompt(roleFor("verifier"), null, {
     epic: { id: 654 },
     branch: "feat/654",
@@ -686,9 +596,6 @@ test("the runner's Reach evidence reaches the prompt the verifier reads", () => 
 });
 
 test("the computed unwired list reaches the prompt as fact, and its absence as absence", () => {
-  // The list is a set-diff the runner already made. Handing the model the same
-  // question by grep AND the answer invites it to argue with the answer, so the
-  // prompt has to say which one this is.
   const withList = rolePrompt(roleFor("verifier"), null, {
     epic: { id: 654 }, branch: "feat/654", schema: "{}", criteria: [], tasks: [],
     reach: {
@@ -697,15 +604,11 @@ test("the computed unwired list reaches the prompt as fact, and its absence as a
     },
   });
   assert.match(withList, /`FieldKindIcon` — `src\/features\/shared\/components\/FieldGlyph\.tsx`/);
-  // An epic that wired everything it exported: a stated zero, which is a real
-  // finding and not the same sentence as the absence below.
   const empty = rolePrompt(roleFor("verifier"), null, {
     epic: { id: 654 }, branch: "feat/654", schema: "{}", criteria: [], tasks: [],
     reach: { seams: [], undeclaredWrites: [], untouchedAllowed: [], unwired: [] },
   });
   assert.match(empty, /Unwired exports: none/);
-  // And a project that declares no `reachReport` gets the grep fallback named,
-  // because "the runner did not look" must not render as "nothing was found".
   const absent = rolePrompt(roleFor("verifier"), null, {
     epic: { id: 654 }, branch: "feat/654", schema: "{}", criteria: [], tasks: [],
     reach: { seams: [], undeclaredWrites: [], untouchedAllowed: [], unwired: null },
@@ -714,8 +617,6 @@ test("the computed unwired list reaches the prompt as fact, and its absence as a
 });
 
 test("no Reach evidence says so rather than rendering an empty section", () => {
-  // "nobody computed the seams" and "there are no seams" are different facts,
-  // and a blank section is read as the second.
   const prompt = rolePrompt(roleFor("verifier"), null, {
     epic: { id: 654 },
     branch: "feat/654",
@@ -755,10 +656,6 @@ test("a diff-only review says so instead of reporting a full pass", () => {
   );
 });
 
-// ---------------------------------------------------------------------------
-// Report → markdown. Templating, deterministic, token-free.
-// ---------------------------------------------------------------------------
-
 test("the rendering is deterministic and states that it is advisory", () => {
   const report = parsed({ meta: { ranAt: "2026-08-18T09:00:00.000Z" } });
   const markdown = renderVerifierMarkdown(report);
@@ -773,34 +670,20 @@ test("the rendering is deterministic and states that it is advisory", () => {
   assert.match(markdown, /❌ \| a duplicate binding throws/);
 });
 
-// The collapsed state has to answer the question on its own, or collapsing has
-// just hidden the review. Every `<summary>` carries its own counts, and the two
-// things a human opens a closeout FOR — an unmet criterion and a blocker — are
-// rendered `<details open>` so they need no click.
 test("a collapsed section still says what it contains", () => {
   const markdown = renderVerifierMarkdown(parsed());
   assert.match(markdown, /<summary><b>Acceptance criteria — 2\/3 met<\/b> &nbsp; ✅ 2 met · ❌ 1 unmet/);
   assert.match(markdown, /<summary><b>Standards — 1 finding\(s\)<\/b> &nbsp; ⚪ 1 minor<\/summary>/);
-  // GitHub renders nothing inside <details> without the blank line after
-  // </summary>; losing it shows the reader raw HTML.
   for (const block of markdown.split("<details").slice(1))
     assert.match(block, /<\/summary>\n\n/, "every details block needs a blank line after its summary");
 });
 
-// The `<details>` that owns a given summary line, so the assertion is about
-// that block's own `open` and not whichever one happened to be nearby.
 const blockFor = (markdown, needle) => {
   const at = markdown.indexOf(needle);
   assert.notEqual(at, -1, `no section named ${needle}`);
   return markdown.slice(markdown.lastIndexOf("<details", at), at);
 };
 
-// Folding is only a win if it folds the LONG documents, and the long ones are
-// exactly the ones with unmet criteria and blockers. An earlier cut opened any
-// section containing either, which on Lumina #203 (36 criteria, 13 not met)
-// opened everything and rendered 140 visible lines against the old 115 — worse
-// than not folding at all. So everything folds, and the summary carries what
-// the open table was for: which criteria to chase, and the blocker titles.
 test("every section folds, including the ones with unmet criteria", () => {
   const markdown = renderVerifierMarkdown(parsed());
   assert.match(blockFor(markdown, "Acceptance criteria — 2/3"), /^<details>/);
@@ -811,7 +694,6 @@ test("the collapsed summary names what to chase, so folding hides nothing action
   const markdown = renderVerifierMarkdown(parsed());
   const criteria = markdown.split("\n").find((line) => line.includes("Acceptance criteria — 2/3"));
   assert.match(criteria, /<b>chase:<\/b> 256\.2/, "the unmet criterion's id is on the summary line");
-  // The fixture's blocker is on the Spec axis; Standards carries the minor.
   const spec = markdown.split("\n").find((line) => line.includes("Spec — 1 finding"));
   assert.match(spec, /<b>blocker:<\/b> Duplicate detection missing/, "the blocker's title is on the summary line");
   const standards = markdown.split("\n").find((line) => line.includes("Standards — 1 finding"));
@@ -852,13 +734,6 @@ test("the one-line outcome says plainly that it marks nothing complete", () => {
   assert.match(outcome, /does not mark the epic complete/);
 });
 
-// --- a review that predates the branch's current HEAD -----------------------
-//
-// `afk finish` prints whatever report is on disk. On epic #391 that report was
-// eight commits old and the operator quoted a blocker deleted hours earlier.
-// The report always knew which commit it read; nothing compared it to the one
-// the branch is on now.
-
 const reviewedAt = (head) =>
   parsed({ head, meta: { epic: { id: 391, title: "Closeout" }, ranAt: "2026-08-24T09:15:00.000Z" } });
 
@@ -892,10 +767,6 @@ test("rendering survives a report with nothing in it", () => {
   const empty = parseVerifierOutput({ text: "", criteria: [], agentStatus: 0 });
   assert.match(renderVerifierMarkdown(empty), /None extractable/);
 });
-
-// ---------------------------------------------------------------------------
-// Read-only, as rendered into the invocation
-// ---------------------------------------------------------------------------
 
 test("the verifier's sandbox grants no write to the repository it judges", () => {
   const role = roleFor("verifier");
@@ -949,11 +820,8 @@ test("declared gates run outside the sandbox and are allowed, nothing else chang
   assert.deepEqual(settings.sandbox.excludedCommands, [
     "xcodebuild", "xcodebuild *", "xcrun simctl", "xcrun simctl *",
   ]);
-  // The cap is untouched: the same deny list, the same writable paths.
   assert.deepEqual(settings.permissions.deny, preflightSettings(role, null).permissions.deny);
   assert.deepEqual(settings.sandbox.filesystem.allowWrite, ["/tmp", "/private/tmp", "/var/tmp"]);
-  // And it reaches the invocation, which is the only place a read-only role's
-  // profile travels.
   const agent = verifierAgent(role, { ...config, agent: { model: "claude-opus-5" } });
   const carried = JSON.parse(agent.settings);
   assert.deepEqual(carried.permissions.allow, settings.permissions.allow);
@@ -1005,10 +873,6 @@ test("adding this role did not disturb the two that existed before it", () => {
   );
 });
 
-// ---------------------------------------------------------------------------
-// Seam 3 — running it, through the injected spawn
-// ---------------------------------------------------------------------------
-
 const workspace = () => {
   const dir = mkdtempSync(join(tmpdir(), "afk-verify-"));
   return dir;
@@ -1019,8 +883,6 @@ const fakeAgent = (write) => async ({ streamPath, ...rest }) => {
   return { status: 0, timedOut: false };
 };
 
-// One `result` line is all `finalText` needs; the real stream is far larger, and
-// reproducing it here would test agent-stats.mjs rather than this module.
 const streamWith = (text) => `${JSON.stringify({ type: "result", result: text })}\n`;
 
 test("runVerifier writes prompt, transcript, report and markdown under .afk", async () => {
@@ -1045,8 +907,6 @@ test("runVerifier writes prompt, transcript, report and markdown under .afk", as
 });
 
 test("a review answered on another model records the switch on its report", async () => {
-  // The wiring, not the pure reading (scripts/model-check.test.mjs has that):
-  // a verifier whose session starts on one model and answers on another.
   const root = workspace();
   const turn = (model) => JSON.stringify({ type: "assistant", message: { model, content: [{ type: "text", text: "x" }] }, parent_tool_use_id: null });
   const report = await runVerifier({
@@ -1077,7 +937,6 @@ test("--reuse re-reviews a report that still scores a gate: after task's criteri
     spawned += 1;
     return streamWith(agentText());
   });
-  // Written before #78: task 256's criteria were scored like a built task's.
   await runVerifier({ root, config: {}, dag: DAG, runAgent });
   assert.ok(readVerifierReport(root, "255").criteria.some((entry) => entry.id === "256.1"));
   const gated = { ...DAG, tasks: DAG.tasks.map((task) => (task.id === "256" ? { ...task, gateAfter: true } : task)) };
@@ -1097,15 +956,12 @@ test("the report survives a restart, and --reuse costs no second review", async 
   });
   await runVerifier({ root, config: {}, dag: DAG, runAgent });
   assert.equal(spawned, 1);
-  // A fresh process would read it exactly this way — nothing is held in memory.
   assert.equal(readVerifierReport(root, "255").status, "ok");
   const reused = await runVerifier({ root, config: {}, dag: DAG, reuse: true, runAgent });
   assert.equal(spawned, 1, "no agent was started the second time");
   assert.equal(reused.status, "ok");
-  // Says so, so the caller does not re-announce what that earlier session recorded.
   assert.equal(reused.reused, true);
   assert.equal(readVerifierReport(root, "255").reused, undefined, "the flag is never written to disk");
-  // Without --reuse it re-reviews, so the unit stays independently re-runnable.
   await runVerifier({ root, config: {}, dag: DAG, runAgent });
   assert.equal(spawned, 2);
   rmSync(root, { recursive: true, force: true });
@@ -1143,9 +999,6 @@ test("the prompt carries the issue text itself, so gh is not a gate", async () =
     runAgent: fakeAgent(() => streamWith(agentText())),
   });
   const prompt = readFileSync(resolve(root, ".afk", "verifier", "255", "prompt.md"), "utf8");
-  // The epic body and every child body, verbatim — the sections the criteria
-  // extractor does not lift (Objective, Read first) are what the Spec axis of
-  // /code-review reads, and what it used to reach for gh to fetch.
   assert.match(prompt, /### Epic #255\n\n## Goal\nOne keymap parser\./);
   assert.match(prompt, /### Task #256 Parser\n\n## Objective\nParse the keymap file\./);
   assert.match(prompt, /### Task #257 Renderer\n\n## Objective\nDraw it\./);
@@ -1192,8 +1045,6 @@ test("a stale transcript from a previous run cannot be read as this run's", asyn
     dag: DAG,
     runAgent: fakeAgent(() => streamWith(agentText())),
   });
-  // Second run: the agent writes nothing at all. Without the pre-run removal the
-  // old transcript would be parsed as a fresh clean review.
   const report = await runVerifier({
     root,
     config: {},
@@ -1220,10 +1071,6 @@ test("runVerifier writes nowhere but .afk/verifier/<epic>/", async () => {
   rmSync(root, { recursive: true, force: true });
 });
 
-// ---------------------------------------------------------------------------
-// End to end, offline: a fake `claude` on PATH ahead of anything real
-// ---------------------------------------------------------------------------
-
 test("`afk verify` runs a whole review with a fake claude and reaches no network", () => {
   const dir = mkdtempSync(join(tmpdir(), "afk-verify-e2e-"));
   const bin = join(dir, "bin");
@@ -1232,10 +1079,6 @@ test("`afk verify` runs a whole review with a fake claude and reaches no network
   const seenCwd = join(dir, "claude-cwd.txt");
   spawnSync("mkdir", ["-p", bin, repo]);
 
-  // A real repository on a real branch, because the verifier no longer runs in
-  // the project: it runs in a disposable detached checkout of the branch it is
-  // reviewing (scripts/worktree.mjs `roleCwd`, docs/findings.md 3.2), and a bare
-  // directory would silently exercise the fallback instead of the fix.
   const git = (...args) => spawnSync("git", args, { cwd: repo, encoding: "utf8" });
   git("init", "-b", "main");
   git("config", "user.email", "runner@example.test");
@@ -1245,9 +1088,6 @@ test("`afk verify` runs a whole review with a fake claude and reaches no network
   git("commit", "-m", "base");
   git("branch", "feat/255-keymap");
 
-  // The fake agent records its own argv — which is how the read-only profile
-  // reaching the real invocation is proved without a real model — and emits a
-  // single `result` line carrying a schema-shaped review.
   const review = agentText({
     summary: "Reviewed offline.",
     criteria: [{ id: "256.1", verdict: "met", evidence: "src/keymap/parse.ts" }],
@@ -1267,8 +1107,6 @@ test("`afk verify` runs a whole review with a fake claude and reaches no network
     ].join("\n"),
     { mode: 0o755 },
   );
-  // A `gh` that answers nothing: the CLI is given --repo, and this test drives
-  // runVerifier directly, so any `gh` call at all would be a bug worth failing on.
   writeFileSync(join(bin, "gh"), "#!/bin/sh\nexit 97\n", { mode: 0o755 });
 
   const result = spawnSync(
@@ -1299,25 +1137,19 @@ test("`afk verify` runs a whole review with a fake claude and reaches no network
   assert.match(result.stdout, /RECOMMENDATION=must-fix/);
   assert.match(result.stdout, /does not mark the epic complete/);
 
-  // The read-only profile actually reached the process that ran.
   const argv = readFileSync(seen, "utf8").trim();
   assert.doesNotMatch(argv, /--dangerously-skip-permissions/);
   assert.match(argv, /--permission-mode default/);
-  // The standing instruction (prompts/_unattended.md) follows the profile.
   const settings = JSON.parse(/--settings (\{.*\}) --append-system-prompt A standing instruction/.exec(argv)?.[1] ?? "{}");
   assert.deepEqual(settings.sandbox.filesystem.allowWrite, ["/tmp", "/private/tmp", "/var/tmp"]);
   assert.ok(settings.permissions.deny.includes("Skill(herdr)"));
   assert.ok(settings.permissions.deny.includes("Write"));
 
-  // Where it ran is the cap that matters: not the project, and gone afterwards.
-  // `allowWrite` cannot take back the default grant of the agent's own cwd, so
-  // a verifier at the project root can write the branch it is gating.
   const agentCwd = readFileSync(seenCwd, "utf8").trim();
   assert.notEqual(agentCwd, realpathSync(repo));
   assert.match(agentCwd, /role-cwd-verify-255$/);
   assert.equal(existsSync(agentCwd), false, "the review copy does not outlive the review");
 
-  // Nothing was created in the project it reviewed but `.afk/`.
   assert.deepEqual(
     spawnSync("ls", ["-A", repo], { encoding: "utf8" }).stdout.trim().split("\n").sort(),
     [".afk", ".git", "src.txt"],
@@ -1326,18 +1158,6 @@ test("`afk verify` runs a whole review with a fake claude and reaches no network
 });
 
 test("a report followed by post-answer chatter is still the report", async () => {
-  // docs/failure-modes.md R1. `runVerifier` harvested the agent's FINAL message.
-  // A review finished, then two stale wait timers re-woke the agent, and the
-  // throwaway line it emitted in reply replaced the deliverable: the runner
-  // recorded `inconclusive`, rendered `0 of 37 acceptance criteria met` — zero
-  // findings on both axes — and posted that to the epic issue as if it were a
-  // clean review. The real report, a full criteria array and five must-fix
-  // items, was sitting in the transcript one file away.
-  //
-  // An empty report is not obviously wrong, which is what makes this worse than
-  // a parsing bug: `0 of N` reads as bad news rather than as NO news. Anything
-  // that can wake an agent after it answers can overwrite the answer, so the
-  // fix is to stop treating the last message as the deliverable.
   const root = workspace();
   const report = await runVerifier({
     root,
@@ -1362,7 +1182,6 @@ test("a report followed by post-answer chatter is still the report", async () =>
   });
   assert.equal(report.status, "ok", JSON.stringify(report.problems));
   assert.equal(report.counts.criteria.met, 2);
-  // And the transcript kept for a human holds the review, not just the chatter.
   assert.match(
     readFileSync(resolve(root, ".afk", "verifier", "255", "review.md"), "utf8"),
     /stale wait timer/,
@@ -1371,26 +1190,13 @@ test("a report followed by post-answer chatter is still the report", async () =>
 });
 
 test("a review is reused only for the commit it reviewed", () => {
-  // Epic #23: the epic closed three times. The first two failed and reviewed an
-  // empty branch; the third built both tasks, merged them, and REUSED the first
-  // review — so "the epic delivered nothing" was posted onto a pull request
-  // that had delivered everything. Existence is not the test; the commit is.
   const reviewed = parseVerifierOutput({ head: "aaaa1111", text: "```json\n{}\n```" });
   assert.equal(reviewed.head, "aaaa1111");
-  // And a report written before this field existed must never satisfy the
-  // check: re-reviewing costs a session, trusting a stale review costs a wrong
-  // verdict on the thing a human is about to merge.
   const legacy = parseVerifierOutput({ text: "```json\n{}\n```" });
   assert.equal(legacy.head, null);
 });
 
 test("a code block earlier in the prose does not swallow the report", () => {
-  // Epic #23, every run: the verifier's review ended in a well-formed report
-  // block and the runner said "the verifier produced no fenced `json` report
-  // block" about it. The opener pattern only recognised ```json, so a ```js
-  // block earlier in the prose desynchronised the pairing for the whole
-  // document — its CLOSER became an opener, and the report's opener was
-  // consumed as a closer.
   const review = [
     "Here is the offending code:",
     "```js",
@@ -1417,24 +1223,15 @@ test("the LAST parseable object wins, and unparseable blocks are skipped", () =>
     "```json", '{"summary":"final"}', "```",
   ].join("\n");
   assert.equal(lastJsonBlock(text).summary, "final");
-  // Nothing parseable at all is still null, not a throw.
   assert.equal(lastJsonBlock("```js\nconst x = 1;\n```"), null);
   assert.equal(lastJsonBlock(""), null);
 });
-
-// --- a `met` that rests on a stale runner artifact --------------------------
 
 const staleCriteria = (evidence) => [
   { id: "169.3", taskId: "169", source: "issue", text: "check:all passes", verdict: "met", evidence },
 ];
 
 test("a met resting on a runner artifact from an older commit renders unverified", () => {
-  // Epic #391 marked two `check:all` criteria met on the strength of
-  // `runs/169/integration-verification.json` at 2fdd0795 — a commit that
-  // predated the branch tip 0517da3d. The review sandbox could run none of its
-  // six gates, so this artifact WAS the evidence, and it described a different
-  // tree. A tick that rests on that is not the same claim as a tick that rests
-  // on a gate, and only this tells them apart.
   const marked = markStaleEvidence(
     staleCriteria("runs/169/integration-verification.json — all nine checks at code 0"),
     { head: "0517da3d", artifactCommit: () => "2fdd0795" },
@@ -1453,9 +1250,6 @@ test("a met resting on a current artifact is left alone", () => {
 });
 
 test("evidence that is not a runner artifact is never called stale", () => {
-  // The overwhelmingly common case: a file, a symbol, a test name. There is no
-  // commit to compare and inventing one would caveat every criterion in the
-  // report — noise that would train a reader to skip the column.
   for (const evidence of ["src/services/query-keys.ts:42", "the scope test in issue-reference-cache.test.ts", null]) {
     const marked = markStaleEvidence(staleCriteria(evidence), {
       head: "0517da3d",
@@ -1466,7 +1260,6 @@ test("evidence that is not a runner artifact is never called stale", () => {
 });
 
 test("an unreadable artifact makes no claim either way", () => {
-  // The house rule everywhere else in this file: no evidence is not evidence.
   const marked = markStaleEvidence(staleCriteria("runs/169/verification.json"), {
     head: "0517da3d",
     artifactCommit: () => null,
@@ -1475,10 +1268,6 @@ test("an unreadable artifact makes no claim either way", () => {
 });
 
 test("the runner's own bookkeeping commit does not make evidence stale", () => {
-  // `flushStatuses` commits docs/progress.md, runs/<id>/integration-verification.json
-  // and the ledger immediately after EVERY merge, so the artifact commit is
-  // essentially never the head. Comparing SHAs caveated three criteria on epic
-  // #389 against a branch whose source tree had not moved at all.
   const marked = markStaleEvidence(staleCriteria("runs/19/integration-verification.json"), {
     head: "cf5b4208",
     artifactCommit: () => "38109186",
@@ -1498,9 +1287,6 @@ test("a real source change between the artifact and the head is still stale", ()
 });
 
 test("git that cannot answer falls back to comparing the SHAs", () => {
-  // An unknown commit or no repo at all. An unanswerable question is not
-  // evidence of freshness, so the old, noisier behaviour is what it degrades
-  // to — never a silent tick.
   for (const changedPaths of [() => null, undefined]) {
     const marked = markStaleEvidence(staleCriteria("runs/19/integration-verification.json"), {
       head: "cf5b4208",
@@ -1538,28 +1324,9 @@ test("the criteria heading and the decision both count the unverified ticks", ()
   );
 });
 
-// ---------------------------------------------------------------------------
-// The report as a FILE, with the harvested prose as the fallback
-// ---------------------------------------------------------------------------
-//
-// docs/failure-modes.md R1 again, one layer lower. "a report followed by
-// post-answer chatter is still the report" above fixed the harvest by reading
-// the whole transcript instead of the final message. It did not change the fact
-// that the verdict travels as prose: anything that can wake an agent after it
-// answers can still overwrite the answer, and an empty report reads as clean.
-//
-// So the runner now hands the agent a writable scratch path and asks for the
-// fenced block to be written there as well. The file is the channel; the prose
-// is the fallback, because losing a review to a missing file would be worse
-// than reading one out of prose. Which channel actually carried it is recorded
-// in `problems`, so a fallback is visible rather than silent.
-
 const scratchPath = (root) => join(root, "scratch-report.md");
 
 test("an absent report file falls back to harvested text", async () => {
-  // The fail-open guarantee, and the reason this test was written before the
-  // prompt asked for a file at all: with nothing at the scratch path, the
-  // review still has to come back.
   const root = workspace();
   const scratch = scratchPath(root);
   const report = await runVerifier({
@@ -1593,8 +1360,6 @@ test("a written report file beats the harvested text", async () => {
     dag: DAG,
     scratchReportPath: scratch,
     runAgent: fakeAgent(({ }) => {
-      // The agent writes the file, then a stale timer overwrites its final
-      // message with something else entirely. The file wins.
       writeFileSync(scratch, agentText(fileBlock, "written by the agent\n"));
       return streamWith(agentText({ ...GOOD_BLOCK, summary: "from the chatter", findings: [] }));
     }),
@@ -1603,15 +1368,11 @@ test("a written report file beats the harvested text", async () => {
   assert.equal(report.summary, "from the file");
   assert.equal(report.findings.length, 1);
   assert.equal(report.findings[0].title, "only the file knows this");
-  // And the prose the human reads is still the transcript, not the file.
   assert.match(report.prose, /from the chatter/);
   rmSync(root, { recursive: true, force: true });
 });
 
 test("a whole-file JSON report uses the file channel without requiring fences", async () => {
-  // Live Codex smoke #45 wrote the dedicated scratch report as a plain JSON
-  // object. The content was valid, but the parser only searched for fenced
-  // blocks and silently fell back to the transcript.
   const root = workspace();
   const scratch = scratchPath(root);
   const fileBlock = { ...GOOD_BLOCK, summary: "raw JSON from the file" };
@@ -1691,20 +1452,12 @@ test("the report names the channel it came from", async () => {
   assert.equal(fallback.reportChannel, "transcript");
   assert.equal(fromFile.reportChannel, "file");
   const named = (report) => report.problems.filter((problem) => problem.includes(scratch));
-  // The fallback is a degradation and says so. The healthy path is NOT a
-  // problem: `problems` renders as ⚠️ and becomes `verifierDecision`'s
-  // `blocking` list on a non-ok run, so a line filed there for the channel that
-  // worked warned on every clean review and blocked on every failed one.
   assert.equal(named(fallback).length, 1, JSON.stringify(fallback.problems));
   assert.equal(named(fromFile).length, 0, JSON.stringify(fromFile.problems));
   assert.deepEqual(fromFile.problems, [], "a healthy review has nothing to warn about");
   rmSync(root, { recursive: true, force: true });
 });
 
-// The scratch path is where the verdict comes from, so it must not be a fixed
-// location shared by every run and every user on the host: two runs of one epic
-// id — ordinary under `afk epic --worktree` — would otherwise read each other's
-// report, and any local user could write one.
 test("the derived scratch report path is unique per run", () => {
   const first = verifierScratchReportPath("255");
   const second = verifierScratchReportPath("255");
@@ -1718,11 +1471,6 @@ test("the derived scratch report path is unique per run", () => {
   );
 });
 
-// prompts/verifier.md tells the agent that the scratch report path is writable
-// and to write it with a heredoc. Under Codex nothing enforced that: the role
-// renders to `--sandbox read-only`, the heredoc fails, and the review silently
-// degrades to harvesting the final prose — the outcome AGENTS.md records as
-// "an empty report reads as clean". These pin the enforcement.
 test("a Codex verifier can write the report path its prompt names", () => {
   const reportPath = verifierScratchReportPath("255");
   const plan = verifierSpawnPlan({
@@ -1731,9 +1479,6 @@ test("a Codex verifier can write the report path its prompt names", () => {
     reportPath,
     backend: "codex",
   });
-  // The disposable checkout is the cap, so writing inside it is what Claude
-  // Code already grants by granting the cwd. The scratch directory is the one
-  // path beyond it.
   assert.equal(plan.agent.sandbox, "workspace-write");
   assert.deepEqual(plan.addDirs, [dirname(reportPath)]);
   const command = buildAgentCommand(plan.agent, {
@@ -1750,9 +1495,6 @@ test("a Codex verifier can write the report path its prompt names", () => {
 });
 
 test("without a disposable checkout the Codex verifier stays read-only", () => {
-  // The fallback cwd is the project this role is gating (`spawnVerifier` says so
-  // on stderr). A lost report is recoverable; a verifier that can edit the
-  // branch it is reviewing is not.
   const plan = verifierSpawnPlan({
     agent: { backend: "codex", command: "codex", sandbox: "read-only" },
     cwd: null,
@@ -1778,10 +1520,6 @@ test("the Claude verifier invocation is unchanged by the Codex grant", () => {
 });
 
 test("the transport adds no status value", () => {
-  // `ok` / `unparseable` / `agent_failed` / `auth_failed` covers every failure a
-  // transport can have: the file was there or it was not, and the fallback
-  // behind it already has a name for every way it can come back empty. A fifth
-  // value would mean every consumer's `status !== "ok"` branch is now wrong.
   const allowed = new Set(["ok", "unparseable", "agent_failed", "auth_failed"]);
   const source = readFileSync(new URL("./verifier.mjs", import.meta.url), "utf8");
   const assigned = [...source.matchAll(/\bstatus = "([a-z_]+)"/g)].map((match) => match[1]);
@@ -1792,8 +1530,6 @@ test("the transport adds no status value", () => {
 test("the prompt names the scratch path the runner will read back", async () => {
   const root = workspace();
   const scratch = scratchPath(root);
-  // Through the injected seam, not by guessing the path: whatever `runVerifier`
-  // hands `runAgent` is what the real agent is launched with.
   let handed = null;
   await runVerifier({
     root,
@@ -1817,24 +1553,12 @@ test("the prompt names the scratch path the runner will read back", async () => 
   rmSync(root, { recursive: true, force: true });
 });
 
-// ---------------------------------------------------------------------------
-// Network egress — opt-in by host, and the destructive deny that rides with it
-// ---------------------------------------------------------------------------
-//
-// Granting the reviewer network access is what turns `supabase db reset` from
-// "could not start a local stack" into "dropped the developer's database". The
-// cwd cap is a filesystem cap; it protects nothing about a local Postgres. So
-// the two land together and these tests hold them together.
-
 test("a project that names no host gets no network key at all", () => {
   const sandbox = preflightSettings(roleFor("verifier"), "/tmp/wt", {}).sandbox;
   assert.equal(sandbox.network, undefined, "byte-identical to before this existed");
 });
 
 test("named hosts render as sandbox.network.allowedDomains", () => {
-  // The key name is load-bearing and was wrong once: an earlier cut wrote
-  // `network.allow`, which the runtime does not read, so the payload would
-  // have been accepted in silence with every gate as denied as before.
   const config = { roles: { verifier: { network: ["eu.infisical.com", "fonts.googleapis.com"] } } };
   const sandbox = preflightSettings(roleFor("verifier"), "/tmp/wt", config).sandbox;
   assert.deepEqual(sandbox.network, { allowedDomains: ["eu.infisical.com", "fonts.googleapis.com"] });
@@ -1858,8 +1582,6 @@ test("the destructive commands are denied whatever the project configures", () =
 });
 
 test("a declared gate cannot re-enable a destructive command", () => {
-  // Deny outranks allow in Claude Code, so listing `supabase` as a gate grants
-  // `supabase start` and still cannot grant `supabase db reset`.
   const config = { roles: { verifier: { gates: ["supabase"] } } };
   const settings = preflightSettings(roleFor("verifier"), "/tmp/wt", config).permissions;
   assert.ok(settings.allow.includes("Bash(supabase:*)"), "the gate is allowed");
@@ -1873,16 +1595,7 @@ test("gh reaches no default allowlist, so the reviewer cannot write to what it g
     assert.equal(hosts.includes(host), false, `${host} must not be granted by default`);
 });
 
-// ---------------------------------------------------------------------------
-// The Reach axis's `unwired` list — computed, not asked of the model
-// ---------------------------------------------------------------------------
-
 test("collectReach computes unwired from the project's reachReport at both commits", () => {
-  // A real repository and two real commits, because the whole mechanic is that
-  // the runner can produce the base payload and the review sandbox cannot: the
-  // command has to run in a checkout of the merge-base, which needs a second
-  // worktree. `cat` stands in for `knip --production --reporter json` so the
-  // test stays offline; what it exercises is the two checkouts, not knip.
   const dir = mkdtempSync(join(tmpdir(), "afk-reach-"));
   const repo = join(dir, "work");
   spawnSync("mkdir", ["-p", repo]);
@@ -1911,7 +1624,6 @@ test("collectReach computes unwired from the project's reachReport at both commi
     dag: { epic: { id: "654" }, tasks: [{ id: "654", allowedPaths: ["knip-out.json"] }] },
     config: { reachReport: "cat knip-out.json" },
   });
-  // The ratchet: `alreadyDead` is unused at BOTH commits and must not appear.
   assert.deepEqual(reach.unwired, [
     { file: "src/features/shared/components/FieldGlyph.tsx", symbol: "FieldKindIcon" },
   ]);
@@ -1919,8 +1631,6 @@ test("collectReach computes unwired from the project's reachReport at both commi
 });
 
 test("collectReach leaves unwired null when the project declares no reachReport", () => {
-  // Absence, not `[]`. An empty list renders as "this epic wired everything it
-  // exported", which is a claim no project without the command has earned.
   const dir = mkdtempSync(join(tmpdir(), "afk-reach-off-"));
   const repo = join(dir, "work");
   spawnSync("mkdir", ["-p", repo]);
@@ -1937,7 +1647,6 @@ test("collectReach leaves unwired null when the project declares no reachReport"
 
   const reach = collectReach({ root: repo, branch: "feat/1-x", baseBranch: "main", dag: { tasks: [] }, config: {} });
   assert.equal(reach.unwired, null);
-  // A command that cannot produce a payload is the same answer, not a crash.
   const broken = collectReach({
     root: repo, branch: "feat/1-x", baseBranch: "main", dag: { tasks: [] },
     config: { reachReport: "echo 'Error: Cannot find module' >&2; exit 1" },
@@ -1947,10 +1656,6 @@ test("collectReach leaves unwired null when the project declares no reachReport"
 });
 
 test("a computed unwired list replaces the model's, and the runner blocks on it", () => {
-  // The authority split, applied to this list. The model is asked for `unwired`
-  // by grep as a fallback, and a model that answered `[]` — the easy answer, and
-  // the one #365 got away with — must not be able to erase a set-diff the runner
-  // computed from two knip payloads.
   const report = parseVerifierOutput({
     text: agentText({ summary: "Nothing unwired here.", unwired: [] }),
     criteria: [],
@@ -1965,14 +1670,6 @@ test("a computed unwired list replaces the model's, and the runner blocks on it"
     /1 symbol this epic added with no non-test caller/,
   );
 });
-
-// ---------------------------------------------------------------------------
-// #142 — a review with no block still reaches the record
-// ---------------------------------------------------------------------------
-//
-// Five atlas-workspace closeouts reviewed in prose, emitted no block, and the
-// runner kept none of it. #865's prose held seven numbered findings; the record
-// said `findingsTotal: 0` and every axis rendered `(0)` / `_No findings._`.
 
 const PROSE_ONLY = [
   "## Criteria walk",
@@ -2017,7 +1714,6 @@ test("a review with no block recovers its numbered findings from prose, each mar
 test("a review with no block keeps the unwired export its prose names", () => {
   const report = parsed({ text: PROSE_ONLY, raw: PROSE_ONLY });
   assert.deepEqual(report.unwired, [{ symbol: "StoredMarker", file: "src/markers.ts", recovered: "prose" }]);
-  // A list the runner computed still wins over anything read out of prose.
   const computed = parsed({ text: PROSE_ONLY, raw: PROSE_ONLY, meta: { unwired: [{ symbol: "Real", file: "a.ts" }] } });
   assert.deepEqual(computed.unwired, [{ symbol: "Real", file: "a.ts" }]);
 });
@@ -2043,9 +1739,6 @@ test("an unparseable review renders its finding counts as unknown, never as zero
   assert.match(recovered, /`StoredMarker` \(`src\/markers\.ts`\) — added by this epic, no non-test caller _\(recovered from prose\)_/);
 });
 
-// A transcript that ended on a promise to look later. #878: "The waiter is
-// armed. I'll pick up the test summary when it fires." #896: "Still running.
-// I'll check again when it finishes." Both were harvested as the review.
 const initLine = (session) => `${JSON.stringify({ type: "system", subtype: "init", session_id: session, model: "claude-opus-5" })}\n`;
 const waiting = (session) => `${initLine(session)}${streamWith("Still running. I'll check again when it finishes.")}`;
 
@@ -2090,9 +1783,6 @@ test("a session that answers the nudge with another wait is harvested, not nudge
   rmSync(root, { recursive: true, force: true });
 });
 
-// #74: the closeout that read 0 of 47 met, all unknown. Its heredoc to the
-// report path was refused, and it finished with prose and no block, so no
-// wait was ever said and no nudge was sent.
 test("a session that finishes with prose and no report is nudged once for the block", async () => {
   const root = workspace();
   const calls = [];
@@ -2136,8 +1826,6 @@ test("a session with no report that answers the nudge with prose again is harves
 });
 
 test("a session with no report and no session to resume records no nudge: it never could be (#74 review)", async () => {
-  // Codex streams carry no session id. A stop without one is not a nudge that
-  // failed, and its missing block is already reported as a problem of its own.
   const root = workspace();
   const report = await runVerifier({
     root,
@@ -2152,8 +1840,6 @@ test("a session with no report and no session to resume records no nudge: it nev
 });
 
 test("an empty but well-formed report in the scratch file is never nudged (#74 review)", async () => {
-  // A clean review of an epic with no criteria: no summary, no findings, no
-  // criteria, and still the review. Nudging it buys a second session over it.
   const root = workspace();
   let calls = 0;
   await runVerifier({
@@ -2213,10 +1899,6 @@ test("the nudge's command line resumes the session; no other command line change
   assert.doesNotMatch(buildAgentCommand(agent, paths), /--resume/);
 });
 
-// ---------------------------------------------------------------------------
-// #142 review follow-up — recovery reads the final message, and reads it well
-// ---------------------------------------------------------------------------
-
 const assistantLine = (text) => `${JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text }] } })}\n`;
 const transcriptOf = (...messages) =>
   `${initLine("sess-r")}${messages.map(assistantLine).join("")}${streamWith(messages.at(-1))}`;
@@ -2224,7 +1906,6 @@ const recoveredFrom = (raw, meta = {}) => {
   const text = messages(raw);
   return parseVerifierOutput({ text, raw, criteria: CRITERIA, meta });
 };
-// Everything the agent said, as `runVerifier` hands it to the parser.
 const messages = (raw) =>
   raw.split("\n").filter(Boolean).map((line) => JSON.parse(line))
     .filter((e) => e.type === "assistant").map((e) => e.message.content[0].text).join("\n\n");
@@ -2253,7 +1934,6 @@ test("recovery is capped, and the overflow is counted where a reader sees it", (
 });
 
 test("a request to the human is not a finding", () => {
-  // A bailing verifier's numbered asks became fixer items.
   const raw = transcriptOf([
     "I could not finish. To continue:",
     "1. Grant Bash permission for `npm test`.",
@@ -2265,9 +1945,6 @@ test("a request to the human is not a finding", () => {
   assert.deepEqual(recoveredFrom(raw).findings.map((entry) => entry.title), ["Duplicate detection is missing"]);
 });
 
-// /tmp/s865.mjs from the #149 review: #865's real layout. Sub-headings under
-// `## Standards` stay standards, a bold pseudo-heading switches axis, and the
-// spec deviations were a markdown table.
 const S865 = `## Standards
 ### Hard violations
 1. Hardcoded English strings bypass the i18n rule at \`ItemCard.tsx:126\`.
@@ -2312,7 +1989,6 @@ test("on an unparseable review the runner's own seams reach the record, unread",
   const report = recoveredFrom(transcriptOf("No block, sorry."), { seams: [{ file: "src/shared.ts", tasks: ["657", "661"] }] });
   assert.deepEqual(report.seams, [{ file: "src/shared.ts", tasks: ["657", "661"], read: false, note: null }]);
   assert.match(renderVerifierMarkdown(report), /`src\/shared\.ts` — written by #657, #661 — \*\*not opened by this review\*\*/);
-  // An `ok` review keeps the seams its block reported.
   const ok = parsed({ meta: { seams: [{ file: "src/shared.ts", tasks: ["657", "661"] }] } });
   assert.deepEqual(ok.seams, []);
 });
@@ -2330,22 +2006,16 @@ test("a criteria walk is not a list of findings, with or without verdict words",
   assert.deepEqual(recoveredFrom(raw).findings.map((entry) => entry.title), ["The drawer never closes on Escape"]);
 });
 
-// ---------------------------------------------------------------------------
-// #142 review follow-up — the nudge fires on a wait, and only on a wait
-// ---------------------------------------------------------------------------
-
 const lastSays = (text) => `${initLine("sess-w")}${assistantLine(text)}${streamWith(text)}`;
 
 test("the nudge fires on waiting-on-a-background-command phrasing, and on nothing else", async () => {
   const { endsWaiting } = await import("./verifier.mjs");
   const table = [
-    // #878 and #896, verbatim.
     ["The waiter is armed. I'll pick up the test summary when it fires.", true],
     ["Still running. I'll check again when it finishes.", true],
     ["Tests are running now; I'll report back once they complete.", true],
     ["Let me wait for the build to finish before writing the report.", true],
     ["The suite is still executing (bash id 3). Will write the report after.", true],
-    // Finished reviews that mention running or waiting.
     ["Report written to /tmp/x/report.json. Every gate ran in the foreground; nothing is still running.", false],
     ["Review complete. Criterion 4.2 stays unknown: it is waiting on a human sign-off.", false],
     ["Done. The e2e suite runs in the background of CI, not here; the report is in the file.", false],
@@ -2367,8 +2037,6 @@ test("a review that already reported, by file or by transcript, is never nudged"
       runAgent: fakeAgent(() => {
         calls += 1;
         if (channel === "file") writeFileSync(scratch, agentText());
-        // The #149 review's case: a valid report file, then a closing line
-        // that the old pattern read as a wait.
         return `${initLine("sess-f")}${channel === "transcript" ? assistantLine(agentText()) : ""}${streamWith("Still running. I'll check again when it finishes.")}`;
       }),
     });
@@ -2410,8 +2078,6 @@ test("the nudge resumes in the checkout the first session left, without recreati
   git("branch", "feat/x");
   const bin = join(dir, "bin");
   spawnSync("mkdir", ["-p", bin]);
-  // Prints its working directory's listing into the stream, which is how this
-  // test sees which checkout the agent ran in.
   writeFileSync(join(bin, "claude"), "#!/bin/sh\nls -a\n");
   spawnSync("chmod", ["+x", join(bin, "claude")]);
   const previous = { PATH: process.env.PATH, AFK_WORKTREE_ROOT: process.env.AFK_WORKTREE_ROOT };
@@ -2431,7 +2097,6 @@ test("the nudge resumes in the checkout the first session left, without recreati
   assert.ok(existsSync(cwd), "kept for the nudge");
   writeFileSync(join(cwd, "left-by-session-one"), "x");
   await spawnVerifier({ ...args, resume: "sess-7" });
-  // Recreating the checkout (`createRoleCwd`) removes it first, marker and all.
   assert.match(readFileSync(args.streamPath, "utf8"), /left-by-session-one/, "the nudge ran in the same checkout");
   assert.ok(!existsSync(cwd), "the nudge cleans up after itself");
 });
@@ -2463,12 +2128,7 @@ test("a nudge that dies keeps the first session's review, and says why", async (
   }
 });
 
-// ---------------------------------------------------------------------------
-// #149 second review — recovery walks back to the message that has findings
-// ---------------------------------------------------------------------------
-
 test("recovery walks back from a final message with no findings to the last one that has them", () => {
-  // /tmp/ra149.mjs: findings in one message, then "Report above."
   const raw = transcriptOf(
     "## Findings\n1. **Webhook double-charges on 502** — `src/pay.ts:40`\n2. **No idempotency key stored**",
     "Report above.",
@@ -2477,8 +2137,6 @@ test("recovery walks back from a final message with no findings to the last one 
 });
 
 test("a closing synthesis of bold-lead paragraphs is read as findings", () => {
-  // The dominant real shape: numbered findings in the axis messages, then a
-  // closing synthesis of `**→ Title.** detail` paragraphs.
   const raw = transcriptOf(
     "## Standards\n1. Earlier numbered finding",
     [
@@ -2497,7 +2155,6 @@ test("a closing synthesis of bold-lead paragraphs is read as findings", () => {
   ]);
 });
 
-// /tmp/over149.mjs and /tmp/sev149.mjs from the second review.
 test("bullets and table rows count only under a findings heading, and never a verdict row or a clean result", async () => {
   const { recoverFindingsFromProse } = await import("./verifier.mjs");
   const titles = (text) => recoverFindingsFromProse(text).map((entry) => entry.title);
@@ -2527,8 +2184,6 @@ test("a severity is taken only in lead or trailing position, never from a mid-se
 });
 
 test("a quoted JSON file is not a report, so it does not stop the nudge", async () => {
-  // A verifier that quotes a lane's verification.json and then waits: the
-  // quoted block is not a review, and the nudge is what returns the blocker.
   const root = workspace();
   let calls = 0;
   const quoted = "The lane record:\n```json\n{ \"taskId\": \"204\", \"checks\": [{ \"command\": \"npm test\", \"code\": 0 }] }\n```";

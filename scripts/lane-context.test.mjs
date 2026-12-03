@@ -1,5 +1,3 @@
-// The lane context trim: what a runner agent's first API call no longer carries.
-// One test (or group) per change, each written to fail with that change reverted.
 import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -20,13 +18,8 @@ import { readConfig, writeConfig } from "./test-helpers.mjs";
 
 const PATHS = { nodeBin: "/runtime/bin", promptPath: "p.md", streamPath: "s.jsonl" };
 
-// Hermetic when run on its own too (`afk selftest` sets this for the suite): a
-// payload rendered without an explicit inventory reads an empty host, never the
-// operator's ~/.claude. Read lazily by roles.mjs, so setting it here is in time.
 process.env.AFK_CONTEXT_HOME ??= mkdtempSync(join(tmpdir(), "afk-ctx-empty-home-"));
 
-// A host shaped like the measured one: plugins the lane names, plugins it does
-// not, a synced plugin, and loose skills on both sides of the role's lists.
 const INVENTORY = {
   plugins: ["coduo-radar@coduo-agents", "figma@synced", "posthog@claude-plugins-official", "pstack@coduo-agents", "stripe@claude-plugins-official"],
   looseSkills: ["code-review", "herdr", "karpathy-guidelines", "tdd", "unslop"],
@@ -37,22 +30,13 @@ const CONFIG = {
   },
 };
 
-// ---------------------------------------------------------------------------
-// 1. Auto-memory off
-// ---------------------------------------------------------------------------
-
 test("every role's --settings payload switches the operator's auto-memory off", () => {
   for (const name of Object.keys(ROLES)) {
     const settings = JSON.parse(settingsArg(roleFor(name), CONFIG, INVENTORY));
     assert.equal(settings.autoMemoryEnabled, false, name);
   }
-  // And it reaches the agent record the runtimes read, not just the helper.
   assert.equal(JSON.parse(roleAgent(roleFor("implementer"), CONFIG, "claude").settings).autoMemoryEnabled, false);
 });
-
-// ---------------------------------------------------------------------------
-// 2. Per-role skill allowlist
-// ---------------------------------------------------------------------------
 
 test("plugins the role names no skill of are switched off; the ones it names stay", () => {
   const { enabledPlugins } = laneContextSettings(roleFor("implementer"), CONFIG, INVENTORY);
@@ -92,8 +76,6 @@ test("every skill a role is told to use stays reachable", () => {
   }
 });
 
-// coduo-implement says "follow `/implement`"; atlas-tickets says "Read
-// `coduo-afk` first". Switching those off fails as silently as an unlisted name.
 test("a skill a kept skill tells the agent to load stays on, transitively, but never a denied one", () => {
   const texts = new Map([
     ["tdd", "Then follow `/implement` as usual."],
@@ -108,17 +90,11 @@ test("a skill a kept skill tells the agent to load stays on, transitively, but n
   assert.deepEqual(skillOverrides, { check: "off", herdr: "off", unslop: "off" });
 });
 
-// `implement` says: call the Skill tool with "code-review". That is an instruction,
-// and the backtick and slash forms did not see it, so a repo listing `implement`
-// kept `code-review` only by luck of a longer chain.
 test("a quoted Skill tool instruction is a reference", () => {
   const texts = new Map([["implement", 'Then call the Skill tool with "code-review".'], ["code-review", "prose"]]);
   assert.deepEqual(skillReferences(texts).implement, ["code-review"]);
 });
 
-// A skill that merely mentions another is enough to chain: gitback's instruction
-// files kept 47 skills, through `setup-coduo-toolchain` to `setup-coduo-agents`
-// to every stack skill.
 test("the closure stops two references from a kept skill", () => {
   const texts = new Map([
     ["tdd", "Then follow `/implement`."],
@@ -137,18 +113,12 @@ test("the verifier keeps /code-review even when its project lists nothing", () =
   assert.equal(settings.skillOverrides["code-review"], undefined);
 });
 
-// docs/notifications-and-agent-scope.md: the supervisor is the one role that
-// reads panes. Its `denySkills: []` keeps the herdr deny off; this keeps the
-// trim from switching the skill off behind it.
 test("the supervisor keeps herdr even when its project lists nothing", () => {
   const settings = laneContextSettings(roleFor("supervisor"), {}, INVENTORY);
   assert.equal(settings.skillOverrides?.herdr, undefined, JSON.stringify(settings.skillOverrides));
   assert.equal(laneContextSettings(roleFor("implementer"), {}, INVENTORY).skillOverrides.herdr, "off");
 });
 
-// A host laid out on disk: a home holding ~/.claude/CLAUDE.md and ~/CLAUDE.md,
-// a project under it with CLAUDE.md including AGENTS.md, loose skills, and an
-// installed plugin whose skills point at loose ones.
 const fixtureHost = (base) => {
   const home = join(base, "home");
   const project = join(home, "code", "repo");
@@ -175,11 +145,6 @@ test("a skill reference may carry arguments: `agent-device screenshot` names age
   assert.deepEqual(refs.check, [], "a colon is not an argument separator");
 });
 
-// The repo's AGENTS.md says "/diagnosing-bugs first"; every role is handed it,
-// so a trim that switches that skill off contradicts the lane's own
-// instructions. ~/.claude/CLAUDE.md ("unslop") and ~/CLAUDE.md
-// ("agent-device") no longer reach a lane (CLAUDE_CODE_DISABLE_CLAUDE_MDS), so
-// they no longer keep a skill on either (#173).
 test("skills the repo's instruction files name stay on, except a denied one; the operator's files keep none", () => {
   const base = mkdtempSync(join(tmpdir(), "afk-ctx-instr-"));
   try {
@@ -197,9 +162,6 @@ test("skills the repo's instruction files name stay on, except a denied one; the
   }
 });
 
-// pstack:blast-radius says "per the `unslop` rules"; pstack:show-me-your-work
-// names `graphify`. The plugin stays loaded whole, so what its skills point at
-// must too — and nothing they point at survives once the plugin is off.
 test("loose skills a kept plugin's skills point at stay on", () => {
   const base = mkdtempSync(join(tmpdir(), "afk-ctx-plugin-"));
   try {
@@ -217,8 +179,6 @@ test("loose skills a kept plugin's skills point at stay on", () => {
   }
 });
 
-// claude-reflect ships a ROOT SKILL.md and no skills/ dir; codex's `rescue` is
-// commands/rescue.md. Both are loaded with the plugin, so what they name stays.
 test("a kept plugin's root SKILL.md and commands/<name>.md count as its skills", () => {
   const base = mkdtempSync(join(tmpdir(), "afk-ctx-layouts-"));
   try {
@@ -238,8 +198,6 @@ test("a kept plugin's root SKILL.md and commands/<name>.md count as its skills",
   }
 });
 
-// The spec says @-includes are followed transitively; a depth cap silently
-// dropped the seventh file of a chain and the skill it names.
 test("@-includes are followed to any depth", () => {
   const base = mkdtempSync(join(tmpdir(), "afk-ctx-deep-"));
   try {
@@ -254,9 +212,6 @@ test("@-includes are followed to any depth", () => {
   }
 });
 
-// figma ships from the operator's claude.ai account, not from any settings
-// file. Its manifest names marketplace "knowledge-work-plugins", but the key
-// Claude Code honours is `figma@synced` (measured: the former changes nothing).
 test("a synced plugin is inventoried under the `@synced` key Claude Code honours", () => {
   const home = mkdtempSync(join(tmpdir(), "afk-ctx-home-"));
   try {
@@ -297,9 +252,6 @@ test("the inventory reads all three settings scopes, synced plugins and every sk
   }
 });
 
-// The fixer, reflector and supervisor build their own agent record and re-render
-// `settings`; without the project config they would switch off every skill
-// their `roles:` lists name.
 test("the fixer, reflector and supervisor payloads keep the skills their config lists", async () => {
   const { fixerAgent } = await import("./fixer.mjs");
   const { reflectorAgent } = await import("./reflect.mjs");
@@ -311,12 +263,6 @@ test("the fixer, reflector and supervisor payloads keep the skills their config 
   }
 });
 
-// ---------------------------------------------------------------------------
-// 5. A guard personal hooks can read
-// ---------------------------------------------------------------------------
-
-// `--settings` env reaches hook processes (measured: a SessionStart hook echoed
-// it), on the herdr runtime too, where RUNNER_TASK_ID is never exported.
 test("every role's payload names the role in env, for hooks outside the repo to skip lanes", () => {
   for (const name of Object.keys(ROLES)) {
     assert.equal(JSON.parse(settingsArg(roleFor(name), CONFIG, INVENTORY)).env.AFK_AGENT_ROLE, name, name);
@@ -324,9 +270,6 @@ test("every role's payload names the role in env, for hooks outside the repo to 
 });
 
 test("a direct Claude agent does not inherit the launching Claude session's environment", () => {
-  // A runner started from a Claude Desktop session passed CLAUDE_CODE_ENTRYPOINT
-  // =claude-desktop and the rest to every lane, which then loaded the Desktop
-  // tool set: a one-turn call opened at 43.4k instead of 29.7k (15 Nov).
   const dir = mkdtempSync(join(tmpdir(), "afk-hostenv-"));
   try {
     const fake = join(dir, "claude");
@@ -362,10 +305,6 @@ test("a direct Claude agent does not inherit the launching Claude session's envi
   }
 });
 
-// ---------------------------------------------------------------------------
-// 4. --strict-mcp-config and --no-chrome
-// ---------------------------------------------------------------------------
-
 test("the direct runtime's agent loads no MCP server it did not name, and no Chrome", () => {
   const command = buildAgentCommand(roleAgent(roleFor("implementer"), CONFIG, "claude"), PATHS);
   assert.match(command, / --strict-mcp-config /);
@@ -390,10 +329,6 @@ test("a herdr lane keeps the broker's --mcp-config and loads nothing else", () =
   }
 });
 
-// ---------------------------------------------------------------------------
-// 6. The auth probe
-// ---------------------------------------------------------------------------
-
 test("the auth probe runs on haiku with no skills and no MCP servers", () => {
   const command = buildAgentCommand(auto.authProbeAgent(agentConfig({})), PATHS);
   assert.match(command, /--model 'haiku'/);
@@ -403,8 +338,6 @@ test("the auth probe runs on haiku with no skills and no MCP servers", () => {
   assert.match(command, /--settings '\{"autoMemoryEnabled":false\}'/);
 });
 
-// An org whose allowlist excludes haiku must not be refused with "log in":
-// the probe retries on the lanes' own model, and only a login error says login.
 test("a failed haiku probe retries on the lane model and never blames the login for a model error", () => {
   const agents = auto.authProbeAgents({ ...agentConfig({}), model: "opus" });
   assert.deepEqual(agents.map((agent) => agent.model), ["haiku", "opus"]);
@@ -420,10 +353,6 @@ test("the auth probe leaves a Codex agent alone", () => {
   const codex = agentConfig({}, "codex");
   assert.deepEqual(auto.authProbeAgent(codex), codex);
 });
-
-// ---------------------------------------------------------------------------
-// 3. Staggered sibling launch
-// ---------------------------------------------------------------------------
 
 test("the stagger gate opens on the leader's first response", async () => {
   let seen = false;
@@ -442,9 +371,6 @@ test("the stagger gate is bounded when the leader never answers", async () => {
   assert.ok(Date.now() - started < 2_000);
 });
 
-// Through the real scheduler: three ready lanes at maxParallel 3. The first
-// lane writes its first assistant turn 300 ms in; the other two must not start
-// until it has, and must be released by that response, not by the timeout.
 test("lanes that start together launch after the first lane's first response (and the run's auth probe is the cheap one)", async (t) => {
   const base = realpathSync(mkdtempSync(join(tmpdir(), "afk-ctx-stagger-")));
   const repo = join(base, "repo");
@@ -488,7 +414,6 @@ test("lanes that start together launch after the first lane's first response (an
         await new Promise((done) => setTimeout(done, 300));
         events.push(`${task.id} responded`);
         writeFileSync(join(runDir, "stream.jsonl"), `${JSON.stringify({ type: "assistant", message: {} })}\n`);
-        // A real lane keeps working after its first turn; outlive the gate's poll.
         await new Promise((done) => setTimeout(done, 1_500));
       }
       writeFileSync(join(worktree, `${task.id}.txt`), "x\n");
@@ -503,7 +428,6 @@ test("lanes that start together launch after the first lane's first response (an
       return { outcome: "passed", integrationBase, head: execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim(), verification: { checks: [] } };
     },
   });
-  // The run's preflight auth probe is the one real `claude` call here.
   assert.match(readFileSync(join(base, "claude-argv.log"), "utf8"),
     /--model haiku --strict-mcp-config --no-chrome --disable-slash-commands/);
   assert.deepEqual(events.slice(0, 4), [
@@ -514,19 +438,9 @@ test("lanes that start together launch after the first lane's first response (an
   ], events.join("\n"));
 });
 
-// ---------------------------------------------------------------------------
-// 6. CLAUDE.md off; the repo's instruction files handed back once (#173)
-// ---------------------------------------------------------------------------
-
-// harbour's AGENTS.md, lines 148-153: a push that touches screen inputs needs
-// `pnpm test:e2e` to have passed on that exact tree. A rule like that is the
-// reason the repo's files are carried rather than dropped with the rest.
 const E2E_RULE = "Never push a change that touches screen inputs unless `pnpm test:e2e` passed on that exact tree.";
 const OPERATOR_NOTE = "OPERATOR-ONLY: leave no simulators behind.";
 
-// A real git repo under a fake home: AGENTS.md with the rule, a CLAUDE.md that
-// only points at it, a tracked nested CLAUDE.md, an untracked CLAUDE.local.md,
-// and the operator's two home files.
 const instructedRepo = (base) => {
   const home = join(base, "home");
   const project = join(home, "code", "harbour");
@@ -597,11 +511,6 @@ test("an include or seed outside the repo, or not tracked by git, is not carried
   }
 });
 
-// End to end, in a child process so roles.mjs reads a real project root and
-// home rather than the suite's empty AFK_CONTEXT_HOME: an implementer lane's
-// command, on both runtimes, hands claude the rule in its system prompt and
-// switches CLAUDE.md off. The direct command runs through a real shell against
-// a fake `claude` that prints its argv.
 test("a repo rule reaches an implementer lane on both runtimes, with CLAUDE.md off", () => {
   const base = mkdtempSync(join(tmpdir(), "afk-ctx-lane-"));
   try {
@@ -626,7 +535,6 @@ test("a repo rule reaches an implementer lane on both runtimes, with CLAUDE.md o
     delete env.AFK_CONTEXT_HOME;
     const { direct, herdr } = JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e", probe], { cwd: project, env, encoding: "utf8" }));
 
-    // bash, not sh: `exec -a` in the launch prefix is not POSIX, and dash rejects it.
     execFileSync("bash", ["-c", direct], { cwd: project });
     const argv = JSON.parse(readFileSync(streamPath, "utf8"));
     const system = argv[argv.indexOf("--append-system-prompt") + 1];

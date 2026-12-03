@@ -1,14 +1,3 @@
-// scripts/reset-gate.test.mjs — `afk reset` and a `gate: after` acceptance.
-//
-// A gate's release is a RECORD (`epicClose.acceptances[<id>]`), not an act, so
-// unlike every other thing `reset` clears it does not die with the lifecycle.
-// `acceptedGateIds` stops counting it once the task leaves `passed`, which is
-// why this looked harmless — but the record itself survives, and now that the
-// acceptance is what writes `passed`, a surviving record is a deadlock: the
-// second `--accept` short-circuits on `already` without moving the task, so it
-// sits in `awaiting_acceptance` forever and the epic can never close on it.
-//
-// A separate file because `afk selftest` discovers every `scripts/*.test.mjs`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -34,7 +23,6 @@ const dag = {
   ],
 };
 
-/** A run in which 204 passed and a human already accepted the gate 211. */
 const acceptedState = () => ({
   epic: { id: "203" },
   branch: "feat/203-stripe",
@@ -75,26 +63,17 @@ test("`reset all` clears acceptances too, and leaves nothing to short-circuit on
 
 test("a reset gate can be re-accepted, and the acceptance passes it again", () => {
   const state = runReset(acceptedState(), "211");
-  // The scheduler re-admits it as a gate, not a lane: 204 is still passed.
   assert.deepEqual(resolveGateAfterTasks(dag, state), ["211"]);
   assert.equal(state.tasks["211"].lifecycle, AWAITING_ACCEPTANCE);
   assert.deepEqual(acceptedGateIds(dag, state), []);
 
   const outcome = recordGateAcceptance(state, { dag, id: "211", at: "2026-08-20T09:00:00.000Z" });
-  // `already: true` here would be the deadlock: recorded, but never passed.
   assert.deepEqual(outcome, { ok: true, already: false });
   assert.equal(state.tasks["211"].lifecycle, "passed");
   assert.deepEqual(acceptedGateIds(dag, state), ["211"]);
 });
 
 test("resetting a task frees its worker slot, not just its lifecycle", () => {
-  // docs/failure-modes.md R8. `reset` cleared the lifecycle and left the
-  // `activeWorkers` entry behind, so `afk status` showed every task pending
-  // while the footer still read `workers: 10, 11` — two ghosts with null pids
-  // holding both slots of a `max_parallel: 2` epic. The restart admitted nobody
-  // and looked, once again, like a scheduler that had simply stopped. The only
-  // way out was deleting `.afk/state.json`, which is safe only when no task has
-  // passed yet.
   const orphaned = () => ({
     epic: { id: "203" },
     branch: "feat/203-stripe",
@@ -103,8 +82,6 @@ test("resetting a task frees its worker slot, not just its lifecycle", () => {
       211: { lifecycle: "running", builderAttempt: 1, integrationAttempt: 0 },
     },
     integrationQueue: [],
-    // Null pids: the orchestrator died between the spawn and the state write,
-    // which is also why `reconcileStaleState` could not kill them.
     activeWorkers: { 204: { taskId: "204", pid: null }, 211: { taskId: "211", pid: null } },
   });
   const one = runReset(orphaned(), "204");

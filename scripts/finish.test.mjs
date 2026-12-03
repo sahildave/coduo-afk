@@ -1,5 +1,3 @@
-// `afk finish` pruning, end to end against a real repo: the `worktreeSetup.finish`
-// hook reaches every lane worktree before it goes (#109).
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -11,7 +9,6 @@ import { removeTaskWorktree, teardownWorktree, worktreeRoot } from './worktree.m
 
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' });
 
-/** A repo with two lane worktrees, the shape `afk finish` prunes. */
 const fixture = (t) => {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'afk-finish-')));
   const main = join(base, 'main');
@@ -36,13 +33,10 @@ const fixture = (t) => {
 test('the finish hook runs once per pruned worktree, in that worktree, and a failing hook stops nothing', (t) => {
   const { base, main, lanes } = fixture(t);
   const log = join(base, 'hook.log');
-  // Exits 1 every time: the first lane's failure must not skip the second's
-  // hook, and neither failure may keep a worktree or throw out of `finish`.
   const setup = { finish: [`printf '%s\\n' "$PWD" >> ${JSON.stringify(log)}; echo kept nothing; exit 1`] };
 
   const { removed, hooks } = pruneLanes(main, ['1', '2'], { setup });
 
-  // `base` is realpath'd, so git lists the lanes by the same path the hook saw.
   assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n').sort(), [...lanes].sort(), 'the hook saw each lane as $PWD');
   assert.deepEqual(
     hooks.map((hook) => [hook.branch, hook.status, hook.output]),
@@ -52,7 +46,6 @@ test('the finish hook runs once per pruned worktree, in that worktree, and a fai
     'afk/task-1 (worktree)', 'afk/task-2 (worktree)',
     'afk/task-1 (branch)', 'afk/task-2 (branch)',
   ]);
-  // Rendered with the hook's own output, since only the hook knows what it deleted.
   assert.deepEqual(renderFinishHooks(hooks), [
     'FINISH: finish hook afk/task-1: printf \'%s\\n\' "$PWD" >> ' + JSON.stringify(log) + '; echo kept nothing; exit 1 → exit 1\n  kept nothing',
     'FINISH: finish hook afk/task-2: printf \'%s\\n\' "$PWD" >> ' + JSON.stringify(log) + '; echo kept nothing; exit 1 → exit 1\n  kept nothing',
@@ -72,9 +65,6 @@ test('no finish hook configured prunes exactly as before, and a pruned branch ta
 });
 
 test('a passed lane runs the finish hook when its worktree goes at integration, not only at afk finish', (t) => {
-  // Most worktrees are removed mid-run by `removeTaskWorktree`, the moment a
-  // lane integrates. A hook that only ran under `afk finish` would meet the
-  // failed lanes and miss the 14 devices for pruned worktrees the issue counted.
   const { base, main, lanes } = fixture(t);
   const log = join(base, 'hook.log');
   const setup = { finish: [`printf '%s' "$PWD" > ${JSON.stringify(log)}`] };

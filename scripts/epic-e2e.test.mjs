@@ -1,17 +1,3 @@
-// scripts/epic-e2e.test.mjs — the whole epic lifecycle, offline, through the
-// real `afk epic` CLI.
-//
-// Every other test file takes one seam. This one takes the WALK: validate →
-// branch → a `gate: before` that actually blocks → release it → parallel lanes →
-// serialized integration → a ledger entry that survives as a branch artifact →
-// a `gate: after` that holds the epic open → acceptance → verifier → closeout →
-// draft PR. It exists because the first live epic (#3) failed five times in a
-// row on things every unit test was green about: an env variable leaking into a
-// check, a transcript bound by recency, and a PR that could never open.
-//
-// Nothing here touches the network or a model. `gh` and `claude` are shell
-// scripts on PATH ahead of the real ones, `origin` is a bare repo on disk, and
-// the worktree root is a temp directory.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -24,16 +10,11 @@ import { runAuto } from "./auto.mjs";
 import { LEDGER_RELATIVE } from "./ledger.mjs";
 import { freePort } from "./free-port.mjs";
 
-// One port for this file's spawned children, taken from the OS at load.
-// The call sites are synchronous `spawnSync` helpers, so the await is hoisted.
 const SPAWNED_CHILD_PORT = String(await freePort());
 
 const EPIC_NUMBER = 300;
 const BRANCH = "feat/300-e2e";
 
-// 301 is human-gated, so a plain `afk epic` must run NOTHING until it is
-// released. 302 and 303 fan out from it. 303 carries `gate: after`, so the epic
-// cannot close until a human accepts it.
 const EPIC_BODY = [
   "```yaml",
   "afk:",
@@ -80,8 +61,6 @@ const GH_PAYLOAD = payloadFor(EPIC_BODY, [
   CHILD(303, "Rollout"),
 ]);
 
-// The same epic with no gates at all, so a single `afk epic` invocation carries
-// it from empty branch to closed.
 const UNGATED_BODY = [
   "```yaml",
   "afk:",
@@ -96,9 +75,6 @@ const UNGATED_BODY = [
   "```",
 ].join("\n");
 
-// A builder that behaves: it writes the one file its ticket asks for. The
-// integrator branch is recognised by the merge instruction in its prompt, the
-// same way scripts/selftest.mjs's happy path does it.
 const FAKE_CLAUDE = `#!/usr/bin/env node
 // Which agent am I? Decided by the CWD and the prompt's merge instruction, never
 // by fuzzy text matching. An earlier draft sniffed for the word "contradiction"
@@ -173,9 +149,6 @@ const fixture = (payload_ = GH_PAYLOAD) => {
   writeFileSync(payload, payload_);
   writeFileSync(prState, "[]");
 
-  // `gh pr list` answers from a file the fake `pr create` writes, so "does the
-  // PR already exist" behaves the way GitHub does across separate runs — which
-  // is the property `ensureDraftPr` relies on instead of remembering a number.
   writeFileSync(
     join(bin, "gh"),
     [
@@ -244,10 +217,6 @@ const onBranch = (fx, path) => fx.git("show", `${BRANCH}:${path}`);
 
 test("the whole epic lifecycle: gates, lanes, ledger, PR and close", { timeout: 600_000 }, async (t) => {
   const fx = fixture();
-  // Registered before the first assertion, never after the last: a test that
-  // fails half way through must not leave a repo, a worktree tree and a herdr
-  // workspace behind. That is exactly how 1.7GB of /tmp accumulated unnoticed
-  // (docs/findings.md 3.7).
   t.after(() => rmSync(fx.dir, { recursive: true, force: true }));
 
   await t.test("1 — a `gate: before` task blocks the run without a human", () => {
@@ -255,8 +224,6 @@ test("the whole epic lifecycle: gates, lanes, ledger, PR and close", { timeout: 
     const output = `${result.stdout}\n${result.stderr}`;
     assert.equal(result.status, 0, output);
 
-    // The branch exists, but the gated root ran nothing and its dependants
-    // cannot have started either.
     assert.match(fx.git("branch", "--list").stdout, /feat\/300-e2e/, "the branch was created");
     assert.match(output, /human-gated task\(s\) ready: 301/, output);
     const state = stateOf(fx);
@@ -273,12 +240,7 @@ test("the whole epic lifecycle: gates, lanes, ledger, PR and close", { timeout: 
 
     const state = stateOf(fx);
     assert.equal(state.tasks["301"].lifecycle, "passed", output);
-    // 302 and 303 were unblocked by 301 passing, but `--task=` narrows the run
-    // to the released gate: they must not have been dragged in behind it.
     assert.equal(state.tasks["302"].lifecycle, "pending");
-    // 303 is `gate: after` — human work, never a lane. The moment the work it
-    // gates lands it resolves to `awaiting_acceptance` rather than being
-    // dispatched to a builder that cannot satisfy it.
     assert.equal(state.tasks["303"].lifecycle, "awaiting_acceptance");
     assert.equal(state.tasks["303"].builderAttempt ?? 0, 0, "a gate costs no lane");
     assert.equal(onBranch(fx, "file-301.txt").status, 0, "301's work is on the branch");
@@ -310,23 +272,17 @@ test("the whole epic lifecycle: gates, lanes, ledger, PR and close", { timeout: 
     assert.equal(state.tasks["302"].lifecycle, "passed", output);
     assert.equal(state.tasks["303"].lifecycle, "awaiting_acceptance", output);
     assert.equal(onBranch(fx, "file-302.txt").status, 0);
-    // Nothing built for 303, because nothing was asked of an agent.
     assert.notEqual(onBranch(fx, "file-303.txt").status, 0);
 
-    // The ledger is a BRANCH artifact, not just a working-tree file. `.afk/` is
-    // gitignored in this fixture, which is the hostile half.
     const committed = onBranch(fx, LEDGER_RELATIVE);
     assert.equal(committed.status, 0, "the gitignored ledger was force-added");
     assert.match(committed.stdout, /lookup_key/);
 
-    // And it reached the lane it was tagged for, and no other.
     const prompt302 = readFileSync(
       join(fx.repo, ".afk", "runs", "302", "builder-1", "prompt.md"),
       "utf8",
     );
     assert.match(prompt302, /lookup_key/, "302 was told");
-    // 303 has no prompt to read: a `gate: after` task is never given a lane, so
-    // `applies_to` narrowing is moot for it and the absence is the assertion.
     assert.equal(
       existsSync(join(fx.repo, ".afk", "runs", "303", "builder-1", "prompt.md")),
       false,
@@ -339,9 +295,6 @@ test("the whole epic lifecycle: gates, lanes, ledger, PR and close", { timeout: 
     assert.equal(state.epicClose.lifecycle, "awaiting_acceptance", JSON.stringify(state.epicClose));
     assert.equal(state.epicClose.outcome, null, "a review cannot close an epic");
     assert.match(state.epicClose.reason, /303/);
-    // The review runs when the epic STOPS, and an epic parked on a human's
-    // acceptance has stopped. It runs BEFORE the acceptance on purpose: that is
-    // the only order in which it can inform the person doing the accepting.
     assert.equal(
       existsSync(join(fx.repo, ".afk", "verifier", String(EPIC_NUMBER), "report.json")),
       true,
@@ -373,10 +326,6 @@ test("the whole epic lifecycle: gates, lanes, ledger, PR and close", { timeout: 
   });
 
   await t.test("7 — the draft PR exists by the time the epic closes", () => {
-    // The regression this pins: the PR hook used to run ONLY at feature-branch
-    // creation, where the branch is identical to its base and GitHub refuses to
-    // open a PR. For an epic that finishes without a restart that was the only
-    // attempt, so epic #3 closed having never opened a PR at all.
     const created = ghCalls(fx).filter((call) => call.startsWith("pr create"));
     assert.equal(created.length, 1, `expected exactly one PR to be opened:\n${created.join("\n")}`);
     assert.match(created[0], /--draft/);
@@ -385,12 +334,6 @@ test("the whole epic lifecycle: gates, lanes, ledger, PR and close", { timeout: 
 });
 
 test("an epic that finishes in ONE run still opens its draft PR", { timeout: 300_000 }, (t) => {
-  // The exact shape that broke the first live epic (#3). The PR hook ran only at
-  // feature-branch creation, where the branch is byte-identical to its base and
-  // GitHub refuses to open a PR — it printed "it will be opened on the next run"
-  // and there was no next run. Every gate here is absent on purpose: one
-  // invocation goes from an empty branch to a closed epic, so if the PR is only
-  // attempted at the start, it is never opened at all.
   const fx = fixture(payloadFor(UNGATED_BODY, [CHILD(301, "Provision"), CHILD(302, "Widget")]));
   t.after(() => rmSync(fx.dir, { recursive: true, force: true }));
 
@@ -409,30 +352,21 @@ test("an epic that finishes in ONE run still opens its draft PR", { timeout: 300
 });
 
 test("--worktree runs the whole epic without touching the checkout", { timeout: 300_000 }, (t) => {
-  // The point of the flag, end to end: the branch, `.afk/` and every merge move
-  // into a worktree of the epic's own, and the checkout the operator is sitting
-  // in is on the same branch, with the same content, as before the run.
   const fx = fixture(payloadFor(UNGATED_BODY, [CHILD(301, "Provision"), CHILD(302, "Widget")]));
   t.after(() => rmSync(fx.dir, { recursive: true, force: true }));
 
   const before = fx.git("rev-parse", "HEAD").stdout.trim();
-  // A dirty checkout, because staying out of the operator's way is the promise:
-  // the run must not refuse over it, and must not carry it onto the branch.
   writeFileSync(join(fx.repo, "scratch.txt"), "mid-edit\n");
 
   const result = epic(fx, ["--worktree"]);
   const output = `${result.stdout}\n${result.stderr}`;
   assert.equal(result.status, 0, output);
 
-  // The checkout is exactly where it was.
   assert.equal(fx.git("rev-parse", "--abbrev-ref", "HEAD").stdout.trim(), "main", output);
   assert.equal(fx.git("rev-parse", "HEAD").stdout.trim(), before, output);
   assert.equal(readFileSync(join(fx.repo, "scratch.txt"), "utf8"), "mid-edit\n");
   assert.equal(existsSync(join(fx.repo, ".afk", "state.json")), false, "run state landed in the checkout");
 
-  // The run happened, in the epic's worktree.
-  // In a private parent of its own, so a build path the project writes as
-  // `../something` cannot be shared with a second epic running beside this one.
   const privateParent = join(fx.epics, readdirSync(fx.epics)[0]);
   assert.match(privateParent, new RegExp(`-${EPIC_NUMBER}$`));
   assert.deepEqual(readdirSync(privateParent), [basename(fx.repo)]);
@@ -442,23 +376,12 @@ test("--worktree runs the whole epic without touching the checkout", { timeout: 
   assert.equal(state.tasks["302"].lifecycle, "passed", output);
   assert.equal(state.epicClose.lifecycle, "closed", JSON.stringify(state.epicClose));
 
-  // Both tasks' work is on the branch, merged in the worktree, visible from the
-  // checkout — one repository, two places to stand.
   assert.equal(onBranch(fx, "file-301.txt").status, 0, output);
   assert.equal(onBranch(fx, "file-302.txt").status, 0, output);
 });
 
 test("the PR is pushed and re-rendered on every merge, not only at the close", { timeout: 300_000 }, (t) => {
-  // The branch used to stay unpushed for the whole run: a human opening the PR
-  // mid-epic saw "2 pending" and no commits, on a run that was half done. Two
-  // lanes here, so a per-merge render is visible as a count — one render per
-  // merge, then one more at the close.
-  //
-  // The FIRST of those renders is what opens the PR. Branch creation has no
-  // commits yet and GitHub will not open a PR on an empty diff, so before this
-  // the epic's PR could not exist until the close.
   const fx = fixture(payloadFor(UNGATED_BODY, [CHILD(301, "Provision"), CHILD(302, "Widget")]));
-  // `pr: each` opts into the per-merge push that this test checks (#130).
   writeConfig(fx.repo, { maxParallel: 2, defaultChecks: ["true"], baselineChecks: [], agent: { command: "claude", timeoutMs: 30_000, runtime: "direct" }, pr: "each" });
   fx.git("add", ".");
   fx.git("commit", "-m", "pr-each config");
@@ -473,11 +396,9 @@ test("the PR is pushed and re-rendered on every merge, not only at the close", {
     renders.length >= 3,
     `expected a render per merge plus the close, got ${renders.length}:\n${renders.join("\n")}`,
   );
-  // Opened at the first merge, not at the close: everything after it is an edit.
   assert.match(renders[0], /^pr create/);
   assert.ok(renders.slice(1).every((call) => call.startsWith("pr edit")), renders.join("\n"));
 
-  // And the commits are actually on the remote, which is what CI would read.
   const remote = spawnSync("git", ["ls-remote", "--heads", "origin", BRANCH], {
     cwd: fx.repo, encoding: "utf8",
   });
@@ -506,9 +427,6 @@ test("default config (pr: once) pushes exactly once, at close", { timeout: 300_0
 });
 
 test("the run account is posted as a PR comment, not left in the body", { timeout: 300_000 }, (t) => {
-  // The body is re-rendered from run state on every refresh and never read
-  // back, so a closeout written there is overwritten with nothing to show it
-  // existed. Five epic reflections reached that separately.
   const fx = fixture(payloadFor(UNGATED_BODY, [CHILD(301, "Provision"), CHILD(302, "Widget")]));
   t.after(() => rmSync(fx.dir, { recursive: true, force: true }));
 
@@ -517,23 +435,16 @@ test("the run account is posted as a PR comment, not left in the body", { timeou
   assert.equal(result.status, 0, output);
 
   const comments = ghCalls(fx).filter((call) => call.startsWith("pr comment"));
-  // Two: this one, and the reflection that follows it.
   assert.equal(comments.length, 2, `expected the run account and the reflection:\n${ghCalls(fx).join("\n")}`);
   assert.match(comments[0], /--body-file/);
 
   const body = readFileSync(join(fx.repo, ".afk", "epic-close", "300", "pr-comment.md"), "utf8");
   assert.match(body, /<!-- afk:run-account:300 -->/);
   assert.match(body, /## Closeout fixes/, body);
-  // The issue comment still happens; the PR comment is additional, not a swap.
   assert.equal(ghCalls(fx).filter((call) => call.startsWith("issue comment")).length, 1);
 });
 
 test("the reflection is written to the runner's docs and posted as its own comment", { timeout: 300_000 }, (t) => {
-  // Reflections live in the RUNNER's repository, one folder per project, which
-  // is where the operator already keeps them — not on the project's branch.
-  // They are also their own comment: the run account above is about the CODE
-  // and is read before merging, this is about the RUN and is read when the same
-  // thing goes wrong again.
   const fx = fixture(payloadFor(UNGATED_BODY, [CHILD(301, "Provision"), CHILD(302, "Widget")]));
   t.after(() => rmSync(fx.dir, { recursive: true, force: true }));
 
@@ -541,18 +452,13 @@ test("the reflection is written to the runner's docs and posted as its own comme
   const output = `${result.stdout}\n${result.stderr}`;
   assert.equal(result.status, 0, output);
 
-  // Written where the operator keeps them, under the REPO's name, not the
-  // checkout's directory name — those differ once `--worktree` is in play.
   const path = join(fx.reflections, "e2e", `epic-${EPIC_NUMBER}.md`);
   assert.ok(existsSync(path), `no reflection at ${path}:\n${output}`);
   const written = readFileSync(path, "utf8");
   assert.match(written, /# Reflection/);
-  // It read the evidence the runner staged, not the project — the run state and
-  // the orchestrator log are there under their plain names.
   assert.match(written, /state\.json/, written);
   assert.match(written, /run\.log/, written);
 
-  // Nothing of it reached the project's branch or its working tree.
   assert.equal(fx.git("status", "--porcelain").stdout.trim(), "", "the reflection dirtied the project");
 
   const comments = ghCalls(fx).filter((call) => call.startsWith("pr comment"));
@@ -562,11 +468,6 @@ test("the reflection is written to the runner's docs and posted as its own comme
   assert.match(posted, /commit it there if you want to keep it/);
 });
 
-// --- #292: per-task builder routing, in-process ------------------------------
-// runAuto against the fake fixture with the env the spawned runs get, and a
-// builder seam, so no test reaches a real provider or the real quota service.
-// The routing assignment is seeded into `.afk/state.json`, which is where the
-// router writes it.
 const withFixtureEnv = async (fx, body) => {
   const previous = { PATH: process.env.PATH, PORT: process.env.PORT, AFK_BACKEND: process.env.AFK_BACKEND, AFK_WORKTREE_ROOT: process.env.AFK_WORKTREE_ROOT, AFK_REFLECTIONS_ROOT: process.env.AFK_REFLECTIONS_ROOT };
   process.env.PATH = `${fx.bin}:${process.env.PATH}`;
@@ -592,8 +493,6 @@ const seedRouting = (fx, assignments) => {
 const CODEX_ASSIGNMENT = { preferredBackend: "codex", model: "gpt-5.6-luna", reasoningEffort: "max", reason: "bounded edit" };
 const FAILED_BUILD = { outcome: "failed", verification: { agentExitCode: 1, producedFiles: [], checks: [], tokens: { input: 1, output: 1 } } };
 const sleep = (ms) => new Promise((resolveSleep) => setTimeout(resolveSleep, ms));
-// `jevKey` defaults to none, so these runs never reach the real Jev even when
-// the shell running them holds a key; #294's tests pass a fake transport.
 const routedRun = (fx, { maxParallel = 1, retries = 0, tasks, quotaProbe, builder, jevKey = null, jevFetch, jevTimeoutMs, providerQuotaProbe, routing }) => withFixtureEnv(fx, () => runAuto({
   root: fx.repo,
   config: { ...readConfig(fx.repo), maxParallel, supervisor: false, agent: { ...readConfig(fx.repo).agent, maxBuilderRetries: retries }, ...(routing ? { routing } : {}) },
@@ -608,10 +507,6 @@ const routedRun = (fx, { maxParallel = 1, retries = 0, tasks, quotaProbe, builde
   ...(providerQuotaProbe ? { providerQuotaProbe } : {}),
 }));
 
-// #292 defect 1. The quota read never answers while the test watches; only
-// after the window closes does the test release it. A waiting task keeps
-// winning its own pick, so the leak shows only when an EARLIER task becomes
-// runnable mid-wait: here 397's rate-limit retry comes due one second in.
 for (const [label, maxParallel, tasks, expectedDuringWait] of [
   ["builder slot", 1, [["397", ["**"]], ["401", ["**"]]], ["397"]],
   ["scope claim", 3, [["397", ["src/shared"]], ["401", ["src/shared"]], ["398", ["src/other"]]], ["397", "398"]],
@@ -632,7 +527,6 @@ for (const [label, maxParallel, tasks, expectedDuringWait] of [
         started.push(task.id);
         if (task.id === "397" && first397) {
           first397 = false;
-          // Due again after the runner's 1s minimum: inside 401's wait.
           return { outcome: "rate_limited", verification: { rateLimited: true, agentExitCode: 1, producedFiles: [], checks: [] }, rateLimit: { resetsAt: (Date.now() - 29_500) / 1000 } };
         }
         if (task.id === "398") await sleep(6_000);
@@ -649,7 +543,6 @@ for (const [label, maxParallel, tasks, expectedDuringWait] of [
   });
 }
 
-// #292 defect 2: a failed read decides that one lane; the next lane reads again.
 test("a failed quota read sends that lane to Claude Opus and the next Codex lane reads again", { timeout: 120_000 }, async (t) => {
   const fx = fixture();
   t.after(() => rmSync(fx.dir, { recursive: true, force: true }));
@@ -670,8 +563,6 @@ test("a failed quota read sends that lane to Claude Opus and the next Codex lane
   assert.equal(state.tasks["402"].codexFallbackReason, undefined, "nothing turned Codex off");
 });
 
-// A retry whose worktree reset throws something other than a full disk fails
-// that lane as infra; it does not kill the run.
 test("a retry whose worktree reset fails marks the lane infra_failed instead of throwing", { timeout: 120_000 }, async (t) => {
   const fx = fixture();
   t.after(() => rmSync(fx.dir, { recursive: true, force: true }));
@@ -679,7 +570,6 @@ test("a retry whose worktree reset fails marks the lane infra_failed instead of 
     tasks: [["401", ["**"]]],
     quotaProbe: async () => ({ allowed: true, reason: "fresh" }),
     builder: async ({ worktree }) => {
-      // `git reset --hard` in a directory that is gone: the reset throws.
       rmSync(worktree, { recursive: true, force: true });
       return { outcome: "rate_limited", verification: { rateLimited: true, agentExitCode: 1, producedFiles: [], checks: [] }, rateLimit: { resetsAt: (Date.now() - 29_500) / 1000 } };
     },
@@ -687,8 +577,6 @@ test("a retry whose worktree reset fails marks the lane infra_failed instead of 
   assert.equal(stateOf(fx).tasks["401"].lifecycle, "infra_failed");
 });
 
-// #292: exhaustion or a dead login on a Codex lane is retried on Claude Opus
-// within the ordinary builder retry budget; both attempts' models are kept.
 for (const [label, failure, reason] of [
   ["reports exhaustion", { outcome: "rate_limited", quotaRejected: true, verification: { rateLimited: true, quotaRejected: true } }, /usage limit exhausted/],
   ["fails its login", { outcome: "failed", verification: { authFailure: true } }, /codex login/],
@@ -721,9 +609,6 @@ for (const [label, failure, reason] of [
   });
 }
 
-// --- #294: the tier router, in-process ---------------------------------------
-// A fake Jev that answers every ticket with one set of probabilities, and a
-// fake two-provider quota read. Nothing reaches the network.
 const ROUTINE_ANSWERS = { sensitive: 0.05, format: 0.05, shared_interface: 0.1, unknown_cause: 0.05, pattern_named: 0.9, concrete_criteria: 0.9, scope: 0, scopeConfidence: 0.9 };
 const fakeJev = (answers = ROUTINE_ANSWERS, respond = null) => {
   const calls = [];

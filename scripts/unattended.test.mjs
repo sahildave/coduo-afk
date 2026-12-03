@@ -1,9 +1,3 @@
-// scripts/unattended.test.mjs — what keeps an unattended lane working until the
-// work is done, rather than until its first text-only turn.
-//
-// Opus 5.5 ends some turns with a progress note and no tool call. Under `-p`
-// that ends the session; in a herdr pane it leaves the agent idle. Either way
-// the runner used to hand a half-done lane to the verifier as finished.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -27,7 +21,6 @@ test("the standing instruction rides the system prompt of every unattended worki
     const agent = roleAgent(roleFor(name), {}, "claude");
     assert.ok(agent.appendSystemPrompt?.startsWith(STANDING), `${name} carries no standing instruction`);
   }
-  // Single-answer roles: one JSON verdict, nothing to keep going on.
   for (const name of ["plan-reviewer", "supervisor", "reflector"]) {
     assert.doesNotMatch(roleAgent(roleFor(name), {}, "claude").appendSystemPrompt, new RegExp(STANDING), name);
   }
@@ -47,9 +40,6 @@ test("the standing instruction names the legitimate stop, not the user", () => {
   assert.doesNotMatch(text, /\bthe user\b/i);
 });
 
-// Codex gets no --append-system-prompt and no hooks, so what the prompt file
-// promises has to depend on the backend: the budget line only where the hook
-// exists, the short no-offer line only where the standing instruction does not.
 const TASK = { id: "7", title: "t", allowedPaths: ["**"], checks: ["true"] };
 const promptFor = (role, backend) =>
   rolePrompt(roleFor(role), {}, role === "implementer" ? { task: TASK, taskText: "SPEC", backend } : { epic: { id: 1 }, branch: "b", schema: "{}", backend });
@@ -79,9 +69,6 @@ test("a herdr lane passes the standing instruction as a file, byte for byte", ()
   }
 });
 
-// The direct runtime builds a shell string, and the paragraph is full of
-// quotes, backticks and a `$`-free but apostrophe-heavy register. Run the
-// command through a real shell against a fake `claude` that prints its argv.
 test("the direct runtime's command hands the paragraph to claude byte for byte", () => {
   const dir = mkdtempSync(join(tmpdir(), "afk-unattended-"));
   try {
@@ -108,12 +95,8 @@ test("open checklist items are the unticked task lines, nothing else", () => {
   assert.deepEqual(openChecklistItems(undefined), []);
 });
 
-// The direct runtime: `-p` exits 0 on a text-only turn. A fake `claude` stops
-// the first time with an item open, and ticks it when resumed.
 const git = (cwd, ...args) => spawnSync("git", args, { cwd, encoding: "utf8" });
 
-// `resume`: what the resumed session does — "tick" finishes the work, "fail"
-// exits 1, "hang" never returns. `firstSleepMs` spends budget in the first run.
 const directLane = ({ sessionId = "sess-1", resume = "tick", firstSleepMs = 0 } = {}) => {
   const repo = mkdtempSync(join(tmpdir(), "afk-continue-"));
   git(repo, "init", "-b", "main");
@@ -190,34 +173,23 @@ test("a direct builder that exits with checklist items open is resumed on them",
   const { argv, input } = JSON.parse(readFileSync(fx.resumed, "utf8"));
   assert.equal(argv[argv.indexOf("--resume") + 1], "sess-1");
   assert.match(input, /^Your checklist still has open items: Test\. Continue with them\./);
-  // The lane's clock rides its settings: a PostToolUse hook reading the
-  // budget file the runner wrote into this attempt's run directory at spawn.
   const settings = JSON.parse(argv[argv.indexOf("--settings") + 1]);
   const hook = settings.hooks.PostToolUse[0].hooks[0].command;
   assert.match(hook, /time-budget-hook\.sh' '.*\/\.afk\/runs\/401\/builder-1\/time-budget'$/);
   assert.ok(settings.permissions.deny.includes("Skill(herdr)"), "the hook replaced the permission profile");
-  // The project-root guard names the RUN's checkout, which here is not the
-  // runner's cwd (as under `afk epic --worktree`).
   assert.notEqual(realpathSync(fx.repo), realpathSync(process.cwd()));
   const guard = settings.hooks.PreToolUse.find((entry) => entry.matcher === "Write|Edit|MultiEdit|NotebookEdit");
   assert.ok(guard?.hooks[0].command.includes(`'${fx.repo}'`), `guard names ${fx.repo}: ${guard?.hooks[0].command}`);
-  // And names the lane it runs in: the one directory under the lanes dir its
-  // file tools may write. Every other lane is a sibling and refused.
   assert.ok(guard.hooks[0].command.endsWith(` '${fx.lane.worktree}'`), `guard names the lane: ${guard.hooks[0].command}`);
-  // The continuation's work is the lane's work, and its ticks are what was kept.
   assert.equal(built.outcome, "ready_to_integrate");
   assert.match(git(fx.repo, "show", "--name-only", "--format=", built.commitSha).stdout, /tested\.txt/);
   assert.match(readFileSync(built.verification.checklistPath, "utf8"), /- \[x\] Test/);
   rmSync(fx.repo, { recursive: true, force: true });
 });
 
-// A continuation must never leave the lane worse off than not sending it.
 for (const resume of ["fail", "hang"]) {
   test(`a resumed session that ${resume === "fail" ? "exits non-zero" : "times out"} does not fail a lane that had finished`, async () => {
     const fx = directLane({ resume });
-    // 12s, not 6s: the resume floor is a quarter of the budget, and at 6s a
-    // first session slowed past 4.5s by host load (load average 25 on 15
-    // cores, 2026-10-06) left too little to resume and failed "never resumed".
     const { built } = await buildDirect(fx, 12_000);
     assert.ok(existsSync(fx.resumed), "never resumed");
     assert.equal(built.outcome, "ready_to_integrate");
@@ -228,8 +200,6 @@ for (const resume of ["fail", "hang"]) {
 }
 
 test("a direct builder with too little budget left is not resumed", async () => {
-  // Floor is min(5 min, a quarter of 20s) = 5s; the first run spends 15.5s,
-  // leaving 4.5s before the lane's kill for node startup under load.
   const fx = directLane({ firstSleepMs: 15_500 });
   const { built } = await buildDirect(fx, 20_000);
   assert.equal(existsSync(fx.resumed), false);
@@ -237,8 +207,6 @@ test("a direct builder with too little budget left is not resumed", async () => 
   rmSync(fx.repo, { recursive: true, force: true });
 });
 
-// The first session's closing text is the builder's report; a continuation's
-// "Done." must not be the only thing agent-output.log keeps.
 test("a continued builder's log keeps the first session's report", async () => {
   const fx = directLane();
   await buildDirect(fx);
@@ -262,11 +230,6 @@ test("a direct builder with no session to resume keeps the old behaviour", async
   rmSync(fx.repo, { recursive: true, force: true });
 });
 
-// --- the time budget --------------------------------------------------------
-// Builder and fixer lanes are killed at `agent.timeoutMs` with the work thrown
-// away. The agent is shown its clock after every tool call so it can leave
-// time for the checks and the report.
-
 test("withTimeBudget writes the clock and adds the hook without losing the profile", () => {
   const dir = mkdtempSync(join(tmpdir(), "afk-budget-"));
   try {
@@ -279,9 +242,7 @@ test("withTimeBudget writes the clock and adds the hook without losing the profi
       matcher: "",
       hooks: [{ type: "command", command: `sh '${TIME_BUDGET_HOOK}' '${join(dir, TIME_BUDGET_FILE)}'` }],
     }]);
-    // No settings at all still gets the hook.
     assert.ok(JSON.parse(withTimeBudget({ backend: "claude", timeoutMs: 1000 }, dir).settings).hooks);
-    // Codex has no hooks: the agent is untouched.
     const codex = { backend: "codex", timeoutMs: 1000 };
     assert.equal(withTimeBudget(codex, dir), codex);
   } finally {
@@ -299,7 +260,6 @@ test("the hook prints elapsed against budget as PostToolUse additionalContext", 
     const out = JSON.parse(ran.stdout);
     assert.equal(out.hookSpecificOutput.hookEventName, "PostToolUse");
     assert.match(out.hookSpecificOutput.additionalContext, /^elapsed 4[23]s \/ 900s$/);
-    // No clock, no output, no failure: a missing file must never block a tool.
     const none = spawnSync("sh", [TIME_BUDGET_HOOK, join(dir, "absent")], { encoding: "utf8" });
     assert.equal(none.status, 0);
     assert.equal(none.stdout, "");

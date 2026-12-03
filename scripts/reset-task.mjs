@@ -1,6 +1,3 @@
-// Reset a task's lifecycle. `.afk/state.json` is the sole owner of lifecycle,
-// so this touches exactly one file — there is no longer a manifest status to
-// keep in step with it.
 import { readFileSync } from 'node:fs';
 import { atomicWrite, existsSync, die, normalizeId } from './lib.mjs';
 import { clearTaskRuntime } from './scheduler.mjs';

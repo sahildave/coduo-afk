@@ -1,7 +1,3 @@
-// scripts/hub-truth.test.mjs — the hub tells the truth: a merged epic is not
-// "parked at a gate", the epic filter reads `owner/repo#n`, a run is found from
-// the root it recorded at start, and a stale artifact says so.
-// `gh` is a shim on PATH; nothing real is touched.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
@@ -17,7 +13,6 @@ const setup = (ghBody) => {
   return { home, env };
 };
 
-// An exited checkout parked at a gate, recorded as started so listRuns finds it.
 const parked = async (m, name) => {
   const root = join(m.home, "repos", name);
   mkdirSync(join(root, ".afk"), { recursive: true });
@@ -84,7 +79,6 @@ test("a temp-dir root is not recorded when AFK_COS_ROOT is unset (test fixtures)
   const { join } = await import("node:path");
   const home = mkdtempSync(join(tmpdir(), "afk-started-home-"));
   const root = mkdtempSync(join(tmpdir(), "afk-epic-"));
-  // HOME points the default store into a temp dir, so a regression cannot touch the real one.
   const env = { HOME: home };
   const prev = process.env.HOME; process.env.HOME = home;
   try {

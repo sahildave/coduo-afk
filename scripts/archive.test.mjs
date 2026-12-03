@@ -1,5 +1,3 @@
-// One run's state, put away in one place. The policy is what is tested here;
-// the move itself is three lines of fs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -9,8 +7,6 @@ import { ARCHIVED, archiveBlocker, archiveDir, archiveEpic } from './archive.mjs
 
 test('a closed epic archives, and so does one parked on a human gate', () => {
   assert.equal(archiveBlocker({ epicClose: { lifecycle: 'closed' } }), null);
-  // `gate: after` is where a CORRECT epic waits, sometimes for days. Refusing
-  // to archive it is what sent operators to `rm -rf .afk/`.
   assert.equal(archiveBlocker({ epicClose: { lifecycle: 'awaiting_acceptance' } }), null);
 });
 
@@ -37,12 +33,8 @@ test('every per-run directory moves, and the tracked ledger does not', (t) => {
   mkdirSync(afk, { recursive: true });
   writeFileSync(join(afk, 'state.json'), '{"epic":{"id":"12"}}');
   for (const dir of ['runs', 'verifier', 'supervisor']) mkdirSync(join(afk, dir));
-  // Each auto-restart's output (#146), one file per attempt.
   for (const k of [1, 2]) writeFileSync(join(afk, `restart-${k}.log`), 'output\n');
-  // Tracked on purpose (scripts/ledger.mjs). Moving it stages a deletion that
-  // the next status flush sweeps onto the epic branch.
   writeFileSync(join(afk, 'epic-ledger.yaml'), 'entries: []\n');
-  // Not per-run either: the log is appended across epics.
   writeFileSync(join(afk, 'agent-auto.log'), 'lines\n');
 
   const { target, moved, absent } = archiveEpic({ root, epicId: '12' });
@@ -58,9 +50,6 @@ test('every per-run directory moves, and the tracked ledger does not', (t) => {
 });
 
 test('the archived set is the whole of what a run writes', () => {
-  // A new per-run directory that is not in this list is one the next epic
-  // inherits under its own path. `fixer/` and `reflect/` were both added after
-  // the original two-entry auto-archive and neither was noticed.
   for (const entry of ['state.json', 'runs', 'verifier', 'fixer', 'reflect', 'supervisor', 'plan-review', 'epic-close', 'recovery']) {
     assert.ok(ARCHIVED.includes(entry), `${entry} must be archived with its run`);
   }

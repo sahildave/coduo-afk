@@ -101,8 +101,6 @@ test("quota execution is asynchronous, bounded and fails toward Claude", async (
   assert.match((await checkCodexQuota({ exec: async () => ({ status: 127, stdout: "" }) })).reason, /exited 127/);
 });
 
-// --- #294: tiers ------------------------------------------------------------
-
 test("no routing.tiers means the defaults: Opus for critical, Sonnet or Codex gpt-6.1-sol at medium for routine", () => {
   assert.equal(routingTiers({}), DEFAULT_TIERS);
   assert.equal(routingTiers({ routing: {} }), DEFAULT_TIERS);

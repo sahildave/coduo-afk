@@ -1,10 +1,3 @@
-// scripts/launchd/hub.mjs — the user LaunchAgent that keeps `afk hub` on 4099 (#229).
-//
-// Beside the check-in's agent (cos-checkin.mjs), with the same shape. The
-// differences: the hub is a server, so it starts at load and launchd restarts
-// it when it exits (RunAtLoad, KeepAlive), throttled to once every 30 s so a
-// port held by something else is retried, not hammered. It is installed once
-// per machine (`afk hub install`), not per run: the hub runs between runs.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
@@ -55,7 +48,6 @@ ${vars}
 const domain = () => `gui/${userInfo().uid}`;
 const launchctl = (...args) => spawnSync("launchctl", args, { encoding: "utf8" });
 
-/** Write and load the agent, replacing any earlier one. Throws on failure. */
 export const install = ({ node, afk, port, env, logPath, home = homedir() }) => {
   const path = plistPath(home);
   if (existsSync(path)) launchctl("bootout", `${domain()}/${LABEL}`);
@@ -69,7 +61,6 @@ export const install = ({ node, afk, port, env, logPath, home = homedir() }) => 
   return path;
 };
 
-/** Unload and delete the agent. Never throws. */
 export const uninstall = ({ home = homedir() } = {}) => {
   const path = plistPath(home);
   const result = launchctl("bootout", `${domain()}/${LABEL}`);

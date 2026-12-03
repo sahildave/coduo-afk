@@ -1,16 +1,3 @@
-// scripts/plan-review-gate.test.mjs — the plan reviewer's findings have
-// consequences, which is the thing six live epics proved they did not.
-//
-// Sibling to scripts/plan-review.test.mjs, which covers the prompt, the parse,
-// the audit and the transport. This file covers only the two properties added
-// after the overnight run:
-//
-//   1. an `unsatisfied_criterion` naming a task that has not started BLOCKS, and
-//      the model's `severity` dial cannot talk it down;
-//   2. every finding that does not block leaves a written decision behind.
-//
-// Nothing here spawns a process or reaches the network: the pure seams are
-// called directly, and `runPlanReview` is driven through its injected `exec`.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -24,8 +11,6 @@ import {
   verdictOf,
 } from "./plan-review.mjs";
 
-// Epic #5's shape, reduced: a shared module, then two screens repointed at it,
-// and no task that deletes the originals.
 const DAG = {
   epic: { id: "5", title: "One session lifecycle" },
   tasks: [
@@ -59,10 +44,6 @@ const overlapFinding = (over = {}) => ({
   ...over,
 });
 
-// ---------------------------------------------------------------------------
-// 1 — the gate
-// ---------------------------------------------------------------------------
-
 test("an unsatisfied criterion on a task that has not started blocks the run", () => {
   const verdict = verdictOf([criterionFinding()], new Set());
   assert.equal(verdict.abort, true);
@@ -70,8 +51,6 @@ test("an unsatisfied criterion on a task that has not started blocks the run", (
 });
 
 test("the reviewer cannot downgrade an unsatisfied criterion to a warning", () => {
-  // Epic #5 verbatim: this exact finding arrived as advisory, was correct, and
-  // changed nothing. `severity` is the model's confidence, not its authority.
   const verdict = verdictOf([criterionFinding({ severity: "warning" })], new Set());
   assert.equal(verdict.abort, true, "a warning severity does not buy a pass");
   assert.equal(severityOf(criterionFinding({ severity: "warning" }), new Set()), "contradiction");
@@ -90,9 +69,6 @@ test("the model keeps its downgrade on every other abort kind", () => {
 });
 
 test("a criterion naming only tasks that have already run is advisory again", () => {
-  // The repair is "put the criterion back on the task". Once every task it names
-  // has run, that repair does not exist, and this project has no plan-review
-  // override — blocking forever would leave a restart with no move at all.
   const started = new Set(["34", "37", "38"]);
   const verdict = verdictOf([criterionFinding({ severity: "warning" })], started);
   assert.equal(verdict.abort, false);
@@ -107,10 +83,6 @@ test("one pending task among finished ones is enough to keep the block", () => {
 test("a criterion no task at all could satisfy blocks — the repair is to add one", () => {
   assert.equal(verdictOf([criterionFinding({ tasks: [] })], new Set(["34"])).abort, true);
 });
-
-// ---------------------------------------------------------------------------
-// 2 — the hand-back: what the runner refuses to do itself
-// ---------------------------------------------------------------------------
 
 test("the refusal names the repair and hands it to coduo-tickets rather than patching", () => {
   const text = renderPlanReview({
@@ -136,10 +108,6 @@ test("a non-criterion refusal does not print the criterion hand-back", () => {
   assert.doesNotMatch(text, /coduo-tickets/);
 });
 
-// ---------------------------------------------------------------------------
-// 3 — the decision record
-// ---------------------------------------------------------------------------
-
 test("every finding leaves the review with either accepted or blocked against it", () => {
   const text = renderDecisions([criterionFinding(), overlapFinding()], new Set(), new Date(0));
   assert.match(text, /## 1970-01-01T00:00:00\.000Z/);
@@ -155,10 +123,6 @@ test("a warning is printed as the decision it is, not as a mention", () => {
   const text = renderPlanReview({ status: "clean", contradictions: [], warnings: [overlapFinding()], dropped: [] });
   assert.match(text, /- accepted: scope_overlap \[#37 → #38\]/);
 });
-
-// ---------------------------------------------------------------------------
-// 4 — end to end through runPlanReview's injected exec
-// ---------------------------------------------------------------------------
 
 const fakeExec = (text) => async (command) => {
   const streamPath = command.match(/> '([^']*stream-\d+\.jsonl)'/)[1];
@@ -229,11 +193,6 @@ test("an accepted finding survives the run on disk, and restarts append rather t
   rmSync(runDir, { recursive: true, force: true });
 });
 
-// ---------------------------------------------------------------------------
-// 5 — a stable verdict: a refusing finding is carried forward until its quoted
-//     text is edited out or its task leaves the graph
-// ---------------------------------------------------------------------------
-
 const storeReview = ({ storePath, findings, epicBody = EPIC_BODY, dag = DAG }) => {
   const runDir = mkdtempSync(join(tmpdir(), "afk-plan-review-carry-"));
   return runPlanReview({
@@ -256,7 +215,6 @@ test("the flip: a refused epic stays refused while the quoted criterion stands, 
   const run1 = await storeReview({ storePath, findings: [raised] });
   assert.equal(run1.ok, false, "run 1 refuses");
 
-  // Same bodies, and this sample of the reviewer happens to say nothing.
   const run2 = await storeReview({ storePath, findings: [] });
   assert.equal(run2.ok, false, "run 2 still refuses: the finding is carried");
   assert.equal(run2.contradictions.length, 1, "carried once, not twice");
@@ -266,11 +224,9 @@ test("the flip: a refused epic stays refused while the quoted criterion stands, 
   assert.match(readFileSync(join(run2.runDir, "decisions.md"), "utf8"), /\*\*blocked\*\* — unsatisfied_criterion .* \(carried from the review at /);
   if (process.env.AFK_PLAN_REVIEW_PRINT) console.log(rendered);
 
-  // The reviewer raising it again is the same finding, not a second one.
   const again = await storeReview({ storePath, findings: [raised] });
   assert.equal(again.contradictions.length, 1);
 
-  // The criterion is edited out of the epic body: nothing left to carry.
   const run3 = await storeReview({
     storePath,
     findings: [],

@@ -1,22 +1,3 @@
-// scripts/hub/artifact.mjs — the hub artifact (#274): the private claude.ai
-// page the owner comments on and responds from, beside the local hub.
-//
-// `artifactPage()` is the page source the chief of staff publishes, with
-// ARTIFACT_CAPABILITIES. It reads the newest document in the `snapshots`
-// collection (written at each check-in from `afk hub snapshot`) and draws it
-// with artifact-draw.mjs, inlined. Respond sends the owner's answers as one
-// comment thread on `#cos` through `comments.sendToClaude`, which needs the
-// full comments grant, not `composer_only`. With no snapshot it says so and
-// draws nothing else: the design's sample fixture is test data
-// (scripts/hub/fixtures/hub-snapshot.json) and never ships. Nothing here
-// talks to claude.ai.
-//
-// The design is frozen (docs/design/hub-artifact/hub-proto.src.html, approved
-// 2026-10-19): STYLE and the markup are copied from it unchanged.
-//
-// The published URL is saved machine-wide in `<cos root>/hub-artifact.json`
-// (`~/.afk-claude/cos/` by default), not in a chief of staff run, so it
-// survives every run and `afk cos start` can print it.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cosRoot, nowMs } from "../cos/store.mjs";
@@ -24,17 +5,14 @@ import { drawEmpty } from "./artifact-draw.mjs";
 
 const ARTIFACT_URL = /^https:\/\/claude\.ai\/(code\/)?artifact\/[A-Za-z0-9_-]+\/?$/;
 
-/** What the page needs granted when it is published. */
 export const ARTIFACT_CAPABILITIES = '{comments: {}, db: {rules: [{path: "snapshots", read: "view", write: "owner"}]}}';
 
 export const hubArtifactPath = (env = process.env) => join(cosRoot(env), "hub-artifact.json");
 
-/** The saved hub artifact URL, or null. */
 export const readHubArtifactUrl = (env = process.env) => {
   try { return JSON.parse(readFileSync(hubArtifactPath(env), "utf8")).url ?? null; } catch { return null; }
 };
 
-/** Save the URL; throws on anything that is not a claude.ai artifact link. */
 export const saveHubArtifactUrl = (url, env = process.env) => {
   if (typeof url !== "string" || !ARTIFACT_URL.test(url)) throw new Error(`${url} is not a claude.ai artifact URL (https://claude.ai/artifact/<id> or https://claude.ai/code/artifact/<id>)`);
   mkdirSync(cosRoot(env), { recursive: true });
@@ -42,7 +20,6 @@ export const saveHubArtifactUrl = (url, env = process.env) => {
   return url;
 };
 
-// The draw module as part of a classic script: its `export` keywords dropped.
 const drawSource = () => readFileSync(new URL("./artifact-draw.mjs", import.meta.url), "utf8")
   .replace(/^export /gm, "");
 
@@ -322,8 +299,6 @@ button.pill:hover { filter: brightness(1.12); }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; scroll-behavior: auto !important; } }
 `;
 
-// The page's own behaviour: the owner's picks, tabs, the dock and the Respond
-// sheet, from the frozen design's script. Drawing is artifact-draw.mjs's.
 const RUNTIME = `
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -526,7 +501,6 @@ else {
 }
 `;
 
-/** The page source to publish: head, style, an empty-state body, the dock and the script. */
 export const artifactPage = () => `<title>AFK Hub</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">

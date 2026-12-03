@@ -1,15 +1,3 @@
-// scripts/hub/page.mjs — what the hub shows, and the page that shows it (#229).
-//
-// `hubView` gathers it, read only: every run (`listRuns`), each run's open
-// gates from its state.json, its PR and Vercel state from the latest check-in,
-// what needs the owner, the store's recent events, the last check-in and the
-// latest hub sends. `renderPage` turns that into one HTML page with the
-// visual-explainer runtime (page.css, page.js) inlined.
-//
-// Every element a comment can land on carries `data-run` (the run id,
-// `<project>#<epic>`, or the chief-of-staff run id for store rows) and
-// `data-field` (a stable key such as `status`, `pr`, `gate:229`), so a comment
-// is anchored on those, never on the words selected.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { openGates } from "../cos/checkin.mjs";
@@ -30,7 +18,6 @@ const readJson = (path) => {
 
 const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
-/** One line for a store event, the same wording the handoff uses. */
 export const eventLine = (event) => {
   switch (event.kind) {
     case "checkin": return `${event.runs?.length ?? 0} run(s); triggers: ${(event.triggers ?? []).map((t) => `${flagLabel(t.kind)} #${t.epic}${t.task ? ` task ${t.task}` : ""}`).join(", ") || "none"}; deploys left ${event.deploysLeft ?? "?"}`;
@@ -45,11 +32,6 @@ export const eventLine = (event) => {
   }
 };
 
-/**
- * True when a response sent from the hub after the question answers it: its
- * Markdown (page.js `buildResponse`) has the `[ask:cos:<id>]` line without
- * the `_(not answered)_` mark. Any status counts: sent is answered.
- */
 export const answers = (item, question) =>
   item.via === "respond" && item.ts >= question.ts &&
   String(item.text).split("\n").some((line) => line.includes(`[ask:cos:${question.id}]`) && !line.includes("_(not answered)_"));
@@ -66,10 +48,6 @@ const parsedReport = (found) => {
 
 export const hubView = async (env = process.env) => {
   const cos = openRun({ root: cosRoot(env) });
-  // After `afk cos stop` no run is open. The read-only history (check-in,
-  // Decided, Night log, Recent events) then comes from the newest run, which
-  // the page labels as closed; what needs the owner still comes only from an
-  // open run.
   const closedRun = cos ? null : newestRun({ root: cosRoot(env) });
   const history = cos ?? closedRun;
   const lastCheckin = history?.events.filter((event) => event.kind === "checkin").at(-1) ?? null;
@@ -90,14 +68,8 @@ export const hubView = async (env = process.env) => {
   const questions = (cos?.events ?? []).filter((event) => event.kind === "ask" && !event.from && !closed.has(event.id))
     .filter((question) => !items.some((item) => answers(item, question)));
   const now = nowMs(env);
-  // An Orchestrator's ask stays until the chief of staff records the answer
-  // (`afk cos answer`); an owner's answer sent from the hub only marks it queued.
   const waiting = openOrchestratorAsks(cos?.events ?? [])
-    // Only a response to cos counts: one sent straight to the Orchestrator never
-    // reaches `afk hub queue cos`, so the chief of staff could never record it.
     .map((q) => ({ ...q, ageMin: ageMin(q.ts, now), queued: items.some((item) => item.target === "cos" && answers(item, q)) }));
-  // The newest run with a report, open or not: after `afk cos stop` no run is
-  // open, and the report is what the owner opens the hub for.
   const found = latestReport(env);
   const report = found ? parsedReport(found) : null;
   const all = history?.events ?? [];
@@ -110,10 +82,8 @@ export const hubView = async (env = process.env) => {
     report,
     decided: newestOf(["grant", "decision"]),
     nightLog: newestOf(["note", "comment", "owner_intervention"]),
-    // `afk cos stop` killed a closed run's processes; they are not shown.
     processes: (cos?.events ?? []).filter((event) => event.kind === "process").map((event) => ({ ...event, alive: alive(event.pid) })),
     runs,
-    // Only an open run's plan is drawn: after `afk cos stop` the night is over.
     plan: planChart({ cos, runs, now }),
     triggers,
     lastCheckin,
@@ -126,8 +96,6 @@ export const hubView = async (env = process.env) => {
 const field = (key, label, value, cls = "") =>
   `<div data-field="${esc(key)}"${cls ? ` class="${esc(cls)}"` : ""}><dt>${esc(label)}</dt><dd>${value}</dd></div>`;
 
-// Events are stamped in UTC; the page shows the machine's local time and
-// keeps the UTC stamp in `datetime`.
 const pad = (n) => String(n).padStart(2, "0");
 const localTime = (ts) => {
   const d = new Date(ts);
@@ -140,7 +108,6 @@ const kindLabel = (kind) => KIND_LABEL[kind] ?? kind;
 const eventRow = (cosId, event) =>
   `<li data-run="${esc(cosId)}" data-field="event:${esc(event.ts)}:${esc(event.kind)}">${localTime(event.ts)}<span class="kind">${esc(kindLabel(event.kind))}</span><span class="verbatim">${esc(event.text)}</span></li>`;
 
-// A check-in flag in words: `not_answering` reads as "not answering".
 const flagLabel = (kind) => String(kind ?? "").replace(/_/g, " ");
 
 const TRIGGER_TEXT = {
@@ -150,14 +117,10 @@ const TRIGGER_TEXT = {
   not_answering: "dashboard not answering",
   gate: "gate open: waiting for you to accept",
 };
-// One wording for a flag, in Latest check-in and in Needs you: "#583 stalled: …".
 const triggerText = (t) => `#${t.epic}${t.task ? ` task ${t.task}` : ""} ${TRIGGER_TEXT[t.kind] ?? flagLabel(t.kind)}`;
 
-// Under a section's heading when its events come from a closed run (#4 of the
-// hub demo fixes): after `afk cos stop` the history stays, marked as past.
 const closedLabel = (closedId) => closedId ? `<p class="ve-label from-run">from run <b>${esc(closedId)}</b> (closed)</p>` : "";
 
-// #245 item 2: the plan page's read-only sections, each left out when empty.
 const checkinSection = (cosId, c, closedId = null) => !c ? "" : `
   <section class="hub-sec" data-run="${esc(cosId)}" data-field="checkin">
     <h2>Latest check-in</h2>
@@ -192,9 +155,6 @@ const prText = (pr) => {
   return pr.url ? `<a href="${esc(pr.url)}">#${esc(pr.number)}</a> ${esc(pr.state ?? "")}` : `#${esc(pr.number)} ${esc(pr.state ?? "")}`;
 };
 
-// #244: the dashboard's bar (dashboard.html `renderHead`): done, active,
-// review + gate, failed + stale, each a share of all tasks, in its colours.
-// A dashboard running older code sends no `counts`; it keeps the plain bar.
 const SEGMENTS = [
   ["done", "passed", (c) => c.done],
   ["active", "building", (c) => c.active],
@@ -206,7 +166,6 @@ const progressBar = ({ total, passed }, counts) => {
   if (!counts || typeof counts !== "object" || !(total > 0)) return plain;
   const parts = SEGMENTS.map(([cls, label, n]) => [cls, label, Number(n(counts)) || 0]).filter(([, , n]) => n > 0);
   if (!parts.length) return plain;
-  // The words carry the sections; the bar only repeats them in colour.
   const key = parts.map(([, label, n]) => `${n} ${label}`).join(", ");
   return `<span class="pbar" aria-hidden="true">${parts
     .map(([cls, , n]) => `<span class="seg seg-${cls}" style="width:${Math.round((n / total) * 10000) / 100}%"></span>`).join("")}</span><small class="pbar-key">${esc(key)}</small>`;
@@ -237,7 +196,6 @@ const gateAsk = (run, task) => `
   </div>
 </fieldset>`;
 
-// A chief-of-staff question (`afk cos ask`, #245), the same markup as gateAsk.
 const cosAsk = (cosId, q) => `
 <fieldset class="ask" data-ask="cos:${esc(q.id)}" data-run="${esc(cosId)}" data-field="ask:${esc(q.id)}">
   <legend>Chief of staff asks · ${esc(q.id)} · <span class="ask-st">to answer</span></legend>
@@ -248,12 +206,6 @@ const cosAsk = (cosId, q) => `
   </div>
 </fieldset>`;
 
-// An Orchestrator's question to the chief of staff (`afk cos ask --from`): a
-// card like cosAsk, answered in the owner's own words (it has no options).
-// Respond sends the words to the chief of staff's queue under the ask id
-// (`[ask:cos:<id>]`, page.js `buildResponse`); the chief of staff records them
-// with `afk cos answer` and relays them. Until then the card stays, marked
-// queued once the owner has sent an answer. The ask id stays in attributes.
 const orchAsk = (cosId, q) => `
 <fieldset class="ask" data-ask="cos:${esc(q.id)}" data-run="${esc(cosId)}" data-field="ask:${esc(q.id)}" data-from="${esc(q.from)}"${q.queued ? ' data-queued="1"' : ""}>
   <legend>${esc(q.from)} asks the chief of staff · waiting ${esc(q.ageMin)} min · <span class="ask-st">${q.queued ? "your answer is queued" : "to answer"}</span></legend>
@@ -262,9 +214,6 @@ const orchAsk = (cosId, q) => `
   <label class="ask-free"><span class="ve-label">${q.queued ? "Your answer is queued for the chief of staff. To change it, write here and send again." : `Your answer, in your words. The chief of staff relays it to ${esc(q.from)} as you wrote it.`}</span><textarea name="answer-${esc(q.id)}" class="r-note" rows="3"></textarea></label>
 </fieldset>`;
 
-// The morning report (`afk cos report`): the summary, then one card per
-// `## <repo>#<epic>` section. The hub renders Markdown as the Respond modal
-// does, preformatted (`.r-md`); the Copy prompt carries a fresh chat's brief.
 const reportSection = (report) => !report ? "" : `
   <section class="hub-sec" data-run="${esc(report.id)}" data-field="report">
     <h2>Morning report</h2>
@@ -277,14 +226,6 @@ const reportSection = (report) => !report ? "" : `
     </details>`).join("")}
   </section>`;
 
-// #243: tabs. Overview is the page as it was; each run from `listRuns` (the
-// list `/runs.json` serves) gets a tab whose panel frames its own dashboard,
-// with `?embed=1` so the dashboard hides its peer strip. page.js sets a frame's
-// `src` from `data-src` when its tab first opens, so an unopened tab costs no
-// requests. A run not answering gets its state in words, never an empty frame.
-// The machine-wide views (scripts/machine-views.mjs): no run behind them, so
-// they are pinned to the right of the bar after the run tabs. The server
-// serves their pages and JSON itself.
 const MACHINE_TABS = [
   { key: "spending", label: "AFK spending", src: "/usage.html" },
   { key: "lanes", label: "AFK lanes", src: "/lanes.html" },
@@ -322,7 +263,6 @@ const runPanel = (run, i) => `
   </div>` : `<iframe data-src="${esc(run.dashboard)}?embed=1" title="Dashboard for ${esc(run.id)}"></iframe>`}
 </section><!-- /tab -->`;
 
-/** The whole page. `token` is checked on every POST. */
 export const renderPage = (view, { token }) => {
   const css = readFileSync(new URL("./page.css", import.meta.url), "utf8");
   const js = readFileSync(new URL("./page.js", import.meta.url), "utf8");
@@ -333,14 +273,12 @@ export const renderPage = (view, { token }) => {
     ...waiting.map((q) => orchAsk(cosId, q)),
     ...view.runs.flatMap((run) => run.gates.map((task) => gateAsk(run, task))),
   ];
-  // A card whose answer is already queued no longer waits on the owner.
   const open = asks.length - waiting.filter((q) => q.queued).length;
   const notices = view.triggers.map((t) => {
     const run = view.runs.find((candidate) => candidate.root === t.root);
     return `<li data-run="${esc(run?.id ?? cosId)}" data-field="${esc(t.kind)}">${esc(triggerText(t))}</li>`;
   });
   const checkin = view.lastCheckin;
-  // The history sections' run: the open one, or after `afk cos stop` the newest.
   const closedId = view.closedRun?.id ?? null;
   const historyId = closedId ?? cosId;
   return `<!doctype html>

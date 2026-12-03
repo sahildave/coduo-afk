@@ -1,31 +1,4 @@
 #!/usr/bin/env node
-// PreToolUse hook on Write|Edit|MultiEdit|NotebookEdit: a lane's file tools may
-// write only the lane's own worktree, never the project's checkout or another
-// lane (roles.mjs `guardProjectRoot`).
-//
-//   node project-root-guard.mjs <project root> <lanes dir> <own lane>
-//
-// A hook, not an `Edit(<root>/**)` deny rule: Claude Code merges Edit deny rules
-// into the sandbox's `filesystem.denyWrite`, which would also refuse sandboxed
-// Bash the shared `<root>/.git` a linked worktree writes its index and objects
-// to. A hook decision binds the file tools only. Bash stays capped by the
-// sandbox's own allowWrite, which already excludes the root except its `.git`.
-//
-// Order: the own lane is allowed first, so a lane placed inside the project
-// (AFK_WORKTREE_ROOT) can still write itself; then anything else under the
-// lanes dir is a sibling and denied; then the checkout is denied; everything
-// else (/tmp, scratch) is allowed.
-//
-// The own lane comes from the command line, fixed when the runner renders the
-// settings, and not from the event's `cwd` or this process's cwd: both follow
-// the agent's `cd`, so a builder that stepped into /tmp would lose its own lane
-// and one that stepped into a sibling would gain that sibling.
-//
-// Fail direction: input with no target path is allowed — there is nothing to
-// guard. With no own lane given, every lane is denied: refusing a lane its own
-// files is loud and recoverable, a write into a sibling is a silent merge
-// conflict. A path that does not exist yet is judged by its nearest existing
-// parent, so a new file through a symlinked directory is still caught.
 import { realpathSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 

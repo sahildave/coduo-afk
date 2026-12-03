@@ -1,9 +1,3 @@
-// scripts/forecast.test.mjs — the stop forecast (#191, epic #190).
-//
-// The pure module is called directly; `afk validate` and `afk epic` are spawned
-// through afk.mjs with `gh` and `claude` replaced by scripts on PATH, so nothing
-// here reaches the network or a model. The fake `claude` answers the plan
-// review with no findings and records that it ran.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -18,8 +12,6 @@ import { writeConfig } from "./test-helpers.mjs";
 
 const AFK = fileURLToPath(new URL("../afk.mjs", import.meta.url));
 
-// Eight tasks. #204 is a `gate: before` root with two transitive dependants
-// (#205, then #208); #211 is a `gate: after` leaf. Nothing else is gated.
 const blockFor = ({ stops = null, gate204 = "before" } = {}) => [
   "```yaml",
   "afk:",
@@ -60,10 +52,6 @@ const noBranch = () => ({ exists: false });
 const CONFIG = { maxParallel: 2, defaultChecks: ["true"], launchStatus: "pre-launch", roles: { implementer: { always: [] } } };
 
 const specOf = (options) => parseEpicBlock(blockFor(options));
-
-// ---------------------------------------------------------------------------
-// The pure forecast
-// ---------------------------------------------------------------------------
 
 test("an 8-task epic with a before root and an after leaf forecasts two stops, 3 of 8 parked", () => {
   const forecast = buildForecast({ spec: specOf(), config: CONFIG });
@@ -122,10 +110,6 @@ test("the gate computation reads a DAG and a spec the same way", () => {
   assert.deepEqual(declaredGates(dag), expected);
   assert.deepEqual(declaredGates(spec), expected);
 });
-
-// ---------------------------------------------------------------------------
-// `stops:` answers
-// ---------------------------------------------------------------------------
 
 test("park and delegate answers are accepted and appear on their stops", () => {
   const spec = specOf({ stops: { 204: "park", 211: '"delegate: zero must-fix left after the fixer"' } });
@@ -188,10 +172,6 @@ test("two epic bodies that differ only in stops: hash to the same graph shape", 
   assert.equal(answered.graphShapeHash, plain.graphShapeHash);
 });
 
-// ---------------------------------------------------------------------------
-// Launch status
-// ---------------------------------------------------------------------------
-
 test("launchStatus: pre-launch heads the forecast; a missing key warns; beta is refused", () => {
   const declared = validateEpic({ epic: epicOf(blockFor()), config: CONFIG, branchStatus: noBranch });
   assert.match(renderValidation(declared), /^Stop forecast \(launch status: pre-launch\):$/m);
@@ -216,10 +196,6 @@ test("an epic with no gate prints `no declared stop` and the UNATTENDED line", (
   assert.match(text, /^Stop forecast: no declared stop\.$/m);
   assert.match(text, /^UNATTENDED: not checked\. Run `afk validate 203 --unattended` before saying nobody will be needed\.$/m);
 });
-
-// ---------------------------------------------------------------------------
-// The CLI, spawned
-// ---------------------------------------------------------------------------
 
 const FAKE_CLAUDE = `#!/usr/bin/env node
 const fs = require('node:fs');
@@ -302,7 +278,6 @@ test("plain afk validate prints the stop forecast and the UNATTENDED line, ends 
   ].join("\n"));
   assert.match(out, /^UNATTENDED: not checked\. Run `afk validate 203 --unattended` before saying nobody will be needed\.$/m);
   assert.equal(out.trim().split("\n").at(-1), "VALIDATE: ok. Nothing was created.");
-  // Plain validate is offline and token-free: the plan reviewer never ran.
   assert.equal(fx.agentRan(), false);
   if (process.env.AFK_FORECAST_PRINT) console.log(out);
 });

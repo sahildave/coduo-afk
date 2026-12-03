@@ -1,9 +1,3 @@
-// scripts/epic-spec.test.mjs — regression tests for the epic `afk:` block.
-// Run: node --test scripts/epic-spec.test.mjs
-// The block is a dependency graph, so every test here guards a silent
-// mis-schedule: a task id that stops matching, a dependency that points at
-// nothing, a cycle that deadlocks the ready queue, or a construct the parser
-// guessed at instead of refusing. Each test names the failure it prevents.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -18,8 +12,6 @@ import {
   validateEpicSpec,
 } from "./epic-spec.mjs";
 
-// The shape docs/epic-schema.md runs its failure modes against:
-// 204 → 205/206/207 → 208/209/210 → 211.
 const CANONICAL = `
 Some prose above the block.
 
@@ -75,8 +67,6 @@ const errorFor = (yaml) => {
 const codes = (result) => result.errors.map((error) => error.code);
 const messages = (result) => result.errors.map((error) => error.message);
 
-// --- extraction ------------------------------------------------------------
-
 test("a valid block round-trips into a plain object", () => {
   const spec = parseEpicBlock(CANONICAL);
   assert.equal(spec.version, 1);
@@ -105,8 +95,6 @@ test("a valid block round-trips into a plain object", () => {
 });
 
 test("no afk: block is a clear error, not an empty spec", () => {
-  // An epic missing its write-back step (coduo-tickets' easy-to-forget final
-  // step) must refuse, not run zero tasks and report success.
   assert.equal(findEpicBlocks("# Epic\n\nno block here\n").length, 0);
   assert.throws(() => parseEpicBlock("# Epic\n\nno block here\n"), (error) => {
     assert.ok(error instanceof EpicSpecError);
@@ -133,8 +121,6 @@ test("the block must hold only the afk: key", () => {
     /exactly one top-level key/,
   );
 });
-
-// --- parser subset: what is accepted ---------------------------------------
 
 test("comments and blank lines are ignored, including trailing ones", () => {
   const parsed = parseYamlSubset(
@@ -164,8 +150,6 @@ test("scalars: numbers, booleans, bare and quoted strings", () => {
     bare: "feat/203-stripe",
     dq: "a: b # c",
     sq: "it's fine",
-    // `#` only opens a comment after a space — otherwise a branch name loses
-    // its tail and the run targets the wrong ref.
     hash: "feat/203#2",
   });
 });
@@ -188,11 +172,7 @@ test("flow lists handle empty, spaced and quoted items", () => {
   });
 });
 
-// --- parser subset: what is refused ----------------------------------------
-
 test("the parser refuses a tab in the indentation, naming the line", () => {
-  // Indentation is the whole structure here. A tab means guessing a width, and
-  // a wrong guess reparents a task under the wrong key.
   const error = errorFor("afk:\n  version: 1\n\ttasks: 1");
   assert.match(error.message, /line 6: tab in the indentation/);
   assert.equal(error.line, 6);
@@ -225,7 +205,6 @@ test("the parser refuses flow maps, block scalars, tags and nested flow", () => 
 });
 
 test("the parser refuses a duplicate key rather than letting one win", () => {
-  // Two `204:` entries would silently collapse to one task with one dep list.
   assert.match(
     errorFor("afk:\n  version: 1\n  version: 2").message,
     /duplicate key `version`/,
@@ -233,8 +212,6 @@ test("the parser refuses a duplicate key rather than letting one win", () => {
 });
 
 test("the parser refuses a key with no value", () => {
-  // `depends_on:` with nothing after it is null in YAML, which reads as "no
-  // dependencies" — the exact silent mis-schedule this file exists to stop.
   assert.match(errorFor("afk:\n  version: 1\n  tasks:").message, /has no value/);
   assert.match(errorFor("afk:\n  branch: null").message, /`null`/);
 });
@@ -255,8 +232,6 @@ test("the parser refuses unterminated quotes and flow lists", () => {
 });
 
 test("the parser refuses inconsistent indentation", () => {
-  // A sibling that dedents to a width no enclosing block uses would otherwise
-  // be silently reparented — a task landing under the wrong parent.
   assert.throws(
     () => parseYamlSubset("a:\n  b:\n    c: 1\n   d: 2\n"),
     /line 4: unexpected indentation/,
@@ -267,12 +242,7 @@ test("the parser refuses inconsistent indentation", () => {
   );
 });
 
-// --- id normalisation ------------------------------------------------------
-
 test("task ids normalise to strings whether YAML gave numbers or quotes", () => {
-  // YAML hands back `204` (number) from depends_on and "204" (string) as a
-  // mapping key. Unnormalised, `depends_on: [204]` matches no task key, the
-  // dependency never resolves, and the task waits forever with no error.
   const spec = parseEpicBlock(
     wrap(
       [
@@ -299,15 +269,12 @@ test("task ids normalise to strings whether YAML gave numbers or quotes", () => 
 });
 
 test("a leading-zero task key stays raw and is rejected as an id", () => {
-  // `007:` scalar-parsed would become 7 and quietly retarget another issue.
   const spec = parseEpicBlock(
     wrap("afk:\n  version: 1\n  branch: feat/x\n  tasks:\n    007:\n      depends_on: []"),
   );
   assert.deepEqual(Object.keys(spec.tasks), ["007"]);
   assert.deepEqual(codes(validateEpicSpec(spec)), ["task_id"]);
 });
-
-// --- validation ------------------------------------------------------------
 
 const specOf = (body) => parseEpicBlock(wrap(body));
 const minimal = (extra = "", tasks = "    204:\n      depends_on: []") =>
@@ -372,7 +339,6 @@ test("max_parallel must be a sane positive integer", () => {
     tasks: { 204: { depends_on: [] } },
   });
   assert.equal(ok.ok, true);
-  // Non-blocking: over-provisioning is a shape smell, not an error.
   assert.deepEqual(
     ok.warnings.map((warning) => warning.code),
     ["max_parallel"],
@@ -434,7 +400,6 @@ test("a cycle is reported with its actual path", () => {
   const result = validateEpicSpec(spec);
   assert.deepEqual(codes(result), ["cycle"]);
   assert.match(messages(result)[0], /dependency cycle: 205 → 208 → 205/);
-  // A self-edge is a cycle too, and reads as one.
   const self = minimal("", "    204:\n      depends_on: [204]");
   assert.match(messages(validateEpicSpec(self))[0], /cycle: 204 → 204/);
 });
@@ -476,8 +441,6 @@ test("every error carries its task id where one applies", () => {
   for (const error of result.errors) assert.equal(error.taskId, "204");
 });
 
-// --- graph math ------------------------------------------------------------
-
 test("depth and blast radius are correct on the canonical shape", () => {
   const metrics = graphMetrics(parseEpicBlock(CANONICAL));
   assert.equal(metrics.total, 8);
@@ -486,7 +449,6 @@ test("depth and blast radius are correct on the canonical shape", () => {
     metrics.rows.map((row) => row.depth),
     [0, 1, 1, 1, 2, 2, 2, 3],
   );
-  // Failure mode 1: the root strands everything below it.
   assert.equal(byId["204"].blastRadius, 7);
   assert.equal(byId["205"].blastRadius, 2);
   assert.equal(byId["206"].blastRadius, 3);
@@ -528,10 +490,6 @@ test("graph math refuses a graph that does not hold together", () => {
   );
 });
 
-// ---------------------------------------------------------------------------
-// toYamlSubset — the inverse of the parser
-// ---------------------------------------------------------------------------
-
 test("toYamlSubset round-trips every shape the project config uses", () => {
   const shapes = [
     { maxParallel: 2, defaultChecks: ["true"], baselineChecks: [] },
@@ -547,7 +505,6 @@ test("toYamlSubset round-trips every shape the project config uses", () => {
 test("toYamlSubset quotes only the strings that would parse back as something else", () => {
   const tricky = { values: ["a: b", "#hash", "", "true", "42", " pad ", "- dash"] };
   assert.deepEqual(parseYamlSubset(toYamlSubset(tricky)), tricky);
-  // A word with no special meaning stays bare, or the config becomes unreadable.
   assert.match(toYamlSubset({ runtime: "herdr" }), /^runtime: herdr$/m);
 });
 
@@ -557,16 +514,11 @@ test("toYamlSubset renders an empty collection inline, which the parser accepts"
 });
 
 test("a string with newlines round-trips, because merged notes contain them", () => {
-  // `afk stack detect` joins one `notes` per plugin with a blank line between.
-  // Emitted raw, the second line reparses as a key and the whole proposed
-  // `roles:` block fails to load — it looked fine on screen.
   const merged = { notes: "First plugin's note.\n\nSecond plugin's note." };
   assert.deepEqual(parseYamlSubset(toYamlSubset(merged)), merged);
 });
 
 test("toYamlSubset refuses what the parser cannot read, naming the path", () => {
-  // Loudly, at the point of writing. The alternative is text that looks like
-  // YAML and throws at load, far from the code that produced it.
   assert.throws(() => toYamlSubset({ a: null }), /cannot render a:.*no null/);
   assert.throws(() => toYamlSubset({ a: {} }), /cannot render a:.*no empty mapping/);
   assert.throws(
@@ -576,7 +528,6 @@ test("toYamlSubset refuses what the parser cannot read, naming the path", () => 
 });
 
 test("an empty list is still legal, unlike an empty mapping", () => {
-  // `worktreeSetup: { link: [], copy: [], run: [] }` is the shipped config.
   const config = { worktreeSetup: { link: [], copy: [], run: [] } };
   assert.deepEqual(parseYamlSubset(toYamlSubset(config)), config);
 });

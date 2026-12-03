@@ -1,26 +1,3 @@
-// scripts/fate.mjs — `afk fate`, the closeout fates ledger (#228).
-//
-// One fate per closeout finding: `accepted`, `fixed` or `dropped`, with a
-// reason and who decided (`owner` or `cos`). Two readers: the merge guard
-// (`must-fix-cleared`, `must-fix-count` in scripts/merge-guards.mjs), where a
-// finding the OWNER accepted or dropped no longer blocks, and the closeout
-// reviewer's prompt (scripts/verifier.mjs), which is told not to raise a
-// fated finding again unless the lines it names changed. On #545 nine reviews
-// raised 17 must-fix items, about six of them already decided.
-//
-// The ledger is `.afk/fates/<epic>.jsonl` in the epic's checkout, append-only,
-// one JSON object per line; the latest line for a finding is its fate. A line
-// that does not parse is reported by every reader, never skipped.
-//
-// An owner fate must cite the owner's own comment, which `afk fate` reads with
-// `gh` and refuses when it carries an agent's mark (#235 S3), and the merge
-// guard names every finding it waives, with who and where. A line appended by
-// hand with a forged citation is not caught; the guard's output shows it.
-//
-// A finding's id is `CF-` and 8 hex of the hash of its normalised text, so the
-// same must-fix line raised by a later review has the same id. A reworded
-// line is a new finding: that is how a reviewer re-raises one whose lines
-// changed.
 import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -34,10 +11,6 @@ export const findingId = (text) => `CF-${createHash("sha1").update(normalise(tex
 
 export const fatesPath = (root, epicId) => resolve(root, ".afk", "fates", `${normalizeId(epicId)}.jsonl`);
 
-/**
- * The ledger as `{ fates: Map<id, entry>, problems: string[] }`, the latest
- * entry per finding. No ledger is an empty map, not a problem.
- */
 export const readFates = (root, epicId) => {
   const path = fatesPath(root, epicId);
   const fates = new Map();
@@ -46,7 +19,7 @@ export const readFates = (root, epicId) => {
   readFileSync(path, "utf8").split("\n").forEach((line, index) => {
     if (!line.trim()) return;
     let entry = null;
-    try { entry = JSON.parse(line); } catch { /* reported below */ }
+    try { entry = JSON.parse(line); } catch {}
     if (!entry || typeof entry.finding !== "string" || !FATES.includes(entry.fate) || !DECIDERS.includes(entry.by) || !entry.ts) {
       problems.push(`the fates ledger at ${path} has an unreadable line ${index + 1}`);
       return;
@@ -56,27 +29,13 @@ export const readFates = (root, epicId) => {
   return { path, fates, problems };
 };
 
-/**
- * A fate that lifts the finding from the merge guard: the owner's accept or
- * drop, citing the comment where the owner said so (#235 S3). `afk fate`
- * checks that comment with `gh` before it writes the line; a line written by
- * hand with no citation does not count.
- */
 export const ownerCleared = (entry) => Boolean(entry && entry.by === "owner" && (entry.fate === "accepted" || entry.fate === "dropped")
   && typeof entry.evidence?.url === "string" && entry.evidence.url);
 
-/** How the merge guard names a waiver: id, fate, who, and where they said it. */
 export const describeWaiver = (entry) => `${entry.finding} ${entry.fate} by owner ${entry.evidence?.login ?? "?"} (${entry.evidence?.url ?? "no citation"})`;
 
 const COMMENT_URL = /https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/(?:pull|issues)\/(\d+)#(issuecomment|pullrequestreview|discussion_r)-(\d+)/;
 
-/**
- * The owner's own words behind `--by=owner`: the first GitHub comment URL in
- * the reason, read with `gh api`. It must be written by the repository's owner
- * (by login or `author_association: OWNER`) and carry no agent's mark, the
- * same test `afk land` applies (scripts/land.mjs `AGENT_MARK`). Returns
- * `{ evidence }` or `{ refusal }`.
- */
 export const ownerEvidence = async (reason, { gh = run, cwd = process.cwd() } = {}) => {
   const match = String(reason).match(COMMENT_URL);
   if (!match) return { refusal: "--by=owner needs a link to the owner's comment saying so, in --reason (https://github.com/<owner>/<repo>/pull/<n>#issuecomment-<id>)." };
@@ -86,7 +45,7 @@ export const ownerEvidence = async (reason, { gh = run, cwd = process.cwd() } = 
       : `repos/${owner}/${repo}/pulls/comments/${id}`;
   const result = gh(`gh api ${shellQuote(path)}`, { cwd });
   let comment = null;
-  try { comment = JSON.parse(String(result.stdout ?? "")); } catch { /* below */ }
+  try { comment = JSON.parse(String(result.stdout ?? "")); } catch {}
   if (result.status !== 0 || !comment) return { refusal: `gh could not read ${url}: ${String(result.stderr || result.stdout || "no output").trim().split("\n")[0]}` };
   const login = String(comment.user?.login ?? "");
   if (comment.author_association !== "OWNER" && login.toLowerCase() !== owner.toLowerCase()) {
@@ -103,11 +62,6 @@ const readJsonOr = (path, fallback) => {
   try { return JSON.parse(readFileSync(path, "utf8")); } catch { return fallback; }
 };
 
-/**
- * Every finding of the last closeout a fate can name: the review's must-fix
- * lines and finding titles, the fixer's items (whose `F<n>` ids are what its
- * PR comment shows), and whatever the ledger already holds.
- */
 export const knownFindings = async (root, epicId) => {
   const { verifierReportPath } = await import("./verifier.mjs");
   const { fixerReportPath } = await import("./fixer.mjs");
@@ -131,7 +85,6 @@ export const knownFindings = async (root, epicId) => {
   return { review, findings: [...byId.values()], fixerIds, ledger };
 };
 
-// `--name=value` and `--name value` alike, as the dispatcher forwards both.
 const VALUE_FLAGS = new Set(["epic", "finding", "reason", "by"]);
 const readArgs = (args) => {
   const flags = {};
@@ -201,8 +154,6 @@ export const cli = async (args = process.argv.slice(2), root = process.cwd(), no
     fate: chosen[0],
     reason,
     by,
-    // The review this fate answers: the reviewer diffs the finding's lines
-    // against it before raising it again.
     reviewHead: review?.head ?? state.epicClose?.verifier?.head ?? null,
     ...(evidence ? { evidence } : {}),
   };

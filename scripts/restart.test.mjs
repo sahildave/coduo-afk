@@ -1,16 +1,3 @@
-// #146: opt-in auto-restart after an orchestrator fatal, through the real
-// `afk epic` CLI and real processes.
-//
-// The fault is injected by a preload (`--import`) that makes `fs.symlinkSync`
-// throw. The runner's only call to it is `worktreeSetup.link` inside
-// `prepareBuilder`, so the throw lands in the scheduler loop — the place #841's
-// TypeError came from — after plan review, preflight, dashboard and baseline
-// have all passed. The preload is an exec argument, so a restart only faults
-// again if it really re-ran the same argv.
-//
-// Nothing touches the network or a model, and nothing reaches the desktop:
-// `gh`, `claude` and `terminal-notifier` are scripts on PATH that log what they
-// were asked, and lanes live in a temp directory.
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -36,10 +23,6 @@ const PAYLOAD = JSON.stringify({
   } } },
 });
 
-// Every agent this run reaches is a reader (auth probe, plan reviewer), and a
-// clean report satisfies all of them. No builder starts: the fault fires first.
-// It is also a child the run spawns, so it reports any restart variable it
-// inherited (#146: they must not leak into checks, builders or hooks).
 const FAKE_CLAUDE = `#!/usr/bin/env node
 const fs = require('node:fs');
 const leaked = Object.keys(process.env).filter((key) => key.startsWith('AFK_RESTART_'));
@@ -54,11 +37,6 @@ process.stdin.on('end', () => {
 });
 `;
 
-// `distinct`: each process throws a differently worded message. `same`: every
-// process throws the same fault, worded with its own pid and time, which is
-// what the comparison has to see through. `FAULT_HOLD` keeps the event loop
-// busy after the throw, the way the dashboard child and herdr output held #136's
-// process open for ~15 minutes.
 const FAULT = `import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 fs.symlinkSync = () => {
@@ -95,7 +73,6 @@ const fixture = (t, config) => {
   git("init", "-q", "-b", "main");
   git("config", "user.email", "t@t.t");
   git("config", "user.name", "t");
-  // Ignored, so it exists only in this checkout and every lane has to link it.
   writeFileSync(join(repo, ".gitignore"), ".afk/\nnode_modules/\n");
   mkdirSync(join(repo, "node_modules"));
   writeConfig(repo, {
@@ -116,8 +93,6 @@ const fixture = (t, config) => {
     notesLog: join(dir, "notes.log"),
     extraPids: [],
   };
-  // Whatever a red run left alive: every process that faulted, every successor
-  // the log names, and anything the test itself started.
   t.after(() => {
     const successors = (logOrEmpty(fx).match(/as pid \d+/g) ?? []).map((hit) => Number(hit.slice(7)));
     for (const pid of [...faultPids(fx), ...successors, ...fx.extraPids])
@@ -143,10 +118,6 @@ const envFor = async (fx, extra = {}) => ({
 
 const EPIC_ARGS = ["epic", String(EPIC), "--repo=owner/restart", "--runtime=direct", "--instructions=keep it small"];
 
-/**
- * `afk epic` with the fault preloaded. Resolves when the launched process has
- * exited; `onOutput` sees its stdout and stderr as they arrive.
- */
 const launch = async (fx, mode, { env = {}, onOutput = () => {} } = {}) => {
   const childEnv = await envFor(fx, { FAULT_MODE: mode, ...env });
   return new Promise((done, fail) => {
@@ -184,7 +155,6 @@ const alive = (pid) => {
   }
 };
 
-/** Poll until `check()` is truthy, or fail with `describe()` after `ms`. */
 const waitFor = async (check, ms, describe) => {
   const deadline = Date.now() + ms;
   for (;;) {
@@ -195,7 +165,6 @@ const waitFor = async (check, ms, describe) => {
   }
 };
 
-/** The chain is over: a stop is on record and every process that faulted is gone. */
 const chainEnd = (fx, ms = 90_000) =>
   waitFor(
     () => existsSync(join(fx.repo, ".afk", "state.json")) && stateOf(fx).restart?.stopped && faultPids(fx).every((pid) => !alive(pid)),
@@ -205,7 +174,6 @@ const chainEnd = (fx, ms = 90_000) =>
 
 test("a scheduler fatal with autoRestart 2 restarts exactly twice, each a new process, then stops with the fatal intact", { timeout: 200_000 }, async (t) => {
   const fx = fixture(t, { autoRestart: 2 });
-  // A leftover from an earlier launch: each restart's file starts fresh.
   mkdirSync(join(fx.repo, ".afk"), { recursive: true });
   writeFileSync(join(fx.repo, ".afk", "restart-1.log"), "OLD RUN\n");
   const { firstPid } = await launch(fx, "distinct");
@@ -223,11 +191,8 @@ test("a scheduler fatal with autoRestart 2 restarts exactly twice, each a new pr
   assert.deepEqual(state.restart.history.map((entry) => entry.fromPid), pids.slice(0, 2));
   assert.deepEqual(state.restart.history.map((entry) => entry.fatal), ["injected fault alpha", "injected fault bravo"]);
   assert.match(state.restart.stopped.reason, /budget is spent \(2 of 2\)/);
-  // Custom instructions carried over: the same argv, and the state guard that
-  // refuses a different string never fired.
   assert.equal(state.customInstructions, "keep it small");
   assert.equal(existsSync(join(fx.repo, ".afk", "orchestrator.lock")), false);
-  // Each successor wrote to its own file, not to the parent's pipe.
   assert.match(readFileSync(join(fx.repo, ".afk", "restart-1.log"), "utf8"), /injected fault bravo/);
   assert.doesNotMatch(readFileSync(join(fx.repo, ".afk", "restart-1.log"), "utf8"), /OLD RUN/);
   assert.match(readFileSync(join(fx.repo, ".afk", "restart-2.log"), "utf8"), /injected fault charlie/);
@@ -243,8 +208,6 @@ test("a scheduler fatal with autoRestart 2 restarts exactly twice, each a new pr
 });
 
 test("no child of a restarted run inherits the restart variables", { timeout: 200_000 }, async (t) => {
-  // A check that runs this runner's own suite (this repo's does) saw
-  // AFK_RESTART_ATTEMPT and ran restart.test.mjs as "a restarted run".
   const fx = fixture(t, { autoRestart: 1 });
   await launch(fx, "distinct");
   await chainEnd(fx);
@@ -263,7 +226,6 @@ test("a repeated identical fatal stops after one restart, and the log says why",
 
   const state = stateOf(fx);
   assert.equal(state.restart.attempt, 1);
-  // The two messages differ as written (pid, time) and equal once normalised.
   assert.notEqual(state.restart.last.message, state.fatal.message);
   assert.match(state.restart.stopped.reason, /fatal repeated the one the last restart was for/);
   assert.match(
@@ -273,8 +235,6 @@ test("a repeated identical fatal stops after one restart, and the log says why",
 });
 
 test("a successor survives the launching pipe closing after the first restart", { timeout: 200_000 }, async (t) => {
-  // Inherited stdio died with EPIPE on the successor's first write once the
-  // reader went away, before it could log anything.
   const fx = fixture(t, { autoRestart: 2 });
   await launch(fx, "distinct", {
     onOutput: (output, child) => {
@@ -292,10 +252,6 @@ test("a successor survives the launching pipe closing after the first restart", 
 test("a Ctrl-C during the restart hand-over stops the successor too and keeps the record", { timeout: 200_000 }, async (t) => {
   const fx = fixture(t, { autoRestart: 2 });
   let successor = null;
-  // FAULT_HOLD keeps the predecessor alive for EXIT_GRACE_MS after the restart
-  // line. Without it the process exits ~0.5ms after writing the line, and the
-  // SIGINT races that exit: it lands after the handlers are gone, so the
-  // successor is never told to stop.
   const { signal, code } = await launch(fx, "distinct", {
     env: { FAULT_HOLD: "1" },
     onOutput: (output, child) => {
@@ -310,7 +266,6 @@ test("a Ctrl-C during the restart hand-over stops the successor too and keeps th
   assert.ok(successor, "the restart line was seen");
   assert.ok(code === 130 || signal === "SIGINT", `exit ${code} / ${signal}`);
   await waitFor(() => !alive(successor), 10_000, () => `successor ${successor} still alive`);
-  // Time for a successor that survived to fault, so a red run shows it.
   await new Promise((done) => setTimeout(done, 3_000));
   assert.equal(faultPids(fx).length, 1, `only the first process ran:\n${logOrEmpty(fx)}`);
   const record = stateOf(fx).restart;
@@ -321,9 +276,6 @@ test("a Ctrl-C during the restart hand-over stops the successor too and keeps th
 });
 
 test("a process that died on a fatal exits promptly even when something holds it open", { timeout: 120_000 }, async (t) => {
-  // #136: after the fatal, the process lived ~15 minutes, held open by the
-  // dashboard child and herdr output. With no restart to hand over to, it
-  // still has to go.
   const fx = fixture(t, {});
   const launched = launch(fx, "distinct", { env: { FAULT_HOLD: "1" } });
   const pid = await waitFor(() => faultPids(fx)[0], 60_000, () => logOrEmpty(fx));
@@ -332,8 +284,6 @@ test("a process that died on a fatal exits promptly even when something holds it
   await launched;
 });
 
-// `restartAfterFatal` arms signal handlers, so it runs in a child of its own
-// rather than in this test process.
 const restartWith = async (fx, spawnChild) => {
   const script = `
     import { spawn } from "node:child_process";
@@ -367,7 +317,6 @@ for (const [name, spawnChild] of [
     assert.doesNotMatch(logOrEmpty(fx), /as pid undefined|AUTO: restarting after the fatal/);
   });
 
-/** The state a restart's predecessor left: a fatal, and the record of restart 1. */
 const seedRestarted = (fx) => {
   mkdirSync(join(fx.repo, ".afk"), { recursive: true });
   writeFileSync(join(fx.repo, ".afk", "state.json"), JSON.stringify({
@@ -429,9 +378,6 @@ test("a non-integer autoRestart refuses before anything is created", { timeout: 
 });
 
 test("a dying process's exit handler leaves a lock another process has taken", { timeout: 60_000 }, async (t) => {
-  // #136: the process that died on a fatal lingered ~15 minutes, and its
-  // `process.on("exit", release)` was still armed when it finally went. By
-  // then the lock is a restart's, and removing it lets a third one start.
   const fx = fixture(t, {});
   const lock = join(fx.repo, ".afk", "orchestrator.lock");
   const script = `
@@ -490,7 +436,6 @@ test("a start a human typed resets the restart count; a restart keeps it", { tim
   }
 });
 
-// Each pair is one failure hit twice: it must compare equal.
 const SAME_WALL = [
   ["timestamp", "died at 2026-09-24T10:48:44.249Z", "died at 2026-09-25T01:00:00Z"],
   ["pid", "worker pid 77 exited", "worker pid 12 exited"],
@@ -511,7 +456,6 @@ const SAME_WALL = [
   ["uuid", "session 0b9f1c52-7d7e-4c1a-9f3e-2d5b8e6a1c44 expired", "session a1e8d3f0-2c4b-4e9a-8b7d-6f5c3e2a1b09 expired"],
   ["upper-case uuid", "run 0B9F1C52-7D7E-4C1A-9F3E-2D5B8E6A1C44 lost", "run A1E8D3F0-2C4B-4E9A-8B7D-6F5C3E2A1B09 lost"],
 ];
-// Different failures: they must not.
 const DIFFERENT_WALL = [
   ["error code", "ENOSPC: no space left on device", "EACCES: permission denied"],
   ["config key", "worktreeSetup.link: node_modules does not exist", "worktreeSetup.copy: .env does not exist"],

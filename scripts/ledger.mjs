@@ -1,30 +1,3 @@
-// scripts/ledger.mjs — `.afk/epic-ledger.yaml`, the one-way cross-lane channel.
-//
-// docs/epic-schema.md ("Communication"): lanes cannot talk to each other. The
-// ledger is the only channel and it is one-way — a lane records a finding, and
-// only entries tagged `applies_to: [<task>]` enter a *later* lane's prompt.
-//
-// Two properties this file exists to guarantee:
-//
-// 1. THE RUNNER MUTATES THE LEDGER, NEVER AN AGENT. `afk ledger add` is a
-//    deterministic append: the caller supplies three strings and a tag list,
-//    and this module does the YAML. There is deliberately no command that hands
-//    an LLM the file to rewrite, and no `--set`/`--edit`/`--remove` path. The
-//    file lives under `.afk/`, which is a RUNNER_PREFIX (scripts/lib.mjs), so a
-//    lane that writes it directly has its change reverted by run.mjs.
-//
-// 2. A KILL NEVER LEAVES A HALF-WRITTEN LEDGER. Every mutation is
-//    read → validate → serialise → atomicWrite (temp file + rename) under an
-//    exclusive `mkdir` lock, so two lanes appending at the same instant produce
-//    two entries rather than one lost update.
-//
-// No YAML dependency and no second YAML implementation: this reads through
-// `parseYamlSubset` from scripts/epic-spec.mjs. That subset has no block
-// scalars and no mappings-inside-sequences, which is why the on-disk shape is a
-// MAPPING of entries keyed by id rather than the more obvious list of mappings,
-// and why `text` is always emitted as a double-quoted scalar with `\n` escapes.
-// The alternative was widening the epic-block parser, and that parser guards the
-// dependency graph — not a thing to loosen for a log file.
 import { existsSync, mkdirSync, readFileSync, rmdirSync, statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { EpicSpecError, parseYamlSubset } from "./epic-spec.mjs";
@@ -41,24 +14,12 @@ export const LEDGER_RELATIVE = ".afk/epic-ledger.yaml";
 export const ledgerPath = (root = process.cwd()) =>
   resolve(root, LEDGER_RELATIVE);
 
-// A vocabulary, not an enum. `--type` is refused when it is not a slug, so
-// `--type="oh no"` cannot become a key nobody can filter on, but the supervisor
-// may coin `interface-contract` without a schema change here.
 const TYPE_RE = /^[a-z][a-z0-9-]*$/;
-// Task ids are GitHub issue numbers; `source` may also name a role
-// (`verifier`, `supervisor`), so it is the looser of the two.
 const SOURCE_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
 const ID_RE = /^\d+$/;
 
 const FIELD_ORDER = ["type", "source", "applies_to", "created_at", "text"];
 
-// ---------------------------------------------------------------------------
-// Serialisation
-// ---------------------------------------------------------------------------
-
-// Everything the reader's subset accepts as a double-quoted scalar, and nothing
-// else. Control characters other than \n and \t are refused rather than escaped,
-// because the reader has no `\uXXXX` escape and would fail on its own output.
 const quote = (value, field) => {
   const text = String(value);
   const bad = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.exec(text);
@@ -81,16 +42,9 @@ const HEADER = [
   "# and never let an agent rewrite it: entries here steer later lanes' prompts.",
 ];
 
-/**
- * Render a ledger to the exact on-disk text. Deterministic: same input, same
- * bytes, so a round-trip through `parseLedger` is byte-stable.
- */
 export const serializeLedger = (ledger) => {
   const entries = ledger.entries ?? [];
   if (entries.length === 0) {
-    // The reader's subset has no `{}` flow mapping and refuses a key with no
-    // value, so an empty ledger has no representation. It also has no reason to
-    // exist: the file is created by the first `add`.
     throw new LedgerError(
       "refusing to write a ledger with no entries — the file is created by the first `afk ledger add`.",
     );
@@ -111,10 +65,6 @@ export const serializeLedger = (ledger) => {
   return `${lines.join("\n")}\n`;
 };
 
-// ---------------------------------------------------------------------------
-// Parsing
-// ---------------------------------------------------------------------------
-
 const refuse = (path, detail) =>
   new LedgerError(
     `${path} is malformed: ${detail}\n` +
@@ -122,11 +72,6 @@ const refuse = (path, detail) =>
       "Fix the file by hand, or delete it and re-add the entries with `afk ledger add`.",
   );
 
-/**
- * @returns {{version: number, entries: object[]}} entries in file order, each
- *   `{ id, type, source, applies_to: string[], created_at, text }`.
- * @throws {LedgerError} on anything malformed. Never repairs, never guesses.
- */
 export const parseLedger = (text, { path = LEDGER_RELATIVE } = {}) => {
   let doc;
   try {
@@ -196,49 +141,17 @@ export const parseLedger = (text, { path = LEDGER_RELATIVE } = {}) => {
   return { version: 1, entries };
 };
 
-/**
- * Read the ledger from disk. A missing file is not an error — it is an empty
- * ledger, because the file is created by the first `add`.
- */
 export const readLedger = (root = process.cwd()) => {
   const path = ledgerPath(root);
   if (!existsSync(path)) return { path, exists: false, version: 1, entries: [] };
   return { path, exists: true, ...parseLedger(readFileSync(path, "utf8"), { path }) };
 };
 
-// ---------------------------------------------------------------------------
-// The read path
-// ---------------------------------------------------------------------------
-
-/**
- * The entries a lane's prompt should carry.
- *
- * `applies_to: []` means "recorded, but targeted at no lane": entries enter a
- * prompt only when the task is named explicitly. An untargeted entry going to
- * every lane is how a note about #205's checkout ends up steering an unrelated
- * lane's design.
- */
 export const entriesFor = (entries, taskId) => {
   const id = normalizeId(taskId);
   return (entries ?? []).filter((entry) => (entry.applies_to ?? []).includes(id));
 };
 
-/**
- * The ledger block for one lane's prompt, or null when it has nothing to carry.
- *
- * Null rather than an empty heading, for the reason the PR body renders no
- * verifier section when there is no report: an empty "Cross-lane findings"
- * heading reads as "the other lanes found nothing", which is a claim the runner
- * cannot make — it only knows nothing was *tagged for this task*.
- *
- * `source` is on every line because provenance is the whole value of a note a
- * lane cannot verify itself: "#205 found this" is actionable, an anonymous
- * assertion in a prompt is just an instruction.
- *
- * @param {object[]} entries the WHOLE ledger; filtering happens here
- * @param {string} taskId the lane about to start
- * @returns {string|null} markdown, or null when nothing is tagged for this task
- */
 export const renderLedgerForPrompt = (entries, taskId) => {
   const mine = entriesFor(entries, taskId);
   if (!mine.length) return null;
@@ -252,7 +165,6 @@ export const renderLedgerForPrompt = (entries, taskId) => {
   ].join("\n");
 };
 
-/** `entriesFor` plus the two secondary axes, for `afk ledger list`. */
 export const filterEntries = (entries, { appliesTo, type, source } = {}) => {
   let out = entries ?? [];
   if (appliesTo !== undefined && appliesTo !== null) out = entriesFor(out, appliesTo);
@@ -261,13 +173,6 @@ export const filterEntries = (entries, { appliesTo, type, source } = {}) => {
   return out;
 };
 
-// ---------------------------------------------------------------------------
-// The write path
-// ---------------------------------------------------------------------------
-
-// `mkdir` is the one filesystem primitive that is atomic and exclusive on every
-// platform this runs on, so it is the lock. Two `afk ledger add` processes racing
-// would otherwise both read N entries and both write N+1, losing one.
 const LOCK_TIMEOUT_MS = 10_000;
 const sleep = (ms) => {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -276,9 +181,6 @@ const sleep = (ms) => {
 const withLock = (root, fn) => {
   const path = ledgerPath(root);
   const lockDir = `${path}.lock`;
-  // `.afk/` may not exist on the first `add`; the lock lives beside the file, so
-  // its directory has to exist before the lock can be taken (not after, or the
-  // first two concurrent adds both skip the lock).
   mkdirSync(dirname(path), { recursive: true });
   const deadline = Date.now() + LOCK_TIMEOUT_MS;
   for (;;) {
@@ -309,17 +211,6 @@ const withLock = (root, fn) => {
   }
 };
 
-/**
- * Append one entry. The only mutation this module offers: no update, no delete,
- * no wholesale rewrite.
- *
- * @param {object} options
- * @param {string} options.type      required, slug (`constraint`, `gotcha`, …)
- * @param {string} options.source    required, the task id or role that found it
- * @param {string} options.text      required, the finding itself
- * @param {string[]} [options.appliesTo]  task ids this entry should reach
- * @returns {object} the entry as written
- */
 export const addEntry = (
   root = process.cwd(),
   { type, source, text, appliesTo = [], now = () => new Date().toISOString() } = {},
@@ -365,14 +256,6 @@ export const addEntry = (
   });
 };
 
-// ---------------------------------------------------------------------------
-// CLI
-// ---------------------------------------------------------------------------
-
-// A run's ledger grows without bound, and `afk ledger list` pastes all of it
-// into whatever session asked. Print the newest entries and say what was held
-// back: a truncation that does not name its flag is indistinguishable from an
-// empty ledger. `--json` is never truncated — that path is parsed, not read.
 export const LIST_BUDGET = 20;
 
 export const usage = `Usage:
@@ -445,8 +328,6 @@ export const cliLedger = (argv, { root = process.cwd(), log = console.log } = {}
     const withheld = selected.length - shown.length;
     log(
       [
-        // Above the entries, because the ones it stands for are the older ones
-        // that would have been printed there.
         ...(withheld
           ? [`LEDGER: ${withheld} older entries withheld of ${selected.length} — pass --full to print them all.`, ""]
           : []),

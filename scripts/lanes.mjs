@@ -1,14 +1,3 @@
-// scripts/lanes.mjs — lane efficiency: context and tool calls per AFK lane,
-// read from the Claude Code session transcripts (the same files as usage.mjs).
-//
-// One row per top-level session transcript: laneMetrics (context added and tool
-// calls before the first edit, code-map read) and efficiency (turns, tools) from
-// agent-stats.mjs, plus peak context, model, cost and timing. Cached per file by
-// size + mtime, so only a transcript that moved is read again.
-//
-// `compareLanes` reproduces ~/code/projects/codemap-lanes.mjs: same folders
-// (atlas-workspace), same window (file mtime), same filter (lanes that edited),
-// same median (upper middle).
 import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -19,9 +8,6 @@ import { afkSessionFiles, costOf, headOf, normaliseProject, placeOfSession, role
 const DAY_MS = 86_400_000;
 const LIVE_MS = 5 * 60_000;
 
-// Only these lines feed the metrics; user lines (tool results) are most of the
-// bytes and are skipped before JSON.parse. A user line that happens to contain
-// one of these strings is parsed and then ignored by type, so this is safe.
 const KEEP = /"assistant"|"result"|turn\.completed|item\.started/;
 
 const userText = (e) => {
@@ -30,9 +16,6 @@ const userText = (e) => {
   return Array.isArray(c) ? c.filter((b) => b?.type === "text").map((b) => b.text).join("") : "";
 };
 
-// Rows persist to disk so a restarted dashboard does not re-read every
-// transcript (~7s cold on 2,268 files). Bump CACHE_VERSION when a row's shape
-// or meaning changes. `AFK_LANES_CACHE` moves the file; the tests set it.
 export const CACHE_VERSION = 2;
 const cachePath = () => process.env.AFK_LANES_CACHE || join(homedir(), ".cache", "afk", "lanes-cache.json");
 let cache = null;
@@ -43,13 +26,9 @@ const loadCache = () => {
   try {
     const disk = JSON.parse(readFileSync(cachePath(), "utf8"));
     if (disk.version === CACHE_VERSION) cache = new Map(Object.entries(disk.rows));
-  } catch { /* no cache yet, or unreadable: start empty */ }
+  } catch { cache = new Map(); }
   return cache;
 };
-// Written beside the cache and renamed over it: the dashboard's warm-up worker
-// and every /lanes worker (dashboard or hub) each hold their own cache and write
-// the same file, and an in-place write let a reader parse half of one and start empty.
-// The temp name is per writer (pid and thread), so two writers never share one.
 const saveCache = () => {
   if (!dirty) return;
   const tmp = `${cachePath()}.${process.pid}.${threadId}.tmp`;
@@ -59,12 +38,10 @@ const saveCache = () => {
     renameSync(tmp, cachePath());
     dirty = false;
   } catch {
-    // A read-only home only costs the next cold start.
-    try { rmSync(tmp, { force: true }); } catch { /* nothing was written */ }
+    try { rmSync(tmp, { force: true }); } catch { return; }
   }
 };
 
-/** One lane row for a transcript path; null when unreadable. Cached by size + mtime. */
 export const laneOf = (path, folder = null) => {
   let stat;
   try { stat = statSync(path); } catch { return null; }
@@ -100,8 +77,6 @@ export const laneOf = (path, folder = null) => {
     const c = costOf(m.model, { input: u.input_tokens ?? 0, output: u.output_tokens ?? 0, cacheRead: u.cache_read_input_tokens ?? 0, cacheWrite1h: write1h, cacheWrite5m: Math.max(0, write - write1h) });
     if (c == null) unpriced = true; else costUsd += c;
   }
-  // The last timestamp in the file, which may sit on a skipped line. Copied
-  // through Date: a regex match is a slice that would keep the whole file alive.
   const tail = [...text.slice(-65536).matchAll(/"timestamp":"([^"]+)"/g)].pop();
   if (tail) lastAt = new Date(tail[1]).toISOString();
   const body = kept.join("\n");
@@ -142,7 +117,6 @@ export const laneOf = (path, folder = null) => {
   return row;
 };
 
-/** Every top-level AFK session touched since `since` (ms), one lane row each. */
 export const collectLanes = ({ root = transcriptsRoot(), since = 0, match, now = Date.now() } = {}) => {
   const rows = [];
   for (const { folder, path, parent } of afkSessionFiles(root, match, since)) {
@@ -154,7 +128,6 @@ export const collectLanes = ({ root = transcriptsRoot(), since = 0, match, now =
   return rows;
 };
 
-/** The median codemap-lanes.mjs uses: the upper middle of the sorted values. */
 export const median = (values) => {
   const s = [...values].sort((a, b) => a - b);
   return s.length ? s[Math.floor(s.length / 2)] : null;
@@ -186,11 +159,8 @@ const groupBy = (rows, keyOf) => {
   return [...out].map(([key, g]) => ({ key, ...summary(g) })).sort((a, b) => b.lanes - a.lanes);
 };
 
-// Sessions that are not lanes: the one-word preflight ping, and openings no
-// runner prompt matches.
 const isLane = (r) => r.role !== "preflight" && r.role !== "unknown";
 
-/** What /lanes serves: headline, daily trend, by project, by role, every lane, live lanes. */
 export const lanesReport = ({ days = 30, project = null, now = Date.now(), root } = {}) => {
   const since = now - days * DAY_MS;
   const all = collectLanes({ root, since, now }).filter(isLane);
@@ -211,7 +181,6 @@ export const lanesReport = ({ days = 30, project = null, now = Date.now(), root 
   };
 };
 
-/** A transcript's first turn: its start time and context size. Cached like a lane row. */
 const openingOf = (path) => {
   let stat;
   try { stat = statSync(path); } catch { return null; }
@@ -236,12 +205,6 @@ const openingOf = (path) => {
   return row;
 };
 
-/**
- * Median opening context per day for each kind of session: main sessions, AFK
- * lanes (preflight pings dropped) and sub-agents of either. Main is every other
- * top-level session, so it includes scheduled tasks and runner helpers no role
- * opening matches. Every project, because a main session has no lane project.
- */
 export const openingTrend = ({ root = transcriptsRoot(), days = 30, now = Date.now() } = {}) => {
   const since = now - days * DAY_MS;
   const afk = new Set(afkSessionFiles(root, undefined, since).filter((f) => !f.parent).map((f) => f.path));
@@ -273,11 +236,6 @@ export const openingTrend = ({ root = transcriptsRoot(), days = 30, now = Date.n
 
 const CODEMAP_FOLDER = /atlas-workspace(-\d+)?$/;
 
-/**
- * The codemap-lanes.mjs table for one window [from, to] (dates, `to`
- * inclusive): edited atlas-workspace lanes, split by whether they read the
- * code map. Window and folder rule are that script's, not this page's.
- */
 export const codemapWindow = ({ from, to = "2999-01-01", root } = {}) => {
   const lo = Date.parse(from);
   const hi = Date.parse(to) + DAY_MS;
@@ -290,7 +248,6 @@ export const codemapWindow = ({ from, to = "2999-01-01", root } = {}) => {
   return { from, to, lanes: rows.length, readMap: group(rows.filter((r) => r.readCodeMap)), noMap: group(rows.filter((r) => !r.readCodeMap)) };
 };
 
-/** Baseline [baselineFrom, baselineTo] against everything since `since`, as the routine compares them. */
 export const compareLanes = ({ since = "2026-10-05", baselineFrom = "2026-08-25", baselineTo = "2026-10-03", root } = {}) => ({
   baseline: codemapWindow({ from: baselineFrom, to: baselineTo, root }),
   after: codemapWindow({ from: since, root }),

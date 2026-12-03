@@ -1,8 +1,3 @@
-// `afk close --redo`: one closeout fix pass per epic, enforced in code (#228).
-//
-// Driven through the `afk` CLI in a throwaway checkout. A fake `gh` on PATH
-// fails every call, so a redo that gets past the refusals stops at the epic
-// fetch and never reaches GitHub or an agent.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -53,14 +48,9 @@ test("a fix pass recorded on an earlier redo counts too", (t) => {
 test("a closeout whose fixer had nothing to do has not had its fix pass", (t) => {
   const root = closedCheckout(t, { fixer: { status: "nothing_to_do", items: 0 } });
   const result = redo(root);
-  // Past the one-pass rule: it stops at the (offline) epic fetch instead.
   assert.doesNotMatch(result.stdout, /fix pass/);
   assert.match(result.stdout + result.stderr, /gh: offline in this test|CLOSE:/);
 });
-
-// ---------------------------------------------------------------------------
-// Fix pass (#235 review S7): the re-review still runs, the fixer does not
-// ---------------------------------------------------------------------------
 
 test("S7: a redo after the fix pass re-reviews the head and runs no fixer", async (t) => {
   const first = "a".repeat(40);
@@ -97,11 +87,7 @@ test("S7: a redo after the fix pass re-reviews the head and runs no fixer", asyn
   assert.equal(code, 0, lines.join("\n"));
   assert.equal(reviews.length, 1, "one review ran");
   assert.equal(reviews[0].baseBranch, "main");
-  // The prompt no longer tells the verifier to run the checks, so the re-review
-  // must get the runner's gate over the tip, as a close's review does.
   assert.equal(gates.length, 1, "the tip is gated before the re-review");
-  // (#77 review) The gate reads the epic's diff from this base, so a timeout in
-  // a test the epic touched is the ticket, not the environment, on a redo too.
   assert.equal(gates[0].epicBase, "main", "the redo's gate gets the epic base");
   assert.deepEqual(reviews[0].gate, tipGate, "the re-review cites the tip gate");
   const close = JSON.parse(readFileSync(join(root, ".afk", "state.json"), "utf8")).epicClose;

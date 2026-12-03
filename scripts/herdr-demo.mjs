@@ -1,12 +1,4 @@
 #!/usr/bin/env node
-// Slice-0 demo: drive a mock task DAG through visible herdr workspaces.
-// No real agents, no worktrees, no API cost — this only proves the pane
-// plumbing: workspace-per-task, live progress titles, completion detection
-// via an output sentinel, and a serialized integrator pane.
-//
-//   node scripts/herdr-demo.mjs        run the demo (open herdr to watch)
-//
-// Workspaces are left open for inspection; close commands print at the end.
 
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -34,8 +26,6 @@ async function herdr(...args) {
   return stdout.trim() ? JSON.parse(stdout) : null;
 }
 
-// --panes: one shared workspace with a pane per task, instead of a
-// workspace per task. Same scheduling, different layout for comparison.
 const PANES = process.argv.includes("--panes");
 let sharedWorkspace = null;
 let lastPane = null;
@@ -69,10 +59,7 @@ async function createLane(label) {
   return { workspaceId: sharedWorkspace.workspaceId, paneId };
 }
 
-// Herdr `pane wait-output` has no default timeout; always bound it ourselves.
 async function waitFor(paneId, regex, timeoutMs) {
-  // Note: herdr 0.8.0 requires the pane ID before the options here,
-  // despite what `--help` prints.
   await herdr(
     "pane", "wait-output", paneId, "--regex", regex, "--timeout", String(timeoutMs),
   );
@@ -82,7 +69,6 @@ const passed = new Set();
 const started = new Set();
 const opened = [];
 
-// Integration is serialized: each merge chains onto the previous one.
 let integrator;
 let mergeChain = Promise.resolve();
 function integrate(id) {

@@ -1,17 +1,3 @@
-// scripts/epic-close.test.mjs — `gate: after` and the epic's lifecycle.
-//
-// docs/epic-schema.md failure mode 5. Two halves, in dependence order:
-//
-//   1. the pure half — `epicOutcome`, `recordGateAcceptance`, `acceptedGateIds`
-//      in scripts/scheduler.mjs. Every terminal state is named here.
-//   2. the wired half — `runAuto` actually reaching each of them, with the
-//      verifier and the issue comment injected so a close costs no tokens and
-//      no GitHub round-trip.
-//
-// A separate file rather than more of selftest.mjs, for the reason
-// scripts/epic-spec.test.mjs is one: `afk selftest` picks up every
-// `scripts/*.test.mjs`, and a lane that adds a file cannot conflict with a lane
-// that adds another.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -49,7 +35,6 @@ import {
 } from "./auto.mjs";
 import { freePort } from "./free-port.mjs";
 
-// Each runAuto below installs its own exit/signal handlers.
 process.setMaxListeners(60);
 
 const dagOf = (...tasks) => ({
@@ -71,10 +56,6 @@ const stateOf = (lifecycles, epicClose = undefined) => ({
   ),
   ...(epicClose ? { epicClose } : {}),
 });
-
-// ---------------------------------------------------------------------------
-// The pure half: every way an epic ends
-// ---------------------------------------------------------------------------
 
 test("an epic with every task passed and no gate is complete", () => {
   const dag = dagOf(task("204"), task("205"));
@@ -106,7 +87,6 @@ test("a passed `gate: after` task holds the epic at awaiting_acceptance", () => 
   const outcome = epicOutcome(dag, state);
   assert.equal(outcome.status, "awaiting_acceptance");
   assert.deepEqual(outcome.awaiting, ["211"]);
-  // The task itself passed like any other. The gate is on the EPIC, not on it.
   assert.deepEqual(outstandingGates(dag, state), ["211"]);
 });
 
@@ -115,7 +95,6 @@ test("a human's acceptance releases the gate and the epic completes", () => {
   const state = stateOf({ 211: "passed" });
   assert.deepEqual(recordGateAcceptance(state, { dag, id: "211" }), { ok: true, already: false });
   assert.equal(epicOutcome(dag, state).status, "complete");
-  // Idempotent: releasing twice records one acceptance, not two.
   assert.deepEqual(recordGateAcceptance(state, { dag, id: 211 }), { ok: true, already: true });
   assert.equal(Object.keys(state.epicClose.acceptances).length, 1);
 });
@@ -134,9 +113,6 @@ test("an integration_failed task also ends the epic incomplete", () => {
 });
 
 test("an unreleased `gate: before` leaves the epic open, not ended", () => {
-  // A gate that sits unreleased forever is not an outcome: the human can still
-  // release it, so the epic is in progress and the run exits having done all it
-  // may. Same for infra_failed, which a rerun past preflight retries.
   const dag = dagOf(task("204", { humanGated: true }), task("205", { dependsOn: ["204"] }));
   const open = epicOutcome(dag, stateOf({ 204: "pending", 205: "pending" }));
   assert.equal(open.status, "in_progress");
@@ -154,10 +130,6 @@ test("work in flight is never judged as an outcome", () => {
     );
   }
 });
-
-// ---------------------------------------------------------------------------
-// A gated task cannot self-complete
-// ---------------------------------------------------------------------------
 
 test("a gate cannot be accepted before the work it gates has passed", () => {
   const dag = dagOf(task("211", { gateAfter: true }));
@@ -178,8 +150,6 @@ test("only a `gate: after` task in this epic can be accepted at all", () => {
 
 test("an acceptance that did not come from recordGateAcceptance grants nothing", () => {
   const dag = dagOf(task("211", { gateAfter: true }));
-  // Everything an agent could plausibly forge into the state file, each of
-  // which is re-checked against the DAG rather than trusted as written.
   const forgeries = [
     { 211: { at: "2026-08-18T00:00:00Z", by: "agent" } },
     { 211: { at: "2026-08-18T00:00:00Z", by: "implementer-211" } },
@@ -195,8 +165,6 @@ test("an acceptance that did not come from recordGateAcceptance grants nothing",
 });
 
 test("an acceptance stops counting if the task leaves passed", () => {
-  // A reset-and-rerun of accepted work must be re-accepted: the human accepted
-  // a diff, not a task id.
   const dag = dagOf(task("211", { gateAfter: true }));
   const state = stateOf({ 211: "passed" });
   recordGateAcceptance(state, { dag, id: "211" });
@@ -210,30 +178,19 @@ test("`gate: after` survives the DAG boundary and the recorded graph shape", () 
     { defaultChecks: ["true"] },
   );
   assert.equal(normalized.tasks[0].gateAfter, true);
-  // Absent, not `false`, on an ungated task: the shape a pre-change state file
-  // records is byte-identical for every graph that has no such gate.
   assert.equal("gateAfter" in normalized.tasks[1], false);
 });
-
-// ---------------------------------------------------------------------------
-// The wired half
-// ---------------------------------------------------------------------------
 
 
 const fakeClaude = (() => {
   const bin = mkdtempSync(join(tmpdir(), "afk-close-bin-"));
   const fake = join(bin, "claude");
-  // The auth preflight is the only agent this file ever spawns: every task is
-  // pre-seeded passed, so no builder and no merger runs.
   writeFileSync(fake, "#!/bin/sh\nexit 0\n");
   chmodSync(fake, 0o755);
   return bin;
 })();
 
 const makeRepo = (tasks, taskState, epicClose = undefined) => {
-  // realpath: on macOS $TMPDIR is a symlink, and the dashboard reports its own
-  // resolved cwd — an unresolved root fails its identity check and runAuto
-  // refuses to start.
   const repo = realpathSync(mkdtempSync(join(tmpdir(), "afk-epic-close-")));
   const git = (...args) => spawnSync("git", args, { cwd: repo, encoding: "utf8" });
   assert.equal(git("init", "-b", "main").status, 0);
@@ -272,9 +229,6 @@ const makeRepo = (tasks, taskState, epicClose = undefined) => {
 
 const readState = (repo) => JSON.parse(readFileSync(join(repo, ".afk", "state.json"), "utf8"));
 
-// `makeRepo` writes the state of a --dag= run, which carries no epic id. The two
-// tests below turn on that id, so they set it explicitly rather than by
-// widening the helper every other test depends on.
 const stateBelongsToEpic = (repo, id) => {
   const path = join(repo, ".afk", "state.json");
   const state = JSON.parse(readFileSync(path, "utf8"));
@@ -297,9 +251,6 @@ const report = (extra = {}) => ({
   ...extra,
 });
 
-// The commit a review read, as the real `runVerifier` records it. `--accept`
-// needs a review at the branch head (#145), so a fake that omits it can never
-// be accepted against.
 const headOf = (root) =>
   spawnSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).stdout.trim();
 
@@ -324,12 +275,6 @@ const close = async ({ repo, dag, bin = fakeClaude, ...rest }) => {
 };
 
 test("a closed epic is archived, not treated as the next epic changing shape", async () => {
-  // The state file describes ONE run, and the shape guard compares the graph in
-  // it against the graph being started. Across two different epics that
-  // comparison is meaningless — every old task reads as removed and every new
-  // one as added — so epic #12 was refused with a message about a mid-run
-  // change that never happened, and the operator was told to delete the state
-  // file by hand. Found by running a second epic in this repo, not by a test.
   const { repo } = makeRepo([task("204")], { 204: "passed" }, {
     lifecycle: "closed",
     outcome: "completed",
@@ -346,19 +291,11 @@ test("a closed epic is archived, not treated as the next epic changing shape", a
     commentOnEpic: () => ({ status: 0 }),
   });
   assert.equal(code, 0, "a finished epic must not block the next one");
-  // The old run is history, not litter: it holds the closeout and the verifier's
-  // recommendation, and deleting it would be the destructive half of the
-  // workaround this replaces.
-  // One place, and it is the one an operator has been told to type:
-  // `.afk/archive/epic-<id>/`. The auto-archive used to write `.afk/epics/<id>/`
-  // instead, so the automatic path and the documented one were different
-  // directories for the same concept (docs/dx-proposals.md 2.2).
   const archived = JSON.parse(
     readFileSync(join(repo, ".afk", "archive", "epic-203", "state.json"), "utf8"),
   );
   assert.equal(archived.epicClose.outcome, "completed");
   assert.deepEqual(Object.keys(archived.tasks), ["204"]);
-  // And the live state is the new epic's alone.
   const state = readState(repo);
   assert.deepEqual(Object.keys(state.tasks), ["301"]);
   assert.equal(state.epic.id, "300");
@@ -366,9 +303,6 @@ test("a closed epic is archived, not treated as the next epic changing shape", a
 });
 
 test("an epic still open in the checkout refuses the next one by name", async () => {
-  // The other half, and the one that must NOT auto-archive: an unfinished run
-  // has lanes, branches and worktrees behind it, and silently filing it away
-  // would orphan all three.
   const { repo } = makeRepo([task("204")], { 204: "running" });
   stateBelongsToEpic(repo, "203");
   const code = await close({
@@ -378,18 +312,12 @@ test("an epic still open in the checkout refuses the next one by name", async ()
     commentOnEpic: () => ({ status: 0 }),
   });
   assert.equal(code, 1);
-  // Untouched: nothing archived, nothing deleted.
   assert.equal(existsSync(join(repo, ".afk", "epics")), false);
   assert.deepEqual(Object.keys(readState(repo).tasks), ["204"]);
   rmSync(repo, { recursive: true, force: true });
 });
 
 test("a run whose gates are unreleased parks at awaiting_acceptance, reviewed before the human accepts", async () => {
-  // Reversed deliberately. The review used to be withheld until the epic
-  // closed, which meant a human accepting a device gate did so with no review
-  // in hand — and the epics that park on a gate are precisely the ones whose
-  // acceptance the review exists to inform. It runs first now, and stays
-  // advisory: the epic is still `awaiting_acceptance` and still unclosed.
   const { repo, dag } = makeRepo(
     [task("204"), task("211", { gateAfter: true, dependsOn: ["204"] })],
     { 204: "passed", 211: "passed" },
@@ -433,7 +361,6 @@ test("--accept releases the gate, closes the epic, and is idempotent on a restar
       return { status: 0 };
     },
   };
-  // The park reviews the head; the acceptance is taken against that review.
   assert.equal(await close({ repo, dag, ...hooks }), 0);
   assert.equal(await close({ repo, dag, accept: ["211"], ...hooks }), 0);
   const closed = readState(repo);
@@ -451,8 +378,6 @@ test("--accept releases the gate, closes the epic, and is idempotent on a restar
     /<!-- afk:closeout:203 -->/,
   );
 
-  // The restart. No further review, no second comment, no re-ask for the gate.
-  // Two so far: the park's, and the close's over the acceptance's own commit.
   assert.equal(await close({ repo, dag, ...hooks }), 0);
   assert.equal(verifierCalls, 2);
   assert.equal(comments, 1);
@@ -464,21 +389,15 @@ test("--accept releases the gate, closes the epic, and is idempotent on a restar
   );
 });
 
-// #145, epic #715: legal gate #720 was accepted at 09:42 against a review that
-// predated #718's integration. The review that found the redaction leak ran at
-// 09:46, and the fixer then edited the document the human had signed.
-
 test("--accept is refused until a closeout review has read the branch head (#145)", async () => {
   const { repo, dag } = makeRepo(
     [task("204"), task("211", { gateAfter: true, dependsOn: ["204"] })],
     { 204: "passed", 211: "passed" },
   );
   const commentOnEpic = () => ({ status: 0 });
-  // No review at all yet.
   assert.equal(await close({ repo, dag, accept: ["211"], verify: async () => report(), commentOnEpic }), 1);
   assert.equal(readState(repo).epicClose?.acceptances?.["211"], undefined);
 
-  // A review of an older commit: the park stores it, and it is not the head.
   const stale = "0".repeat(40);
   assert.equal(await close({ repo, dag, verify: async () => report({ head: stale }), commentOnEpic }), 0);
   assert.equal(readState(repo).epicClose.verifier.head, stale);
@@ -492,9 +411,6 @@ test("--accept is refused until a closeout review has read the branch head (#145
   );
 });
 
-// A verifier that writes its report where the real `runVerifier` does, so a
-// close can read the review back instead of re-running it. Each call is a new
-// review: a new `ranAt`, and whatever `make` says it found.
 const writingVerifier = (make) => {
   const verify = async ({ root }) => {
     verify.calls += 1;
@@ -522,7 +438,6 @@ test("a must-fix review after a forced acceptance puts the gate back and says so
     { 204: "passed", 211: "passed" },
   );
   const commentOnEpic = () => ({ status: 0 });
-  // The park reviewed an older commit and said clean; the human forces past it.
   assert.equal(await close({ repo, dag, verify: async () => report({ head: "0".repeat(40) }), commentOnEpic }), 0);
   const gates = [];
   const verify = writingVerifier(mustFixSaying("the export still carries raw emails"));
@@ -530,7 +445,6 @@ test("a must-fix review after a forced acceptance puts the gate back and says so
   const state = readState(repo);
   assert.equal(state.epicClose.lifecycle, "awaiting_acceptance", "a must-fix after the sign-off closed the epic");
   assert.equal(state.epicClose.acceptances?.["211"], undefined);
-  // The voided sign-off is kept, so the measure row still counts it (#177 minor 8).
   assert.deepEqual(state.epicClose.voidedAcceptances.map((a) => [a.id, a.by]), [["211", "human"]]);
   assert.equal(state.tasks["211"].lifecycle, "awaiting_acceptance");
   assert.equal(existsSync(join(repo, ".afk", "epic-close", "203", "closeout.md")), false);
@@ -538,7 +452,6 @@ test("a must-fix review after a forced acceptance puts the gate back and says so
     readFileSync(join(repo, ".afk", "agent-auto.log"), "utf8"),
     /it is not the review gate\(s\) 211 were accepted over\. They are back to awaiting_acceptance/,
   );
-  // The run stopped on a person, and the supervisor is told so.
   assert.deepEqual(gates.map((g) => [g.gate, g.taskIds]), [["after", ["211"]]]);
 });
 
@@ -562,9 +475,6 @@ test("accepting over a must-fix review closes with findings when only status com
 });
 
 test("a real commit after an acceptance over must-fix, then a new blocker at close, reopens the gate once (#145)", async () => {
-  // The hole a recommendation key left: accepted over must-fix(A), the close
-  // re-reviewed a moved branch and found must-fix(B), and since the human had
-  // "signed over must-fix" the fixer went on to edit what they signed.
   const { repo, dag } = makeRepo(
     [task("204"), task("211", { gateAfter: true, dependsOn: ["204"] })],
     { 204: "passed", 211: "passed" },
@@ -572,8 +482,6 @@ test("a real commit after an acceptance over must-fix, then a new blocker at clo
   const commentOnEpic = () => ({ status: 0 });
   const verify = writingVerifier((n) => ({ mustFix: [n === 1 ? "blocker A" : "blocker B"] }));
   assert.equal(await close({ repo, dag, verify, commentOnEpic }), 0);
-  // The acceptance of review A is recorded, and the epic is not closed on it
-  // yet: that is an acceptance given while other work was still landing.
   const path = join(repo, ".afk", "state.json");
   const seeded = JSON.parse(readFileSync(path, "utf8"));
   const reviewA = seeded.epicClose.verifier;
@@ -596,8 +504,6 @@ test("a real commit after an acceptance over must-fix, then a new blocker at clo
   assert.equal(state.epicClose.acceptances?.["211"], undefined);
   assert.deepEqual(gates.map((g) => g.taskIds), [["211"]]);
 
-  // No loop: the park keeps review B (only the reopen's status commit since),
-  // the human accepts over it, and the close reads the same B back.
   assert.equal(await close({ repo, dag, verify, commentOnEpic }), 0);
   assert.equal(await close({ repo, dag, accept: ["211"], verify, commentOnEpic }), 0);
   assert.equal(verify.calls, 2, "no review after B");
@@ -606,12 +512,6 @@ test("a real commit after an acceptance over must-fix, then a new blocker at clo
   assert.equal(state.epicClose.outcome, "completed_with_findings");
 });
 
-// Issue #111: the epic's last integrator pane never exited — one orphan claude
-// TUI (and its permission broker) per closed epic under `runtime: herdr`,
-// because `closeHerdrLane` reaps lanes at integration and nothing reaped the
-// parent workspace hosting the integrator. Two exits must do it: the park at
-// `awaiting_acceptance` (the runner leaves, and a human may take days) and the
-// close. Neither may do it twice.
 test("parking at awaiting_acceptance and closing both reap the integrator pane, once", async () => {
   const { repo, dag } = makeRepo(
     [task("204"), task("211", { gateAfter: true, dependsOn: ["204"] })],
@@ -648,8 +548,6 @@ process.stdout.write('{"result":{"type":"ok"}}');
       /herdr: closed 1 pane\(s\), 1 workspace\(s\)/,
     );
 
-    // The acceptance closes the epic. The pane is already gone: no second
-    // interrupt, no close of a workspace that does not exist.
     assert.equal(await close({ repo, dag, accept: ["211"], ...hooks }), 0);
     assert.equal(readState(repo).epicClose.lifecycle, "closed");
     assert.equal(readFileSync(log, "utf8").trim().split("\n").length, 3);
@@ -666,7 +564,6 @@ test("a must-fix review closes the epic with findings; it can neither complete n
     verify: async () => report({ mustFix: ["restore the webhook signature check"] }),
     commentOnEpic: () => ({ status: 0 }),
   });
-  // Exit 0: the exit code says whether the RUNNER failed. Findings are content.
   assert.equal(code, 0);
   const state = readState(repo);
   assert.equal(state.epicClose.lifecycle, "closed");
@@ -675,9 +572,6 @@ test("a must-fix review closes the epic with findings; it can neither complete n
 });
 
 test("a reused closeout review does not re-log the model switch its first run already logged", async () => {
-  // `runVerifier({ reuse: true })` hands back the report on disk, modelCheck and
-  // all. That session ran on an earlier close; logging it again would announce
-  // a MODEL SWITCH for an agent that did not run this time.
   const switched = { started: "claude-opus-5-5", observed: { "claude-opus-4-6": 3 }, status: "switched" };
   const logOf = async (extra) => {
     const { repo, dag } = makeRepo([task("204")], { 204: "passed" });
@@ -711,13 +605,6 @@ test("an unavailable verifier still closes the epic, and says it did not run", a
 });
 
 test("a failed task closes the epic incomplete and STILL gets its review", async () => {
-  // Reversed deliberately. `verifier did not run — the epic closed incomplete,
-  // so there was nothing complete to review` fired on six of six overnight
-  // epics, and the runs it silenced shipped a data-loss bug, a bypassable
-  // feature gate and a mutex that aborted a live recorder — none catchable by a
-  // check suite, all catchable by reading the merged code once. The verifier is
-  // the only step that reads the integrated branch against the child issues, so
-  // it runs whenever the epic STOPS, labelled with what was outstanding.
   const { repo, dag } = makeRepo(
     [task("204"), task("205", { dependsOn: ["204"] })],
     { 204: "failed", 205: "blocked" },
@@ -741,7 +628,6 @@ test("a failed task closes the epic incomplete and STILL gets its review", async
   assert.equal(verifierCalls, 1);
   assert.deepEqual(sawOutstanding, ["204 did not pass", "205 did not pass"]);
   const state = readState(repo);
-  // Advisory to the last: a clean review does not rescue an incomplete epic.
   assert.equal(state.epicClose.outcome, "incomplete");
   assert.equal(state.epicClose.verifier.recommendation, "clean");
   assert.match(state.epicClose.reason, /204, 205 did not pass/);
@@ -769,9 +655,6 @@ test("a failed GitHub comment is a warning, never a halt", async () => {
 });
 
 test("resetting a task reopens a closed epic instead of leaving it terminal", async () => {
-  // A close is terminal for the epic, not forever: `afk reset` plus a rerun
-  // must be able to reach a close again. 205 is `gate: before` so the reopened
-  // run has runnable-by-a-human work and spawns no builder here.
   const { repo, dag } = makeRepo(
     [task("204"), task("205", { humanGated: true })],
     { 204: "passed", 205: "passed" },
@@ -794,11 +677,6 @@ test("resetting a task reopens a closed epic instead of leaving it terminal", as
 });
 
 test("reopening clears the whole tail of the previous close, not half of it", async () => {
-  // Epic #391 was relaunched after a revert. `verifier` and `closeout` were
-  // cleared; `fixer` and `reflection` were not — so the reopened run carried a
-  // fix report about a commit that had been reverted and a reflection written
-  // against the branch before it. Every artifact of a close a human is about to
-  // supersede is poison until rewritten.
   const { repo, dag } = makeRepo(
     [task("204"), task("205", { humanGated: true })],
     { 204: "passed", 205: "passed" },
@@ -808,8 +686,6 @@ test("reopening clears the whole tail of the previous close, not half of it", as
 
   const reset = readState(repo);
   reset.tasks["205"].lifecycle = "pending";
-  // Stand in for the previous close's fix pass and reflection, which the
-  // stubbed-out close above never produced.
   reset.epicClose.fixer = { status: "ok", fixed: 2, deferred: 11, ranAt: "2026-08-24T08:32:15.534Z" };
   reset.epicClose.reflection = { ok: true, path: "/docs/reflection/x/epic-391.md", bytes: 12687, reused: false };
   writeFileSync(join(repo, ".afk", "state.json"), JSON.stringify(reset));
@@ -821,16 +697,10 @@ test("reopening clears the whole tail of the previous close, not half of it", as
   assert.equal(reopened.epicClose.closeout, null);
   assert.equal(reopened.epicClose.fixer, null, "a fix report describes a tree this run has left behind");
   assert.equal(reopened.epicClose.reflection, null, "so does a reflection");
-  // The superseded close is kept, not thrown away — it is the record of what
-  // the run was told before the human intervened.
   assert.equal(reopened.epicClose.history[0].fixer.ranAt, "2026-08-24T08:32:15.534Z");
 });
 
 test("a closeout that never reached the issue is posted on the next close", async () => {
-  // Epic #391's second close rendered its closeout, saved `lifecycle: closed`,
-  // and died before the comment — `issueCommentedAt: null`, no "closeout
-  // posted" line. The guard on re-entry was `closed`, so the epic was closed
-  // forever with its closeout on disk and the issue still carrying run 1's.
   const { repo, dag } = makeRepo([task("204")], { 204: "passed" });
   stateBelongsToEpic(repo, "203");
   let comments = 0;
@@ -844,8 +714,6 @@ test("a closeout that never reached the issue is posted on the next close", asyn
   assert.equal(failed.epicClose.lifecycle, "closed");
   assert.equal(failed.epicClose.closeout.issueCommentedAt, null);
 
-  // The next run finds a closed epic whose closeout never landed and posts it,
-  // without re-reviewing and without moving the close.
   assert.equal(
     await close({ repo, dag, verify, commentOnEpic: () => { comments += 1; return { status: 0 }; } }),
     0,
@@ -859,11 +727,6 @@ test("a closeout that never reached the issue is posted on the next close", asyn
 });
 
 test("the retry refuses to post a closeout the branch has outgrown", async () => {
-  // The retry is for a closeout that never landed. If a human commits between
-  // the failed post and the next run, the rendered closeout is a confident
-  // verdict about an older branch — and with every task still `passed`,
-  // `reopenIfWorkResumed` sees no runnable work and never regenerates it. So
-  // posting late is the very thing the retry exists to stop, one step along.
   const { repo, dag } = makeRepo([task("204")], { 204: "passed" });
   stateBelongsToEpic(repo, "203");
   let comments = 0;
@@ -874,7 +737,6 @@ test("the retry refuses to post a closeout the branch has outgrown", async () =>
   const failed = readState(repo);
   assert.notEqual(failed.epicClose.closeout.head, undefined, "the closeout records the commit it describes");
 
-  // A human lands a fix on the branch.
   writeFileSync(join(repo, "docs", "after.md"), "a human kept working\n");
   const git = (...args) => spawnSync("git", args, { cwd: repo, encoding: "utf8" });
   git("add", "-A");
@@ -893,10 +755,6 @@ test("the retry refuses to post a closeout the branch has outgrown", async () =>
 });
 
 test("a closed epic whose closeout file is gone re-enters without crashing", async () => {
-  // `afk archive` moves `.afk/` away, and a state file can be carried into a
-  // checkout that never had the close dir. The retry path exists to be
-  // forgiving; reading a file it has not checked for would turn the benign
-  // re-entry into a crash on exactly that path.
   const { repo, dag } = makeRepo([task("204")], { 204: "passed" });
   stateBelongsToEpic(repo, "203");
   assert.equal(
@@ -941,13 +799,9 @@ test("--accept is refused inside a lane agent's environment", async () => {
 });
 
 test("a state file written before epicClose existed is read, extended, and not corrupted", async () => {
-  // Forward safety. `.afk/state.json` is written by runs that last hours; one
-  // started under the previous runner must survive being read by this one.
   const { repo, dag } = makeRepo([task("204")], { 204: "passed" });
   const before = readState(repo);
   assert.equal("epicClose" in before, false, "the fixture is a pre-change state file");
-  // A key this runner has never heard of stands in for the reverse direction:
-  // a state file written by a LATER runner, read by this one.
   before.somethingThisRunnerHasNeverHeardOf = { keep: "me" };
   writeFileSync(join(repo, ".afk", "state.json"), JSON.stringify(before, null, 2));
 
@@ -980,14 +834,6 @@ test("the closeout renders without a verifier report and without gates", () => {
   assert.match(markdown, /nothing complete to review/);
   assert.equal(markdown.includes("Human acceptance"), false);
 });
-
-// ---------------------------------------------------------------------------
-// The closeout reconciles the fix pass that ran in the same minute
-// ---------------------------------------------------------------------------
-//
-// `renderVerifierMarkdown` renders the PRE-fix review. Real runs posted a
-// closeout listing blockers as unticked that the fixer had repaired seconds
-// earlier, so the human read a to-do list of work already done.
 
 const closedState = () => ({
   ...stateOf({ 204: "passed" }),
@@ -1036,7 +882,6 @@ test("a deferred must-fix item still renders as outstanding", () => {
     status: "ok",
     items: [{ id: "F1" }, { id: "F2" }],
     fixed: [{ id: "F1", title: "drop the shared config mutation", detail: "done", files: [] }],
-    // No `kind`: the field is being added by another lane and must not be required.
     deferred: [{ id: "F2", title: "narrow the fixer deny list", reason: "needs a product decision" }],
   };
   const markdown = renderCloseout(dagOf(task("204")), closedState(), report, fixReport);
@@ -1049,7 +894,6 @@ test("the closeout is unchanged when no fix report is passed", () => {
   const report = reviewWith("drop the shared config mutation");
   const three = renderCloseout(dag, closedState(), report);
   assert.match(three, /- \[ \] drop the shared config mutation/);
-  // A fix pass that fell over, or one that fixed nothing, reconciles to nothing.
   for (const fixReport of [null, { status: "agent_failed", items: [{ id: "F1" }], fixed: [], deferred: [] }]) {
     assert.equal(renderCloseout(dag, closedState(), report, fixReport).includes("- [ ] drop the shared config mutation"), true);
   }
@@ -1060,15 +904,6 @@ test("ensureEpicClose is idempotent and never overwrites an existing record", ()
   assert.equal(ensureEpicClose(state).lifecycle, "closed");
   assert.equal(ensureEpicClose({}).lifecycle, "open");
 });
-
-// ---------------------------------------------------------------------------
-// The supervisor, wired — advisory, off the critical path, never fatal
-// ---------------------------------------------------------------------------
-//
-// The seam is `runAuto({ supervisor, notify })`: the module is injected, so
-// these cost no session. What is being pinned is the authority split — the
-// supervisor observes and proposes, and the runner prints. Nothing here may
-// ever spawn a proposed command.
 
 const autoLog = (repo) => readFileSync(join(repo, ".afk", "agent-auto.log"), "utf8");
 
@@ -1155,13 +990,6 @@ test("a supervisor that throws costs the run one log line and nothing else", asy
   assert.equal(readState(repo).epicClose.lifecycle, "closed");
 });
 
-// ---------------------------------------------------------------------------
-// The lifecycle, rendered — `afk status` and the dashboard
-// ---------------------------------------------------------------------------
-//
-// One renderer for both. Two would drift, and the state they would drift about
-// is "is this run finished", which is the one an operator acts on.
-
 test("epicCloseSummary names the ids awaiting acceptance and the command to release them", () => {
   const dag = dagOf(task("204"), task("211", { gateAfter: true, dependsOn: ["204"] }));
   const state = {
@@ -1193,14 +1021,11 @@ test("epicCloseSummary reports a closed epic with its outcome and the review's v
 });
 
 test("epicCloseSummary is null before an epic close record exists", () => {
-  // A --dag= run that never opened an epic must render nothing, not "epic: open".
   assert.equal(epicCloseSummary({}, dagOf(task("204"))), null);
   assert.equal(epicCloseSummary({ tasks: {} }), null);
 });
 
 test("epicCloseSummary counts an acceptance only where acceptedGateIds does", () => {
-  // It reuses the same derivation, so a hand-edited state file that grants an
-  // acceptance the scheduler would refuse cannot make the display say accepted.
   const dag = dagOf(task("211", { gateAfter: true }));
   const forged = {
     tasks: { 211: { lifecycle: "failed" } },
@@ -1209,15 +1034,6 @@ test("epicCloseSummary counts an acceptance only where acceptedGateIds does", ()
   assert.deepEqual(epicCloseSummary(forged, dag).accepted, [], "a task that is not passed has no acceptance");
   assert.deepEqual(epicCloseSummary(forged, dag).outstanding, ["211"]);
 });
-
-// ---------------------------------------------------------------------------
-// The tick survives dedup — end to end, the way a real report reaches it
-// ---------------------------------------------------------------------------
-//
-// A defect raised BOTH as a must-fix line and as a finding is the common shape,
-// and it is exactly what `dedupeItems` merges. The merged item has to keep the
-// must-fix title, because that is the string `renderVerifierMarkdown` renders
-// verbatim into the `- [ ]` line this reconciles against.
 
 test("a must-fix merged with a finding still ticks in the closeout", async () => {
   const { fixerItems, normalizeFixerReport } = await import("./fixer.mjs");
@@ -1238,7 +1054,6 @@ test("a must-fix merged with a finding still ticks in the closeout", async () =>
     items,
     problems: [],
   };
-  // The same line verifier.mjs renders: `- [ ] ` + the must-fix string, verbatim.
   const markdown = renderCloseout(dagOf(task("204")), closedState(), report, fixReport);
   assert.equal(markdown.includes(`- [ ] ${mustFix}`), false, "the repaired blocker must not read as outstanding");
   assert.ok(markdown.includes(`- [x] ${mustFix} — fixed in this run: cloned the config`), markdown);
@@ -1252,7 +1067,6 @@ test("the closeout's 'left for you' count excludes no-op deferrals", () => {
     fixed: [{ id: "F1", title: "one", detail: "d", files: [] }],
     deferred: [
       { id: "F2", title: "two", reason: "already met on the branch", kind: "no_op" },
-      // No `kind`: a report written before the field existed must still count right.
       { id: "F3", title: "three", reason: "needs a product decision" },
     ],
   };
@@ -1260,15 +1074,6 @@ test("the closeout's 'left for you' count excludes no-op deferrals", () => {
   assert.match(markdown, /1 of 3 item\(s\) fixed in this run; 1 left for you/);
 });
 
-// ---------------------------------------------------------------------------
-// The fix-pass line and `renderFixerOutcome` count the same run
-// ---------------------------------------------------------------------------
-//
-// Both are rendered from ONE report, minutes apart, onto the epic issue and the
-// log. `report.fixed.length` counts restatements as separate fixes and
-// `report.notQueued` findings as nothing at all, so the two disagreed.
-
-/** The `_Fix pass: …_` line of a rendered closeout, or "" when none. */
 const fixPassLine = (markdown) =>
   markdown.split("\n").find((line) => line.startsWith("_Fix pass:")) ?? "";
 const numbersOf = (line) => (line.match(/\d+/g) ?? []).map(Number);
@@ -1281,7 +1086,6 @@ test("declared duplicates on the fixed path count once, not once each", () => {
     fixed: [
       { id: "F1", title: "one", detail: "d", files: [] },
       { id: "F2", title: "two", detail: "d", files: [] },
-      // The same defect as F1, said twice by the verifier.
       { id: "F3", title: "three", detail: "d", files: [], duplicateOf: "F1" },
     ],
     deferred: [],
@@ -1316,8 +1120,6 @@ test("a fix report with neither duplicateOf nor notQueued renders exactly as it 
     ],
   };
   const line = fixPassLine(renderCloseout(dagOf(task("204")), closedState(), report, fixReport));
-  // Byte-identical to the line this code shipped before duplicates and
-  // never-queued findings existed — no-ops stay uncounted and unmentioned.
   assert.equal(line, "_Fix pass: 1 of 3 item(s) fixed in this run; 1 left for you._");
 });
 
@@ -1331,7 +1133,6 @@ test("the fix-pass line counts the rule and standard lessons of distinct fixes (
       { id: "F1", title: "one", detail: "d", files: [], lesson: rule },
       { id: "F2", title: "two", detail: "d", files: [], lesson: { class: "standard", line: "l" } },
       { id: "F3", title: "three", detail: "d", files: [], lesson: { class: "none", reason: "r" } },
-      // A restatement shows its primary's rule; it is not a second lesson.
       { id: "F4", title: "four", detail: "d", files: [], duplicateOf: "F1", lesson: rule },
     ],
     deferred: [],
@@ -1342,13 +1143,8 @@ test("the fix-pass line counts the rule and standard lessons of distinct fixes (
 
 test("the real epic 56 report renders the same numbers in the closeout and the log", async () => {
   const { renderFixerOutcome } = await import("./fixer.mjs");
-  // The REAL fixer report from epic 56 on gitproj-demo, committed under
-  // scripts/fixtures/ with its provenance — see that directory's README.
   const artifact = fixture("epic-56/fixer/56/report.json");
   const live = JSON.parse(readFileSync(artifact, "utf8"));
-  // The run as it should have been recorded: the model wrote the restatements
-  // in its prose ("Same README change as F1") with nowhere in the schema to say
-  // so, and the severity filter dropped six minor findings.
   const declared = { F3: "F1", F4: "F2", F5: "F2" };
   const fixReport = {
     ...live,
@@ -1361,19 +1157,9 @@ test("the real epic 56 report renders the same numbers in the closeout and the l
   const report = reviewWith(...live.fixed.map((entry) => entry.title));
   const line = fixPassLine(renderCloseout(dagOf(task("204")), closedState(), report, fixReport));
   assert.match(line, /2 of 5 item\(s\) fixed in this run; 0 left for you \(3 restating another item\); 6 minor finding\(s\) never queued and still open\./);
-  // Every number in the epic comment, in order, is a number the log line says.
   assert.deepEqual(numbersOf(line), numbersOf(renderFixerOutcome(fixReport)));
   assert.deepEqual(numbersOf(line), [2, 5, 0, 3, 6]);
 });
-
-// ---------------------------------------------------------------------------
-// The circuit breaker halts on ANY mix of failures
-// ---------------------------------------------------------------------------
-//
-// A lane that never reached the API is a harness fault, not a bad ticket, so it
-// must not charge the ticket streak. But `looksLikeInfra` needs EVERY recent
-// failure to be infra-shaped, so counting infra deaths nowhere left a run that
-// began with one real failure burning every remaining lane with no halt.
 
 test("one real failure beside one infra death does not halt the run", async () => {
   const { breakerVerdict } = await import("./auto.mjs");
@@ -1386,7 +1172,6 @@ test("one real failure beside one infra death does not halt the run", async () =
 
 test("no mix of failures runs unbounded", async () => {
   const { breakerVerdict } = await import("./auto.mjs");
-  // Every ordering of up to four failures halts within four.
   for (const width of [1, 2, 3, 4]) {
     for (let mask = 0; mask < 2 ** width; mask += 1) {
       const recentFailures = [];
@@ -1404,8 +1189,6 @@ test("no mix of failures runs unbounded", async () => {
       assert.ok(halted, `mask ${mask} of width ${width} never halted`);
     }
   }
-  // The killer sequence from the review: one real failure, then nothing but
-  // dead lanes. It must halt, and it must halt blaming the harness.
   assert.deepEqual(breakerVerdict({
     recentFailures: [
       { taskId: "204", durationMs: 400_000 },
@@ -1416,22 +1199,6 @@ test("no mix of failures runs unbounded", async () => {
     infraFailures: 2,
   }), { verdict: "infra", kind: "harness" });
 });
-
-// ---------------------------------------------------------------------------
-// The supervisor's observations survive the run, and a `salvage` verdict names
-// work a human can find.
-//
-// Epic 62 on the gitproj-demo playground produced two `salvage` verdicts — one
-// per deliberately-ungateable lane — and then an `epic_ended` verdict. All
-// three were written to `state.supervisor`, a single object, so the two that
-// pointed at finished work on disk were gone before anyone read them. The
-// worktrees survived (only a `passed` integration calls `removeTaskWorktree`)
-// and nothing anywhere said so.
-//
-// The fixtures below are the REAL decision records from that run, committed
-// under scripts/fixtures/ with their provenance — an invented fixture agrees
-// with whoever invented it, and reading them out of the playground meant they
-// vanished the moment it was archived.
 
 const decisionOf = (dir) =>
   JSON.parse(readFileSync(fixture(`epic-62/supervisor/${dir}/decision.json`), "utf8"));
@@ -1449,14 +1216,11 @@ test("every supervisor observation survives the run (epic 62's two salvage verdi
     log = appended.list;
     latest = record ?? latest;
   }
-  // The bug: a single object kept only the last of the three.
   assert.equal(log.length, 3);
   assert.deepEqual(
     log.filter((entry) => entry.recommendation === "salvage").map((entry) => entry.taskId),
     ["59", "60"],
   );
-  // And the backward-compatible read stays the latest record as an object, so
-  // `supervisorAdvice` in scripts/scheduler.mjs keeps working unchanged.
   assert.equal(latest.event, "epic_ended");
   assert.deepEqual(supervisorAdvice({ supervisor: latest, tasks: {} }).length > 0, true);
 });
@@ -1471,11 +1235,8 @@ test("the supervisor log is bounded, and says how many it dropped", () => {
     dropped += appended.dropped;
   }
   assert.equal(list.length, 3);
-  // The OLDEST go, and the count is returned rather than swallowed — the caller
-  // prints it. Silent loss is the bug this whole test file section exists for.
   assert.deepEqual(list.map((entry) => entry.taskId), ["2", "3", "4"]);
   assert.equal(dropped, 2);
-  // A null record (an `idle` judgment) is not an observation and changes nothing.
   assert.deepEqual(appendSupervisorObservation(list, null, 3), { list, dropped: 0 });
   assert.equal(SUPERVISOR_LOG_MAX > 0, true);
 });
@@ -1494,29 +1255,16 @@ test("a salvage lane is named, with its worktree and its uncommitted files", () 
   };
   const lines = salvageLines(state);
   assert.match(lines[0], /supervisor recommends keeping 1 failed lane/);
-  // Nothing is merged for the human, and the block says so where they read it.
   assert.match(lines[1], /Nothing was committed, merged or opened as a PR/);
   assert.equal(lines.some((line) => line.includes("/tmp/worktrees/gitproj-demo/60")), true);
   assert.equal(lines.some((line) => line.includes("uncommitted: docs/changelog.md")), true);
   assert.equal(salvageLines({}).length, 0);
   assert.equal(salvageLines({ salvage: {} }).length, 0);
-  // And it reaches the closeout, not only the halt line.
   const markdown = renderCloseout(dagOf(task("204")), { ...state, ...closedState() }, null);
   assert.match(markdown, /## Salvageable work/);
   assert.match(markdown, /\/tmp\/worktrees\/gitproj-demo\/60/);
   assert.equal(renderCloseout(dagOf(task("204")), closedState(), null).includes("Salvageable work"), false);
 });
-
-// ---------------------------------------------------------------------------
-// The three-stage header — oversight, not a verdict
-// ---------------------------------------------------------------------------
-//
-// Epic #671 (2026-09-18) closed `completed` on a branch nothing had reviewed:
-// the verifier returned `unparseable`, so `fixerItems` produced an empty work
-// list and the fixer never ran, so the fix gate had no commit to gate. All
-// three facts were in the document and none was above the fold — it opened
-// with "every task passed and every gate was accepted". These tests pin the
-// header that says so first, and they are written against that run's shape.
 
 const unusableReview = {
   version: 1,
@@ -1592,13 +1340,7 @@ test("the closeout leads with the stages, before anything it concluded", () => {
   );
 });
 
-// ---------------------------------------------------------------------------
-// #145 — what the fix pass leaves out still reaches a human
-// ---------------------------------------------------------------------------
-
 test("never-queued minors are posted once, as an uncollapsed checklist on the epic issue", async () => {
-  // #782 closed with five minors whose only home was a collapsed <details> on a
-  // PR that gets merged and forgotten.
   const { repo, dag } = makeRepo([task("204")], { 204: "passed" });
   stateBelongsToEpic(repo, "203");
   const posted = [];
@@ -1637,7 +1379,6 @@ test("a close with no minors posts no minors comment", async () => {
 });
 
 test("a failed task's criteria never reach the fixer, and the closeout names its retained branch and checks", async () => {
-  // #803: the fixer rebuilt a failed lane's whole feature on the run branch.
   const { repo, dag } = makeRepo([task("204"), task("205")], { 204: "passed", 205: "failed" });
   const runDir = join(repo, ".afk", "runs", "205", "builder-2");
   mkdirSync(runDir, { recursive: true });
@@ -1668,8 +1409,6 @@ test("a failed task's criteria never reach the fixer, and the closeout names its
 });
 
 test("an unparseable review still gets a fix pass over what its prose recovered", async () => {
-  // #865: seven numbered findings in prose, and the fixer skipped: "the review
-  // was unusable, so no fix list could be built".
   const { repo, dag } = makeRepo([task("204")], { 204: "passed" });
   let handed = null;
   await close({
@@ -1691,18 +1430,11 @@ test("an unparseable review still gets a fix pass over what its prose recovered"
 });
 
 test("the closeout's fixer row counts the unknown criteria the pass was never handed", () => {
-  // #143: `run.log:85` counted the 9 minors #760 never queued and said nothing
-  // about its 4 unchecked criteria.
   const nothing = renderStageHeader({}, reviewWith(), { status: "nothing_to_do", items: [], notQueued: 9, unknownNotQueued: 4 });
   assert.match(nothing, /9 minor finding\(s\) never queued and still open; 4 unknown criteria never queued/);
   const ran = renderStageHeader({}, reviewWith(), { status: "ok", items: [{ id: "F1" }], fixed: [], deferred: [], unknownNotQueued: 4 });
   assert.match(ran, /\(4 unknown criteria never queued\)/);
 });
-
-// ---------------------------------------------------------------------------
-// #149 review follow-up — the minors comment survives a failed post, a crash
-// and a reopen; the closeout does not contradict itself
-// ---------------------------------------------------------------------------
 
 const minorFindings = [
   { axis: "spec", severity: "minor", title: "stale link status after unlink", detail: null, file: "src/link.ts" },
@@ -1723,8 +1455,6 @@ test("a minors comment that failed to post is retried when the closed epic is re
 });
 
 test("a minors comment the close never reached is still posted on re-entry", async () => {
-  // A crash between the closeout's post and the minors' post: the minors are
-  // recorded as owed before either is posted.
   const { repo, dag } = makeRepo([task("204")], { 204: "passed" });
   stateBelongsToEpic(repo, "203");
   const verify = async () => report({ findings: minorFindings });
@@ -1848,10 +1578,6 @@ test("an edit of a deleted minors comment posts a new one", async () => {
   assert.equal(recorded.url, second);
 });
 
-// ---------------------------------------------------------------------------
-// `afk close --redo` (#213)
-// ---------------------------------------------------------------------------
-
 test("close --redo reviews the head a later commit moved, so review-at-head passes, and keeps the earlier review", async () => {
   const { reviewIsCurrentAt } = await import("./lib.mjs");
   const { repo, dag } = makeRepo([task("204")], { 204: "passed" });
@@ -1872,7 +1598,6 @@ test("close --redo reviews the head a later commit moved, so review-at-head pass
   const head = headOf(repo);
   assert.equal(reviewIsCurrentAt(repo, first.verifier, head), false, "the precondition: the stored review is stale");
 
-  // A plain relaunch leaves it stale.
   assert.equal(await close({ repo, dag, ...hooks }), 0);
   assert.equal(readState(repo).epicClose.verifier.head, first.verifier.head);
 
@@ -1900,7 +1625,6 @@ test("close --redo refuses while a lane or a gate runs, or before the epic close
   );
   const holder = { pid: process.pid, project: root, kind: "closeout fix gate" };
   assert.match(redoCloseRefusal({ root, state: closed, gateHolder: holder, alive: () => true }), /gate lock/);
-  // Another project's gate is not this epic's, and a dead holder holds nothing.
   assert.equal(redoCloseRefusal({ root, state: closed, gateHolder: { ...holder, project: "/elsewhere" }, alive: () => true }), null);
   assert.equal(redoCloseRefusal({ root, state: closed, gateHolder: holder, alive: () => false }), null);
   mkdirSync(join(root, ".afk"), { recursive: true });
@@ -1927,14 +1651,6 @@ test("runAuto with redoClose refuses a lane in flight and changes nothing", asyn
   assert.match(readFileSync(join(repo, ".afk", "agent-auto.log"), "utf8"), /cannot redo the closeout: lane\(s\) 204/);
 });
 
-// ---------------------------------------------------------------------------
-// #57 — the reflection reads whether the closeout and the minors were posted
-// ---------------------------------------------------------------------------
-
-// A `gh` that names a repo, so the reflector has a project to file under, and
-// a `claude` that plays the reflector: it writes, as its reflection, what the
-// STAGED copy of state.json says about the two issue posts. The issue posts
-// themselves go through `commentOnEpic`, never through this `gh`.
 const reflectorBin = (() => {
   const bin = mkdtempSync(join(tmpdir(), "afk-close-reflect-bin-"));
   writeFileSync(join(bin, "gh"), '#!/bin/sh\ncase "$1 $2" in\n  "repo view") echo "owner/close" ;;\n  *) exit 1 ;;\nesac\n', { mode: 0o755 });
@@ -1980,8 +1696,6 @@ const closeWithReflector = async (t, commentOnEpic) => {
 };
 
 test("the reflection is written after the closeout and the minors reach the epic issue (#57)", async (t) => {
-  // Every reflection claimed the minors were never posted: it read a copy of
-  // state taken before either issue comment was made.
   const { repo, seen } = await closeWithReflector(t, () => ({ status: 0 }));
   const state = readState(repo);
   assert.ok(seen.closeoutPostedAt, "the reflector's copy of state has the closeout posted");
@@ -2010,7 +1724,6 @@ test("an issue post that throws still gets a reflection, which reads the error (
 });
 
 test("an issue post that throws a non-Error still gets a reflection (#57 review)", async (t) => {
-  // A rejected value with no .message used to make the catch itself throw.
   const { seen } = await closeWithReflector(t, ({ body }) => {
     if (isMinors(body)) throw "rate limited"; // eslint-disable-line no-throw-literal
     return { status: 0 };

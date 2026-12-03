@@ -1,8 +1,3 @@
-// The herdr transcript watcher declares a lane's login dead from its Claude
-// transcript. Epic #183 lost lanes #178 and #179 ~90s in: each had grepped the
-// runner's own source, the phrases came back inside a tool_result, and the
-// watcher read that as an expired login while `claude auth status` said
-// loggedIn. Only a line Claude Code wrote for a failed API call counts.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -12,8 +7,6 @@ import { makeTranscriptWatcher, transcriptLimit, transcriptShowsAuthDeath } from
 
 const jsonl = (...entries) => entries.map((e) => JSON.stringify(e)).join('\n') + '\n';
 
-// Shape copied from real transcripts on disk (77 of 77 auth-error lines found
-// under ~/.claude/projects looked like this; trimmed to the fields that matter).
 const realAuthError = {
   type: 'assistant',
   isApiErrorMessage: true,
@@ -25,7 +18,6 @@ const realAuthError = {
   },
 };
 
-// What lane #179 saw (transcript 56ccac76-..., line 218): its own grep output.
 const grepToolResult = {
   type: 'user',
   message: {
@@ -87,14 +79,11 @@ test('the watcher ignores a grep of the runner but catches a real auth error, ev
 test('a non-auth API error, partial lines and empty input are not auth death', () => {
   const rateLimited = { ...realAuthError, error: 'rate_limit', message: { ...realAuthError.message, content: [{ type: 'text', text: 'API Error: 429' }] } };
   assert.equal(transcriptShowsAuthDeath(jsonl(rateLimited)), false);
-  // A slice can end mid-line while Claude Code is still writing it.
   assert.equal(transcriptShowsAuthDeath(JSON.stringify(realAuthError).slice(0, 40)), false);
   assert.equal(transcriptShowsAuthDeath(''), false);
   assert.equal(transcriptShowsAuthDeath(undefined), false);
 });
 
-// Shape copied from a real transcript on disk (Claude Code 2.1.234+): a herdr
-// lane writes no stream.jsonl, so this line is the only place its quota shows.
 const realLimitLine = {
   type: 'assistant',
   isApiErrorMessage: true,

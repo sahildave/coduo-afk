@@ -1,9 +1,4 @@
-// scripts/hub-plan.test.mjs — "Tonight's plan" on the hub: `afk cos plan`
-// stores the chief of staff's planned rows in the open run, and the hub draws
-// them beside what each epic's state.json and agent-auto.log say happened.
-// Every test runs against a temp AFK_COS_ROOT and temp epic checkouts; the
-// real store and the live hub are never touched.
-process.env.TZ = "Asia/Kolkata"; // the axis is local time; pin it so labels are stable
+process.env.TZ = "Asia/Kolkata";
 
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -16,7 +11,6 @@ import { createRun, readEvents } from "./cos/store.mjs";
 
 const afk = fileURLToPath(new URL("../afk.mjs", import.meta.url));
 
-// The night: the run opened 00:15 IST, now is 01:30 IST.
 const RUN_AT = "2026-10-15T18:45:00.000Z";
 const NOW = "2026-10-15T20:00:00.000Z";
 
@@ -103,9 +97,8 @@ test("the CLI help and cos's verb list name plan", () => {
   assert.match(help, /cos plan --file=<plan\.json>/);
 });
 
-// An epic checkout as the Runner leaves it: state.json and agent-auto.log.
 const LOG_143 = [
-  "[2026-10-15T17:00:00.000Z] AUTO: builder 9 attempt 1 started at aaaa in /x.", // an earlier night: ignored
+  "[2026-10-15T17:00:00.000Z] AUTO: builder 9 attempt 1 started at aaaa in /x.",
   "[2026-10-15T19:02:21.816Z] AUTO: dashboard started at http://localhost:4430 (pid 62115).",
   "[2026-10-15T19:02:51.853Z] AUTO: baseline check still running after 30s: swift build",
   "[2026-10-15T19:06:17.522Z] AUTO: continuous scheduler started (maxParallel=6, base feat/143).",
@@ -178,28 +171,21 @@ test("the hub draws Tonight's plan: one row per epic, planned hatched and actual
   const plan = section(page);
   assert.ok(plan, "the section is drawn");
   assert.match(plan, /<h2>Tonight's plan<\/h2>/);
-  // It sits at the top: right under the header, above Needs you.
   const at = page.indexOf('class="hub-sec night-plan"');
   assert.ok(at > page.indexOf("</header>") && at < page.indexOf("<h2>Needs you</h2>"));
-  // The axis: 00:00 to 04:00 local (the latest planned end is 03:30), each hour labelled.
   for (const hour of ["00:00", "01:00", "02:00", "03:00", "04:00"]) assert.match(plan, new RegExp(`<span class="gx-hour"[^>]*>${hour}</span>`));
   assert.match(plan, /Local time \(UTC\+05:30\)/);
-  // Now is 01:30, so 37.5% across a four-hour axis.
   assert.match(plan, /<span class="gx-now" style="left:37\.5%"[^>]*>/);
-  // A row per planned epic, labelled.
   assert.match(plan, /data-field="plan:143"[\s\S]*#143[\s\S]*Mac daily-use fixes/);
   assert.match(plan, /data-field="plan:191"[\s\S]*#191[\s\S]*Website to riverbend\.app/);
-  // Planned bars are the hatched class; the gate carries ✋ and its caption sits under it.
   assert.match(plan, /<span class="gx-bar gx-plan k-gate-human"[^>]*>✋ 93<\/span>/);
   assert.match(plan, /<span class="gx-bar gx-plan k-build"[^>]*>23, 24 build\+merge<\/span>/);
   assert.match(plan, /<span class="gx-cap"[^>]*>93 waits for the owner to try the signed build<\/span>/);
   assert.match(plan, /launches after #143&#39;s baseline frees the gate lock/);
-  // #143's actual bars are solid, from its log: baseline, ✋ 93 still open, 23 merged, 24 parked.
   assert.match(plan, /<span class="gx-bar gx-actual k-baseline"[^>]*>baseline<\/span>/);
   assert.match(plan, /<span class="gx-bar gx-actual k-gate-human gx-open"[^>]*>✋ 93<\/span>/);
   assert.match(plan, /<span class="gx-bar gx-actual k-build"[^>]*>23<\/span>/);
   assert.match(plan, /<span class="gx-bar gx-actual k-parked"[^>]*>24<\/span>/);
-  // #191 has not launched: its row says so instead of drawing actual bars.
   const row191 = plan.match(/data-field="plan:191"[\s\S]*?<\/div><!-- \/row -->/)?.[0] ?? "";
   assert.match(row191, /not launched/);
   assert.doesNotMatch(row191, /gx-actual/);
@@ -219,8 +205,6 @@ test("the hub draws no plan section when no plan was stored or no run is open", 
   assert.doesNotMatch(closedPage, /<h2>Tonight's plan<\/h2>/);
 });
 
-// PR #269 review, must-fix: a bad store line or an unreadable log must not
-// take the whole hub page down. Pure functions over temp dirs only.
 const COS = (events) => ({ id: "r", meta: { startedAt: RUN_AT }, events });
 const planEvent = (fields) => ({ ts: "2026-10-15T18:50:00.000Z", kind: "plan", ...fields });
 
@@ -239,7 +223,7 @@ test("an unreadable agent-auto.log fails soft: no throw, no bars, the reason on 
   const { readActuals, planChart, renderPlan } = await import("./hub/plan.mjs");
   const m = machine();
   const root = join(m.home, "epic", "143", "riverbend");
-  mkdirSync(join(root, ".afk", "agent-auto.log"), { recursive: true }); // a directory: readFileSync throws EISDIR
+  mkdirSync(join(root, ".afk", "agent-auto.log"), { recursive: true });
   const actual = readActuals({ root, since: Date.parse(RUN_AT), now: Date.parse(NOW) });
   assert.deepEqual({ launch: actual.launch, bars: actual.bars }, { launch: null, bars: [] });
   assert.match(actual.error, /EISDIR/);
@@ -250,24 +234,18 @@ test("an unreadable agent-auto.log fails soft: no throw, no bars, the reason on 
 
 test("a throw while building or drawing the chart shows one line and the rest of the page renders", async () => {
   const { planChart, renderPlan } = await import("./hub/plan.mjs");
-  // runs is not a list: building the chart throws inside.
   const failed = planChart({ cos: COS([planEvent({ epics: SAMPLE.epics })]), runs: null, now: Date.parse(NOW) });
   assert.match(failed.error, /\S/);
   const html = renderPlan(failed, "r");
   assert.match(html, /<h2>Tonight's plan<\/h2>/);
   assert.match(html, /plan unavailable: /);
-  // A chart whose rows are not a list throws while drawing.
   assert.match(renderPlan({ planTs: NOW, from: 0, hours: 1, now: 0, rows: null, zone: "UTC+05:30" }, "r"), /plan unavailable: /);
-  // The whole page: a bad plan line in the open run's store still draws Needs you.
   const m = machine();
   writeFileSync(join(m.run.dir, "events.jsonl"), `${JSON.stringify(planEvent({ from: "bad.json" }))}\n`, { flag: "a" });
   const page = await hubPage(m);
   assert.match(page, /<h2>Needs you<\/h2>/);
 });
 
-// PR #269 review, major: only the Runner's own launch line (scripts/auto.mjs
-// prints "dashboard started|ready at …" on every start, before the baseline)
-// opens a baseline bar. A run adopted mid-epic has none in the window.
 test("a log that opens mid-epic draws no baseline bar, has no launch, and the row says adopted", async () => {
   const { readActuals, planChart, renderPlan } = await import("./hub/plan.mjs");
   const m = machine();
@@ -302,9 +280,6 @@ test("launch is the dashboard line, not an earlier preflight line, and a per-com
   ]);
 });
 
-// #277: a run whose dashboard failed to start prints the warning in place of
-// "dashboard started|ready at". That line is its launch; without it the row
-// read as adopted mid-epic and drew no baseline bar.
 test("a run carrying on without a dashboard is launched at its warning line", async () => {
   const { readActuals } = await import("./hub/plan.mjs");
   const m = machine();

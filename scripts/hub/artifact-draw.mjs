@@ -1,35 +1,13 @@
-// scripts/hub/artifact-draw.mjs — draws one hub snapshot (`afk hub snapshot`)
-// as the hub artifact's HTML (#274; redesigned for #273, 2026-10-19).
-//
-// Pure and import-free on purpose: `afk hub artifact --out` inlines this file
-// into the page, which runs on claude.ai, and the tests call `drawSnapshot`
-// with a snapshot object and read the HTML back. The page's `db` read is only
-// where the snapshot comes from. The drawing is the frozen, owner-approved
-// design (docs/design/hub-artifact/hub-proto.src.html), with its globals —
-// `now`, the owner's picks `S` and `decisions` — passed in as a context.
-//
-// Every element a comment can land on carries a fixed `id` and
-// `data-comment-target`, so a comment anywhere inside it anchors as `#<id>`,
-// the same on every redraw: `cos`, `run-<project>-<epic>`,
-// `gate-<project>-<epic>-<task>`, `ask-<slug>`, `report`, `usage`, `lanes`.
-// `afk hub threads` routes by that id, through `cardIds` below.
-
 export const DAY_MS = 86_400_000;
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
-// An id part keeps letters, digits, `_` and `-`; anything else becomes `-`.
 const part = (v) => String(v ?? "?").replace(/[^A-Za-z0-9_-]+/g, "-");
 
 export const runCardId = (project, epic) => `run-${part(project)}-${part(epic)}`;
 export const gateCardId = (project, epic, task) => `gate-${part(project)}-${part(epic)}-${part(task)}`;
 export const askCardId = (slug) => `ask-${part(slug)}`;
 
-/**
- * The runs a snapshot draws: open ones, and one closed less than 24 h before
- * the snapshot's `at` (with a "closed" pill), so a late thread's anchor still
- * resolves.
- */
 export const drawnRuns = (snapshot) => {
   const at = Date.parse(snapshot.at);
   return (snapshot.runs ?? []).filter((run) => {
@@ -38,7 +16,6 @@ export const drawnRuns = (snapshot) => {
   });
 };
 
-/** Every card id the snapshot draws. */
 export const cardIds = (snapshot) => [
   "cos",
   ...drawnRuns(snapshot).map((run) => runCardId(run.project, run.epic)),
@@ -57,7 +34,6 @@ const num = (n) => (typeof n === "number" ? n.toLocaleString("en-US") : "—");
 const ms = (iso) => Date.parse(iso);
 const EPIC_COLORS = ["var(--e1)", "var(--e2)", "var(--e3)"];
 
-/* ---------- decisions from the snapshot ---------- */
 export const buildDecisions = (s) => {
   const runs = s.runs ?? [];
   const asks = (s.asks ?? []).map((a) => {
@@ -75,20 +51,17 @@ export const buildDecisions = (s) => {
   return [...gates, ...asks];
 };
 
-// The owner's picks `S` ({tab, answers, sent, note, open, gtab}) set each decision's state.
 export const answerOf = (S, d) => S.answers?.[d.key] ?? null;
 export const stateOf = (S, d) => { const a = answerOf(S, d); if (a?.value) return a.how === "suggested" ? "suggested" : "picked"; if (S.sent?.[d.key]) return "sent"; return "todo"; };
 export const isOpenIn = (S) => (d) => stateOf(S, d) === "todo";
 export const inResponseIn = (S) => (d) => stateOf(S, d) !== "sent";
 export const optLabel = (d, v) => d.options.find((o) => o.value === v)?.label ?? v;
 
-/** `{s, now, S, decisions}`: what each drawing below reads. */
 export const drawContext = (s, { now = Date.now(), state = {} } = {}) => {
   const S = { tab: "hub", answers: {}, sent: {}, note: "", open: {}, gtab: {}, ...state };
   return { s, now, S, decisions: buildDecisions(s) };
 };
 
-/* ---------- drawing ---------- */
 const stackBar = (counts, total) => {
   if (!counts || !(total > 0)) return "";
   const parts = [["s-done", counts.done], ["s-active", (counts.active ?? 0) + (counts.review ?? 0)], ["s-gate", counts.gate], ["s-failed", (counts.failed ?? 0) + (counts.stale ?? 0)]]
@@ -96,12 +69,8 @@ const stackBar = (counts, total) => {
   return `<span class="stack" aria-hidden="true">${parts}</span>`;
 };
 
-// A live run: "running", or "no dashboard", a running epic whose dashboard did
-// not start (#277). The same predicate as `isLive` in hub/runs.mjs, copied
-// because this file is inlined into the page and cannot import.
 const isLive = (run) => run.status === "running" || run.status === "no dashboard";
 
-/** The header's four parts, `{kicker, title, dek, tiles}`, as HTML. */
 export const drawHeader = (c) => {
   const { s, now, S, decisions } = c;
   const isOpen = isOpenIn(S); const inResponse = inResponseIn(S);
@@ -136,7 +105,6 @@ export const drawHeader = (c) => {
   return { kicker, title, dek, tiles };
 };
 
-/* Gantt geometry: hub/plan.mjs, local hours, greedy tracks */
 const axisOf = (rows, nowMs) => {
   const times = [nowMs];
   for (const r of rows) for (const b of [...(r.planned ?? []), ...(r.timeline ?? [])]) times.push(ms(b.start), ms(b.end));
@@ -158,22 +126,14 @@ const laneHtml = (ax, bars, cls) => { const p = pack(bars); const tracks = Math.
 const axisRow = (ax, nowMs) => `<div class="gx-row gx-axis"><div class="gx-name"></div><div class="gx-time">${Array.from({ length: ax.hours + 1 }, (_, h) => ax.from + h * 3600000).map((t, i, a) => i === 0 || i === a.length - 1 ? "" : `<span class="gx-hour" style="left:${ax.x(t)}%">${hhmm(t)}</span>`).join("")}<span class="gx-now-label" style="left:${ax.x(nowMs)}%">now</span></div></div>`;
 const gridLines = (ax) => Array.from({ length: ax.hours + 1 }, (_, h) => `<span class="gx-grid" style="left:${ax.x(ax.from + h * 3600000)}%"></span>`).join("");
 
-// Gaps under this between one ticket's spans still hold its lane.
 export const LANE_GAP_MS = 900000;
 
-/**
- * One run's held lanes as `[[start, end]]` ms: a ticket (its label) holds a
- * lane while it builds or merges, an open span until `now`, and a gap under
- * LANE_GAP_MS between its spans still holds it.
- */
 export const heldSpans = (timeline, now) => {
   const by = {};
   for (const b of timeline ?? []) if (b.kind === "build") (by[b.label] ??= []).push([ms(b.start), b.open ? Math.max(ms(b.end), now) : ms(b.end)]);
   return Object.values(by).flatMap((iv) => iv.sort((a, b) => a[0] - b[0]).reduce((m, [s, e]) => { const l = m[m.length - 1]; if (l && s - l[1] < LANE_GAP_MS) l[1] = Math.max(l[1], e); else m.push([s, e]); return m; }, []));
 };
 
-/* Lanes at once: the plan page's strip (parse_runs.py, gen.py). A ticket (epic + label) holds a lane
-   while it builds or merges; gaps under 15 min between its spans still hold it. Sampled every 30 s. */
 const laneRow = (ax, rows, runs, cap, now) => {
   const held = rows.map((r) => heldSpans(r.timeline, now));
   const step = 30000, segs = [];
@@ -214,7 +174,6 @@ const drawGantt = (runs, laneCap, now, unlaunched = []) => {
     <p class="legend"><span><i class="l-plan"></i>planned</span><span><i class="l-done"></i>done</span><span><i class="l-open"></i>still running</span><span><i class="l-gate"></i>waits for you</span><span><i class="l-now"></i>now</span><span>Local time, ${zone}</span></p>`;
 };
 
-/* one epic's graphs */
 const svgLine = ({ points, yMax, yLabel, endLabel, from, to, step }) => {
   const W = 640, H = 190, L = 28, R = 70, T = 24, B = 26;
   const x = (t) => L + ((t - from) / Math.max(1, to - from)) * (W - L - R);
@@ -234,16 +193,13 @@ const svgLine = ({ points, yMax, yLabel, endLabel, from, to, step }) => {
     <circle cx="${x(lastPt[0])}" cy="${y(lastPt[1])}" r="4.5" fill="var(--c)" stroke="var(--card)" stroke-width="2"/>
     <text class="lbl-end" x="${x(lastPt[0]) + 9}" y="${y(lastPt[1]) + 4}">${esc(endLabel)}</text></svg>`;
 };
-// The task DAG, after the afk epic dashboard's renderDag: one band per dependency depth, rows
-// centred, an edge per `after` from the bottom of the parent to the top of the child.
-// Fixed-size nodes; a band wider than the panel scrolls inside .dag-scroll, never the page.
 export const taskDag = (tasks) => {
   if (!tasks.length) return '<p class="empty">No task list in this snapshot.</p>';
   const byId = new Map(tasks.map((t) => [t.id, t]));
   const depth = new Map();
   const depthOf = (id, seen = new Set()) => {
     if (depth.has(id)) return depth.get(id);
-    if (seen.has(id)) return 0; // a cycle resolves to depth 0, as dashboard-data's depthsOf does
+    if (seen.has(id)) return 0;
     seen.add(id);
     const ps = (byId.get(id)?.after ?? []).filter((p) => byId.has(p));
     const d = ps.length ? Math.max(...ps.map((p) => depthOf(p, seen))) + 1 : 0;
@@ -253,7 +209,6 @@ export const taskDag = (tasks) => {
   const levels = [];
   for (const t of tasks) (levels[depthOf(t.id)] ??= []).push(t);
   const W = 156, H = 66, HGAP = 12, VGAP = 40;
-  // Array.from, not map: a cycle can leave band 0 empty, a hole map skips, and Math.max then gives NaN.
   const width = Math.max(...Array.from(levels, (l) => (l?.length ?? 0) * (W + HGAP) - HGAP));
   const pos = new Map();
   let nodes = "", y = 0;
@@ -304,7 +259,6 @@ const graphPanel = (r, which, now) => {
 };
 const GTABS = [["tasks", "Tasks"], ["timeline", "Timeline"], ["progress", "Progress"], ["spend", "Spend"]];
 
-// A fatal is `{at, message}`: read by its parts, never `esc(object)` (#273).
 const fatalText = (fatal) => (typeof fatal === "string" ? fatal : fatal?.message ?? "the Orchestrator died");
 
 const drawEpics = (runs, c) => runs.length ? `<div class="epics">${runs.map((r, i) => {
@@ -329,7 +283,6 @@ const drawEpics = (runs, c) => runs.length ? `<div class="epics">${runs.map((r, 
   </section>`;
 }).join("")}</div>` : '<p class="empty">No run on this machine.</p>';
 
-/** The Hub panel: tonight's Gantt, then the epic cards. */
 export const drawHub = (c) => {
   const runs = drawnRuns(c.s);
   return `
@@ -337,7 +290,6 @@ export const drawHub = (c) => {
     <div class="sec"><h2>Epics</h2>${drawEpics(runs, c)}</div>`;
 };
 
-/** What a sent decision card and the Respond panel show: Claude's reply lands on the `#cos` thread. */
 export const drawSent = () => '<span class="pill green">sent · Claude replies in the comments on the header card</span><button type="button" class="btn" data-see-reply>See reply</button>';
 
 const askCard = (c) => (d, i) => {
@@ -355,7 +307,6 @@ const askCard = (c) => (d, i) => {
     <div class="ask-foot"><span class="faint mono" style="font-size:10.8px">${esc(d.key)}</span>${st === "sent" ? drawSent() : ""}<button type="button" class="comment" data-comment-for="${esc(d.card)}">Comment</button></div>
   </section>`;
 };
-/** The Decide panel: each gate and ask as a card the owner answers. */
 export const drawDecide = (c) => {
   const { S, decisions } = c; const isOpen = isOpenIn(S);
   const recs = decisions.filter((d) => isOpen(d) && d.rec).length;
@@ -368,8 +319,6 @@ export const drawLog = (s) => {
   const log = s.nightLog ?? [];
   return log.length ? `<h2>Night log</h2><ol class="log">${log.map((e) => `<li><time datetime="${esc(e.ts)}">${hhmm(ms(e.ts))}</time><span class="kind k-${esc(e.kind)}">${esc(e.kind === "owner_intervention" ? "owner" : e.kind)}</span><span>${esc(e.text)}</span></li>`).join("")}</ol>` : '<p class="empty">The night log is empty.</p>';
 };
-// The morning report as the snapshot holds it, `{id, summary, sections: [{key, text}]}`:
-// the summary, then each section under its key, the text kept as written.
 export const drawReport = (s) => {
   const r = s.report;
   return `
@@ -406,7 +355,6 @@ export const drawLanes = (s) => {
 
 const PANELS = ["hub", "decide", "log", "report", "spending", "lanes"];
 
-/** The header card `#cos`, the anchor every Respond is sent on. */
 const topSection = ({ kicker, title, dek, tiles }) => `<section class="top" id="cos" data-comment-target>
     <p class="kicker" id="kicker">${kicker}</p>
     <h1 id="title">${title}</h1>
@@ -415,20 +363,11 @@ const topSection = ({ kicker, title, dek, tiles }) => `<section class="top" id="
     <button type="button" class="comment" data-comment-for="cos">Comment</button>
   </section>`;
 
-/**
- * The page body with no snapshot to draw: the header card alone, so `#cos`
- * still takes a comment. Never sample data.
- */
 export const drawEmpty = (title, dek = "") => topSection({ kicker: "<span>afk hub</span>", title: esc(title), dek: esc(dek), tiles: "" });
 
-/**
- * Everything inside `<main id="hub">` for one snapshot. `now` (ms) sets
- * "N min ago"; `state` is the owner's picks, open graphs and tab.
- */
 export const drawSnapshot = (snapshot, { now = Date.now(), state = {} } = {}) => {
   const c = drawContext(snapshot, { now, state });
   const open = c.decisions.filter(isOpenIn(c.S)).length;
-  // The Report tab and its panel are drawn only when the snapshot has a report.
   const keys = PANELS.filter((key) => key !== "report" || snapshot.report);
   const tab = keys.includes(c.S.tab) ? c.S.tab : "hub";
   const sel = (key) => `data-tab="${key}" aria-selected="${key === tab}"`;
@@ -451,8 +390,6 @@ export const drawSnapshot = (snapshot, { now = Date.now(), state = {} } = {}) =>
   ${keys.map((key) => `<div data-panel="${key}" class="sec" id="panel-${key}"${key === tab ? "" : " hidden"}>${panels[key]}</div>`).join("\n  ")}`;
 };
 
-/* ---------- the response, in page.js buildResponse's shape ---------- */
-/** The Markdown one Respond sends: `# Re: afk hub`, then one `[ask:<key>]` line per decision. */
 export const buildResponse = (decisions, S) => {
   const isOpen = isOpenIn(S); const inResponse = inResponseIn(S);
   const L = ["# Re: afk hub", ""];

@@ -11,8 +11,6 @@ import {
   TIER_THRESHOLDS,
 } from "./tier-router.mjs";
 
-// A ticket with no risk, a named pattern, runnable criteria, small scope and a
-// confident Score: the one shape that is `routine`. Each test moves one answer.
 const SAFE = {
   sensitive: 0.05, format: 0.1, shared_interface: 0.2, unknown_cause: 0.05,
   pattern_named: 0.9, concrete_criteria: 0.85, scope: 0, scopeConfidence: 0.9,
@@ -21,8 +19,6 @@ const SAFE = {
 const TASK = { id: "501", title: "Add a --json flag to afk lanes", body: "Copy scripts/status.mjs's pattern.\n\n- [ ] `node afk.mjs selftest` passes" };
 const EPIC = { id: "500", title: "Machine-readable views" };
 
-// The response shape `scripts/stack.mjs` already reads: `answers[id].noul`,
-// and a Score's level with its confidence.
 const jevResult = (answers = SAFE, model = "jev-1.14.2") => ({
   model,
   answers: {
@@ -97,7 +93,6 @@ test("the request sent to Jev has state, model and typed questions with instruct
     assert.equal(typeof question.instructions.question, "string", id);
     assert.ok(question.criteria && typeof question.criteria === "object", `${id} has criteria`);
   }
-  // Jev's API takes a Score's levels as an ordered array; an object is a 422.
   assert.ok(Array.isArray(body.questions.scope.criteria), "Score levels are an ordered array");
   assert.equal(body.questions.scope.criteria.length, 3);
   assert.match(body.questions.scope.criteria[0], /One file and its test/);

@@ -1,8 +1,3 @@
-// scripts/hub.test.mjs — `afk hub` (#229): the run list, annotate-and-send,
-// the queue and the request guard. Every test drives the `afk` CLI against a
-// temporary HOME and AFK_COS_ROOT, with a fake `herdr` and fake `launchctl` on
-// PATH, and fake dashboards answering `/health` on ports the kernel picked.
-// Nothing real is touched: no port 4099, no real store, no real session.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -20,8 +15,6 @@ const afk = fileURLToPath(new URL("../afk.mjs", import.meta.url));
 
 const fakeBin = (home, name, body) => writeFileSync(join(home, "bin", name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
 
-// One transcript per session id, aged `ageMin` minutes: the cold guard and the
-// hub's target states both read idle age from the transcript's last write.
 const transcript = (home, sessionId, ageMin) => {
   const dir = join(home, ".claude", "projects", "-fixture");
   mkdirSync(dir, { recursive: true });
@@ -31,9 +24,6 @@ const transcript = (home, sessionId, ageMin) => {
   utimesSync(file, when, when);
 };
 
-// A temp machine. `agents` is herdr's agent list: [{name, ageMin}] (ageMin
-// null = no transcript). Each agent also gets an Orchestrator profile, which
-// is how the hub and the check-in learn the Orchestrator names.
 const machine = ({ agents = [] } = {}) => {
   const home = mkdtempSync(join(tmpdir(), "afk-hub-"));
   mkdirSync(join(home, "bin"), { recursive: true });
@@ -45,8 +35,6 @@ const machine = ({ agents = [] } = {}) => {
     return { name, workspace_id: `w-${name}`, agent_status: "idle", agent_session: { value: `sess-${name}` } };
   });
   writeFileSync(join(home, "agents.json"), JSON.stringify({ result: { agents: list } }));
-  // `agent prompt` fails for a name with a prompt-fail-<name> file, and waits
-  // while a prompt-hold file exists, so a test can look at the store mid-send.
   fakeBin(home, "herdr", `echo "herdr $*" >> "${home}/calls.log"
 case "$1 $2" in
   "agent list") [ -f "${home}/list-slow" ] && sleep 3; cat "${home}/agents.json";;
@@ -78,13 +66,10 @@ esac`);
   return { home, env, hub, cos, calls, inbox };
 };
 
-// Start `afk hub --port=<free>` and resolve once it says where it listens.
 const startHub = async (m, extraEnv = {}, port) => {
   port ??= await freePort();
-  // Its own process group: `afk` runs scripts/hub.mjs as a child, and stopping
-  // only the parent would leave the server holding the port and the pipes.
   const child = spawn(process.execPath, [afk, "hub", `--port=${port}`], { env: { ...m.env, ...extraEnv }, stdio: ["ignore", "pipe", "pipe"], detached: true });
-  const killGroup = (signal) => { try { process.kill(-child.pid, signal); } catch { /* gone */ } };
+  const killGroup = (signal) => { try { process.kill(-child.pid, signal); } catch { return; } };
   let out = "";
   child.stdout.on("data", (chunk) => { out += chunk; });
   child.stderr.on("data", (chunk) => { out += chunk; });
@@ -111,7 +96,6 @@ const startHub = async (m, extraEnv = {}, port) => {
   return { port, base, page, token, stop, crash, post, output: () => out };
 };
 
-// A fake dashboard: answers `/health` the way dashboard-server.mjs does.
 const fakeDashboard = async (health) => {
   const server = createServer((req, res) => {
     if (req.url !== "/health") { res.writeHead(404); res.end(); return; }
@@ -122,7 +106,6 @@ const fakeDashboard = async (health) => {
   return { port: server.address().port, close: () => new Promise((resolve) => server.close(resolve)) };
 };
 
-// A checkout whose .afk/state.json records its dashboard port, as auto.mjs does.
 const checkout = (home, name, state) => {
   const root = join(home, "repos", name);
   mkdirSync(join(root, ".afk"), { recursive: true });
@@ -130,8 +113,6 @@ const checkout = (home, name, state) => {
   return root;
 };
 
-// A store run, as `afk cos start` leaves it, plus whatever events the test
-// wants. Written through the store module, never by hand.
 const storeRun = async (m, { adopted = [], events = [] } = {}) => {
   const { appendEvent, createRun } = await import("./cos/store.mjs");
   const run = createRun({ root: m.env.AFK_COS_ROOT, mode: "day", epics: [], adopted });
@@ -141,17 +122,13 @@ const storeRun = async (m, { adopted = [], events = [] } = {}) => {
 
 test("the hub lists fixture runs from /peers and falls back to a recorded port", async (t) => {
   const m = machine();
-  // Run A answers in the scanned range; run B was started with an explicit
-  // port outside it, so only its state.json knows where its dashboard is.
   const rootA = checkout(m.home, "alpha", { dag: { epic: 226, branch: "feat/226", tasks: [] }, tasks: {} });
   const dashA = await fakeDashboard({ root: rootA, project: "alpha", epic: 226, branch: "feat/226", status: "running", progress: { total: 4, passed: 1 } });
   const dashB = await fakeDashboard({ root: "/elsewhere", project: "beta-live", epic: 301, status: "running", progress: { total: 2, passed: 2 } });
   const rootB = checkout(m.home, "beta", { dag: { epic: 301, branch: "feat/301", tasks: [] }, tasks: {}, dashboard: { port: dashB.port, pid: 1 } });
-  // Run C recorded a port nobody answers on: still listed, marked as such.
   const deadPort = await freePort();
   const rootC = checkout(m.home, "gamma", { dag: { epic: 302, branch: "feat/302", tasks: [] }, tasks: {}, dashboard: { port: deadPort, pid: 1 } });
   t.after(() => Promise.all([dashA.close(), dashB.close()]));
-  // The store knows B and C from a check-in and an adoption.
   await storeRun(m, {
     adopted: [{ epic: "302", root: rootC, port: deadPort }],
     events: [["checkin", { runs: [{ root: rootB, port: dashB.port, epic: "301" }], triggers: [], notified: [] }]],
@@ -167,28 +144,20 @@ test("the hub lists fixture runs from /peers and falls back to a recorded port",
   assert.equal(by("301").status, "running");
   assert.equal(by("302")?.source, "state.json");
   assert.equal(by("302").status, "not answering");
-  // The page links each run's own dashboard.
   for (const port of [dashA.port, dashB.port, deadPort]) assert.match(hub.page, new RegExp(`href="http://127\\.0\\.0\\.1:${port}/?"`));
-  // One dashboard link per run, in its Dashboard field (its tab frames the
-  // dashboard as well); never inside the card's <summary>, where a click on
-  // the link would also toggle the card. Every one opens in a new tab.
   const dashLinks = hub.page.match(/<a [^>]*href="http:\/\/127\.0\.0\.1:\d+\/?"[^>]*>/g) ?? [];
   assert.equal(dashLinks.length, 3, `expected one dashboard link per run, got ${dashLinks.length}`);
   for (const summary of hub.page.match(/<summary data-field="title">[\s\S]*?<\/summary>/g) ?? []) assert.doesNotMatch(summary, /<a /, summary);
   for (const a of dashLinks) assert.match(a, /target="_blank" rel="noopener noreferrer"/, a);
-  // And never writes .afk/.
   for (const root of [rootA, rootB, rootC]) assert.deepEqual(readdirSync(join(root, ".afk")), ["state.json"]);
 });
 
-// A real .afk/state.json records the epic as `{id, title}`, and a dashboard's
-// `/health` passes `state.dag.epic` through as it is. The hub must show the id.
 test("an epic reported as {id, title} renders as its id on both paths, never [object Object]", async (t) => {
   const m = machine();
   const epic = { id: "27", title: "x" };
   const rootA = checkout(m.home, "alpha", { dag: { epic, branch: "feat/27", tasks: [{ id: "33" }] }, tasks: { 33: { lifecycle: "awaiting_acceptance" } } });
   const dashA = await fakeDashboard({ root: rootA, project: "alpha", epic, branch: "feat/27", status: "running", progress: { total: 1, passed: 0 } });
   t.after(() => dashA.close());
-  // The fallback path: a recorded port nobody answers on, epic read from state.json.
   const deadPort = await freePort();
   const rootB = checkout(m.home, "beta", { dag: { epic: { id: "28", title: "y" }, branch: "feat/28", tasks: [] }, tasks: {}, dashboard: { port: deadPort, pid: 1 } });
   await storeRun(m, { adopted: [{ epic: "28", root: rootB, port: deadPort }] });
@@ -201,8 +170,6 @@ test("an epic reported as {id, title} renders as its id on both paths, never [ob
   assert.match(hub.page, /epic #27/);
 });
 
-// #245 item 1: a chief-of-staff question, posted with `afk cos ask`, is a
-// gate-style ask on the hub with no epic running at all.
 const ASK_MERGE = [
   "ask", "--id=merge-who", "--title=Who merges #583?", "--why=The closeout needs one owner",
   "--option=owner|The owner merges|You merge after review", "--option=cos|Chief of staff merges|Only when CI is green",
@@ -227,7 +194,6 @@ test("#245: a question posted with afk cos ask renders on the hub with no epic r
   assert.match(block, /<input type="radio" name="cos-merge-who" value="cos">/);
   assert.match(block, /<span class="opt-label">The owner merges<\/span><small>recommended<\/small><small>You merge after review<\/small>/);
   assert.match(block, /Only when CI is green/);
-  // A pre-checked recommendation is not an answer: The owner has not chosen yet.
   assert.match(block, /<legend>Chief of staff asks · merge-who · <span class="ask-st">to answer<\/span><\/legend>/);
 });
 
@@ -253,7 +219,6 @@ test("#245: a question answered by a sent response is no longer open on reload; 
   const hub = await startHub(m);
   t.after(hub.stop);
   assert.ok(askBlock(hub.page, "merge-who") && askBlock(hub.page, "advisor"), "both open before the answer");
-  // The Markdown page.js builds on Respond: one line per ask, its answer below.
   const markdown = "# Re: afk hub\n\n## Decisions\n1. [ask:cos:merge-who] Who merges #583?\n   → **The owner merges**\n2. [ask:cos:advisor] Run the advisor trial?  _(not answered)_\n   → **no answer**\n";
   const sent = await hub.post("/respond", { target: "cos", verdict: null, markdown });
   assert.equal(sent.status, 200);
@@ -262,9 +227,6 @@ test("#245: a question answered by a sent response is no longer open on reload; 
   assert.ok(askBlock(reloaded, "advisor"), "an unanswered question disappeared");
 });
 
-// #245 item 2: the plan page's read-only sections, from the open run's store.
-// Each event is stamped at a fixed UTC time; the hub runs in Asia/Kolkata
-// (UTC+05:30, no DST) so local time is provably not UTC.
 const seedPlan = async (m) => {
   const { appendEvent, createRun } = await import("./cos/store.mjs");
   const run = createRun({ root: m.env.AFK_COS_ROOT, mode: "overnight", epics: ["583"] });
@@ -302,7 +264,6 @@ test("#245 item 2: with an open run, the check-in, Decided, Night log and Proces
   assert.match(checkin, /data-field="checkin-runs"><dt>Runs counted<\/dt><dd>2<\/dd>/);
   assert.match(checkin, /data-field="checkin-gate-lock"><dt>Gate lock<\/dt><dd>held by pid 4242<\/dd>/);
   assert.match(checkin, /data-field="checkin-deploys-left"><dt>Deploys left<\/dt><dd>0<\/dd>/);
-  // The same words as Needs you: "#583 stalled: no runner progress".
   assert.match(checkin, /data-field="checkin-flag:stall:583">#583 stalled: no runner progress \(notified\)<\/li>/);
   assert.match(checkin, /data-field="checkin-flag:gate:1232:7">#1232 task 7 gate open: waiting for you to accept<\/li>/);
 
@@ -345,7 +306,6 @@ test("#245 item 2: event times render in the machine's local time, the UTC stamp
   await seedPlan(m);
   const hub = await startHub(m, KOLKATA);
   t.after(hub.stop);
-  // 20:30 UTC on the 13th is 02:00 on the 14th in Kolkata.
   assert.match(section(hub.page, "checkin"), /<time datetime="2026-10-13T20:30:00.000Z">2026-10-14 02:00<\/time>/);
   assert.match(section(hub.page, "decided"), /<time datetime="2026-10-13T19:05:00.000Z">2026-10-14 00:35<\/time>/);
   assert.match(section(hub.page, "night-log"), /<time datetime="2026-10-13T19:25:00.000Z">2026-10-14 00:55<\/time>/);
@@ -356,9 +316,6 @@ test("#245 item 2: event times render in the machine's local time, the UTC stamp
   console.log(`--- rendered sections (TZ=Asia/Kolkata) ---\n${["checkin", "decided", "night-log", "processes"].map((key) => text(section(hub.page, key))).join("\n")}`);
 });
 
-// The hub demo (2026-10-14): Recent events printed the raw kind
-// (`owner_intervention`) and both Recent events and Sent from the hub printed
-// raw UTC ISO stamps, beside sections in local `YYYY-MM-DD HH:MM`.
 const byHeading = (page, heading) => page.match(new RegExp(`<h2>${heading}</h2>[\\s\\S]*?</section>`))?.[0] ?? null;
 
 test("Recent events and Sent from the hub use the local time format and the kind labels the other sections use", async (t) => {
@@ -379,8 +336,6 @@ test("Recent events and Sent from the hub use the local time format and the kind
   console.log(`--- Recent events (TZ=Asia/Kolkata) ---\n${text(recent).slice(0, 300)}\n--- Sent from the hub ---\n${text(sends)}`);
 });
 
-// The hub demo, scenario 5: after `afk cos stop` no run is open, and Decided,
-// Night log, Latest check-in and Recent events all vanished in the morning.
 test("after stop, Decided, Night log, Latest check-in and Recent events show the most recent run, labelled closed", async (t) => {
   const m = machine();
   const { run } = await seedPlan(m);
@@ -399,7 +354,6 @@ test("after stop, Decided, Night log, Latest check-in and Recent events show the
   assert.match(section(hub.page, "decided"), /you can merge #583 if CI is green/);
   assert.match(section(hub.page, "night-log"), /The owner paused harbour#510 by hand/);
   assert.match(section(hub.page, "checkin"), /data-field="checkin-runs"><dt>Runs counted<\/dt><dd>2<\/dd>/);
-  // A closed run's check-in flags are history, not something that needs you now.
   assert.doesNotMatch(section(hub.page, "needs-you"), /stalled/);
 });
 
@@ -412,8 +366,6 @@ test("an open run's sections carry no closed-run label", async (t) => {
   assert.ok(section(hub.page, "events"), "Recent events has no anchor");
 });
 
-// The hub demo, scenario 3: riverbend's Orchestrator died on a fatal and the
-// card said only "stale"; a dashboard not answering wore stale's orange dot.
 test("a run card shows why its Orchestrator died, and not answering has its own dot colour", async (t) => {
   const m = machine();
   const gone = spawnSync("true").pid;
@@ -447,11 +399,8 @@ test("a check-in's not_answering flag reads as words in the check-in and in Need
   assert.match(section(hub.page, "events"), /triggers: not answering #1232;/);
 });
 
-// cos-night-2026-10-13: after `afk cos stop` the hub showed "No chief-of-staff
-// run is open" and the morning report was only in chat.
 const unescape = (s) => s.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 const prompts = (html) => Object.fromEntries([...html.matchAll(/<details class="claim report-card"[^>]*data-field="report:([^"]+)"[\s\S]*?data-prompt="([^"]*)"/g)].map(([, key, prompt]) => [key, unescape(prompt)]));
-// atlas's clone is named atlas-workspace; only its origin remote says atlas.
 const ATLAS_ROOT = join(mkdtempSync(join(tmpdir(), "afk-hub-atlas-")), "epic", "1232", "atlas-workspace");
 mkdirSync(ATLAS_ROOT, { recursive: true });
 spawnSync("git", ["init", "-q", ATLAS_ROOT]);
@@ -490,7 +439,6 @@ test("morning report: after stop the hub shows the latest run's report.md, a sum
   assert.equal(m.cos("report", `--file=${md}`, "--append").status, 0);
   writeFileSync(md, "stopped: still alive 0\n");
   assert.equal(m.cos("report", `--file=${md}`, "--append").status, 0);
-  // A newer run with no report does not hide the night's.
   const later = createRun({ root: m.env.AFK_COS_ROOT, mode: "day", env: { AFK_COS_NOW: "2099-01-01T00:00:00Z" } });
   const hub = await startHub(m);
   t.after(hub.stop);
@@ -499,7 +447,6 @@ test("morning report: after stop the hub shows the latest run's report.md, a sum
   assert.ok(sec, `no report section:\n${hub.page}`);
   assert.match(sec, /<h2>Morning report<\/h2>/);
   assert.ok(sec.includes(night.id) && !sec.includes(later.id), "the report is the night's run");
-  // The first addendum only repeats an epic section, so the summary shows only the second.
   const stamps = [...readFileSync(report, "utf8").matchAll(/## Addendum (\S+)/g)].map((match) => match[1]);
   assert.equal(stamps.length, 2);
   assert.ok(sec.includes(`<pre class="r-md report-md" data-field="report-summary">Night of 2026-10-13: both epics parked at their gates.\n\n## Addendum ${stamps[1]}\n\nstopped: still alive 0</pre>`), sec);
@@ -540,21 +487,16 @@ test("needs you: an Orchestrator's open ask is a card the owner answers in words
   assert.match(card, /data-from="orch-583"/);
   assert.match(card, /<legend>orch-583 asks the chief of staff · waiting 32 min · <span class="ask-st">to answer<\/span><\/legend>/);
   assert.match(card, /<p class="ask-q">Retry lane 3 a third time\?<\/p>/);
-  // No options: the answer is the owner's own words.
   assert.match(card, /<textarea [^>]*name="answer-retry-583"/);
   assert.doesNotMatch(card, /type="radio"/);
-  // The internal id stays in attributes, never in the visible text.
   assert.doesNotMatch(text(needs), /retry-583/);
   assert.doesNotMatch(needs, /waits on the chief of staff/);
   assert.doesNotMatch(needs, /Nothing waits for you/);
   assert.match(hub.page, /<h1>0 runs <span class="h1-sub">· 1 needs you<\/span><\/h1>/);
 
-  // An answer sent straight to the Orchestrator never reaches the chief of
-  // staff's queue, so it does not mark the card queued.
   const markdown = "# Re: afk hub\n\n## Decisions\n1. [ask:cos:retry-583] Retry lane 3 a third time?\n   → the owner's words for orch-583, relay verbatim:\n     > No. Park lane 3.\n";
   assert.equal((await hub.post("/respond", { target: "orch-583", verdict: null, markdown })).status, 200);
   assert.match(askBlock(await (await fetch(`${hub.base}/`)).text(), "retry-583"), /<span class="ask-st">to answer<\/span>/);
-  // The Markdown page.js builds on Respond for a free-text ask, sent to cos.
   const markdownToCos = "# Re: afk hub\n\n## Decisions\n1. [ask:cos:retry-583] Retry lane 3 a third time?\n   → the owner's words for orch-583, relay verbatim:\n     > No. Park lane 3.\n";
   const sent = await hub.post("/respond", { target: "cos", verdict: null, markdown: markdownToCos });
   assert.equal(sent.status, 200);
@@ -580,8 +522,6 @@ test("a posted comment is in the store before the HTTP response returns", async 
   const pending = hub.post("/comment", { target: "orch-226", anchor: { run: "alpha#226", field: "status" }, text: "hold the merge" });
   let settled = false;
   pending.then(() => { settled = true; }, () => { settled = true; });
-  // The relay is held inside `herdr agent prompt`: the response cannot have
-  // returned, and the comment must already be stored.
   const deadline = Date.now() + 10_000;
   while (!/agent prompt orch-226/.test(m.calls()) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 25));
   assert.match(m.calls(), /agent prompt orch-226/);
@@ -620,16 +560,12 @@ test("a warm target is delivered, a failed relay and a cold or absent target are
   const absent = await send("cos", "nobody home");
   assert.deepEqual(absent.steps, ["stored", "queued"]);
   assert.equal(absent.ageMin, null);
-  // The store logs delivered only for the relay that succeeded.
   const statusOf = (id) => m.inbox().filter((event) => event.id === id).map((event) => event.status);
   assert.deepEqual(statusOf(warm.id), ["stored", "delivered"]);
   assert.deepEqual(statusOf(failed.id), ["stored", "queued"]);
   assert.deepEqual(statusOf(cold.id), ["stored", "queued"]);
-  // A respond is stored and relayed the same way.
   const respond = await (await hub.post("/respond", { target: "orch-300", verdict: null, markdown: "# Re: afk hub\n" })).json();
   assert.deepEqual(respond.steps, ["stored", "queued"]);
-  // The cold target's queue returns each item once; after an ack, never again.
-  // Reading the queue is not an acknowledgement: it survives a dead reader.
   const first = m.hub("queue", "orch-300");
   assert.equal(first.status, 0, first.stdout + first.stderr);
   const copies = (out, id) => out.split(`id: ${id}`).length - 1;
@@ -644,7 +580,6 @@ test("a warm target is delivered, a failed relay and a cold or absent target are
   const after = m.hub("queue", "orch-300");
   assert.doesNotMatch(after.stdout, new RegExp(cold.id));
   assert.match(after.stdout, /nothing queued for orch-300/);
-  // The other queues are untouched.
   assert.match(m.hub("queue", "cos").stdout, new RegExp(absent.id));
   assert.match(m.hub("queue", "orch-301").stdout, new RegExp(failed.id));
   assert.doesNotMatch(m.hub("queue", "orch-226").stdout, new RegExp(warm.id), "a delivered comment is not queued");
@@ -683,8 +618,6 @@ test("hub install writes and loads a launchd agent that serves on 4099; uninstal
   assert.match(m.calls(), /launchctl bootout gui\/\d+\/com\.afk-claude\.hub/);
 });
 
-// --- Fix pass (#236 review) ---
-
 const waitFor = async (check, ms = 10_000) => {
   const deadline = Date.now() + ms;
   while (!check()) {
@@ -704,26 +637,22 @@ test("H1: a comment stranded at `stored` by a hub killed mid-relay is queued, on
   await hub.crash();
   const [stranded] = m.inbox();
   assert.deepEqual(m.inbox().map((e) => e.status), ["stored"], "the hub died with the item unresolved");
-  // Read later (past the relay timeout), with no hub running: queued, once.
   const later = new Date(Date.now() + 10 * 60_000).toISOString();
   const old = spawnSync(process.execPath, [afk, "hub", "queue", "orch-226"], { env: { ...m.env, AFK_COS_NOW: later }, encoding: "utf8" });
   assert.equal(old.stdout.split(`id: ${stranded.id}`).length - 1, 1, old.stdout);
   assert.match(old.stdout, /may already have arrived/);
-  // Read now, before that age: a restarted hub resolves it at once.
   assert.doesNotMatch(m.hub("queue", "orch-226").stdout, new RegExp(stranded.id), "a fresh stored item is still in flight");
   const again = await startHub(m);
   t.after(again.stop);
   const now = m.hub("queue", "orch-226");
   assert.equal(now.stdout.split(`id: ${stranded.id}`).length - 1, 1, now.stdout);
   assert.deepEqual(m.inbox().filter((e) => e.id === stranded.id).map((e) => e.status), ["stored", "queued"]);
-  // A second restart does not queue it twice.
   await again.stop();
   const third = await startHub(m);
   t.after(third.stop);
   assert.deepEqual(m.inbox().filter((e) => e.id === stranded.id).map((e) => e.status), ["stored", "queued"]);
 });
 
-// GET with an arbitrary Host header: fetch() will not send one, so use http.get.
 const getWithHost = async (port, path, host) => {
   const { get } = await import("node:http");
   return new Promise((resolve, reject) => {
@@ -757,8 +686,6 @@ test("H3: a relay that times out has its whole process group killed, is queued w
   assert.deepEqual(body.steps, ["stored", "queued"]);
   const queued = m.inbox().find((e) => e.id === body.id && e.status === "queued");
   assert.match(queued?.reason ?? "", /timed out.*may already have arrived/);
-  // The held `herdr agent prompt` was killed with its parent: releasing the
-  // hold now must never let the prompt land.
   const { rmSync } = await import("node:fs");
   rmSync(hold);
   await new Promise((resolve) => setTimeout(resolve, 500));
@@ -785,8 +712,6 @@ test("H4: with a dashboard running and the hub down, the hub still binds its por
   const m = machine();
   const root = mkdtempSync(join(tmpdir(), "afk-hub-dash-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  // A private hub port, never the real 4099: the dashboard reads AFK_HUB_PORT
-  // and the hub gets the same number through --port.
   const hubPort = await freePort();
   const dashPort = await freePort();
   const dash = spawn(process.execPath, [fileURLToPath(new URL("./dashboard-server.mjs", import.meta.url))], {
@@ -803,29 +728,20 @@ test("H4: with a dashboard running and the hub down, the hub still binds its por
     assert.ok(Date.now() < deadline, "the dashboard never came up");
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
-  // Long enough for several of the dashboard's 300 ms hub-claim retries.
   await new Promise((resolve) => setTimeout(resolve, 1000));
 
   const hub = await startHub(m, {}, hubPort);
   t.after(hub.stop);
   assert.equal(hub.port, hubPort);
-  // Every address the printed `localhost` URL can resolve to must reach the
-  // hub, not a dashboard: on macOS a dashboard bound to `::` and the hub on
-  // 127.0.0.1 can both listen, and `localhost` then opens the old page.
   for (const host of ["127.0.0.1", "[::1]"]) {
     const answer = await health(`http://${host}:${hubPort}/health`);
     assert.ok(!answer?.root, `a dashboard (${answer?.root}) answers on the hub port at ${host}`);
   }
 });
 
-// The run card for one run id, as rendered on the Overview.
 const runCard = (page, id) => page.match(new RegExp(`<details class="claim" data-l="1" data-run="${id}"[\\s\\S]*?</details>`))?.[0] ?? null;
-// One tab panel by the run id it shows.
 const panel = (page, id) => page.match(new RegExp(`<section class="tab-panel[^"]*"[^>]*data-tab="${id}"[\\s\\S]*?</section><!-- /tab -->`))?.[0] ?? null;
 
-// #277: a run whose dashboard failed to start carries on without one. Its
-// state.json records no port, only `dashboardSkipped`; the hub still lists it,
-// with no dashboard link and no frame. A checkout with neither stays unlisted.
 test("the hub lists a run carrying on without a dashboard, with no dashboard link", async (t) => {
   const m = machine();
   const rootD = checkout(m.home, "delta", {
@@ -852,9 +768,6 @@ test("the hub lists a run carrying on without a dashboard, with no dashboard lin
   assert.match(runCard(hub.page, "delta#303") ?? "", /data-field="dashboard"[\s\S]*none/);
 });
 
-// #279: a run whose dashboard failed is no peer, and in a checkout no chief of
-// staff has seen the store does not know it either. `runAuto` records its root
-// in the machine-wide no-dashboard record; the hub lists it from there.
 test("the hub lists a no-dashboard run from the machine's record, in a checkout the store has never seen", async (t) => {
   const m = machine();
   const root = checkout(m.home, "zeta", {
@@ -875,7 +788,6 @@ test("the hub lists a no-dashboard run from the machine's record, in a checkout 
 
 test("the hub does not list a recorded root whose run no longer says dashboardSkipped", async (t) => {
   const m = machine();
-  // Killed hard, or cleared by an exit whose record write failed: the state decides.
   const root = checkout(m.home, "eta", { dag: { epic: 306, branch: "feat/306", tasks: [] }, tasks: {}, dashboard: null });
   recordNoDashboard(root, m.env);
   const hub = await startHub(m, { AFK_HUB_PEER_PORTS: "" });
@@ -905,11 +817,9 @@ test("#243: the hub shows Overview plus one tab per run, each run's tab frames i
   const strip = hub.page.match(/<nav class="hub-tabs" role="tablist"[\s\S]*?<\/nav>/)?.[0];
   assert.ok(strip, "no tab strip on the hub page");
   const tabs = [...strip.matchAll(/<button [^>]*role="tab"[^>]*data-tab="([^"]+)"/g)].map((match) => match[1]);
-  // Overview first, then one tab per run in /runs.json order, then the two machine-wide tabs.
   assert.deepEqual(tabs, ["overview", ...runs.map((run) => run.id), "spending", "lanes"]);
   assert.match(strip, /<button [^>]*data-tab="overview"[^>]*aria-selected="true"/);
 
-  // The Overview is today's page: the Runs section is in it.
   assert.match(panel(hub.page, "overview") ?? "", /<h2>Runs<\/h2>/);
 
   for (const [id, port] of [["alpha#226", dashA.port], ["beta#301", dashB.port]]) {
@@ -926,14 +836,11 @@ test("#243: the hub shows Overview plus one tab per run, each run's tab frames i
 
 test("#244: a run card's progress bar has the dashboard's four coloured sections on both run paths, and the plain bar when a dashboard sends no counts", async (t) => {
   const m = machine();
-  // 6 tasks: 1 done, 1 active, 1 review + 1 gate, 1 failed, 1 waiting.
   const counts = { done: 1, active: 1, review: 1, gate: 1, failed: 1, stale: 0, waiting: 1 };
   const rootA = checkout(m.home, "alpha", { dag: { epic: 226, branch: "feat/226", tasks: [] }, tasks: {} });
   const dashA = await fakeDashboard({ root: rootA, project: "alpha", epic: 226, status: "running", progress: { total: 6, passed: 1 }, counts });
-  // B answers only on the port its state.json records: the fallback path.
   const dashB = await fakeDashboard({ root: "/elsewhere", project: "beta", epic: 301, status: "running", progress: { total: 6, passed: 1 }, counts });
   const rootB = checkout(m.home, "beta", { dag: { epic: 301, branch: "feat/301", tasks: [] }, tasks: {}, dashboard: { port: dashB.port, pid: 1 } });
-  // C is a dashboard running older code: no counts.
   const rootC = checkout(m.home, "gamma", { dag: { epic: 302, tasks: [] }, tasks: {} });
   const dashC = await fakeDashboard({ root: rootC, project: "gamma", epic: 302, status: "running", progress: { total: 4, passed: 3 } });
   t.after(() => Promise.all([dashA.close(), dashB.close(), dashC.close()]));
@@ -947,11 +854,9 @@ test("#244: a run card's progress bar has the dashboard's four coloured sections
     const card = runCard(hub.page, id);
     assert.ok(card, `no run card for ${id}`);
     const segs = [...card.matchAll(/<span class="seg seg-(\w+)" style="width:([\d.]+)%"><\/span>/g)].map((match) => [match[1], Number(match[2])]);
-    // Review and gate share one section, as on the dashboard.
     assert.deepEqual(segs, [["done", 16.67], ["active", 16.67], ["review", 33.33], ["failed", 16.67]], `${id}: ${card}`);
     assert.doesNotMatch(card, /<progress/);
   }
-  // The dashboard's colours, one per section.
   for (const [cls, token] of [["done", "success"], ["active", "accent"], ["review", "warn"], ["failed", "danger"]]) {
     assert.match(hub.page, new RegExp(`\\.seg-${cls} \\{ background: var\\(--${token}\\); \\}`));
   }
@@ -976,9 +881,6 @@ test("the hub serves the coduo.co favicon as image/png and the page head links i
   assert.deepEqual(Buffer.from(await res.arrayBuffer()), source);
 });
 
-// Design pass (better-interface review, design/hub-better-interface): the page
-// rendered straight from a view, so each finding's markup is pinned without a
-// live store. One run per state the page draws.
 const designView = (over = {}) => ({
   cos: { id: "night-1", meta: { mode: "night" } },
   closedRun: null,
@@ -995,8 +897,6 @@ const designView = (over = {}) => ({
 });
 const renderDesign = async (over) => (await import("./hub/page.mjs")).renderPage(designView(over), { token: "t" });
 
-// #273: a run parked at a `gate: after` task has exited, so it has no
-// dashboard, but it did not fail to start one: its card and tab say it waits.
 test("a run parked at a gate says it waits for you, not that its dashboard did not start", async () => {
   const parked = { id: "kappa#273", project: "kappa", epic: "273", status: "waits for you", port: null, dashboard: null, source: "state.json", root: "/r/kappa", branch: "feat/273", progress: null, counts: null, gates: ["5"], pr: null, deploy: null, fatal: null };
   const skipped = { ...parked, id: "delta#303", project: "delta", epic: "303", status: "no dashboard", root: "/r/delta", gates: [] };
@@ -1016,15 +916,11 @@ test("a run parked at a gate says it waits for you, not that its dashboard did n
 test("design: a run's state is never carried by colour alone (tab word, ask state word, progress in words)", async () => {
   const page = await renderDesign();
   const tab = (id) => page.match(new RegExp(`<button [^>]*role="tab"[^>]*data-tab="${id}"[^>]*>[\\s\\S]*?</button>`))?.[0] ?? "";
-  // The tab names the state in words when it is not plain running; the dot only repeats it.
   assert.match(text(tab("gamma#302")), /gamma #302 not answering/, tab("gamma#302"));
   assert.doesNotMatch(text(tab("alpha#226")), /running/, tab("alpha#226"));
   assert.match(tab("gamma#302"), /<span class="dot st-not-answering" aria-hidden="true"><\/span>/);
-  // Each decision says in its legend whether it still needs an answer.
   assert.match(page, /<legend>Needs you · alpha#226 · <span class="ask-st">to answer<\/span><\/legend>/);
-  // deploy-batch has a recommended option, pre-checked; that is not the owner's answer.
   assert.match(page, /<legend>Chief of staff asks · deploy-batch · <span class="ask-st">to answer<\/span><\/legend>/);
-  // The bar's sections are written out under it; the bar itself is decoration.
   const card = runCard(page, "alpha#226");
   assert.match(card, /<span class="pbar" aria-hidden="true">/, card);
   assert.match(card, /<small class="pbar-key">1 passed, 1 building, 2 in review or waiting for you, 1 failed or stale<\/small>/, card);
@@ -1053,22 +949,16 @@ test("design: Needs you does not say nothing waits while it lists problems", asy
 test("design: text and focus rings reach their contrast, sticky bars never hide focus, tabs wrap instead of scrolling hidden", () => {
   const css = readFileSync(fileURLToPath(new URL("./hub/page.css", import.meta.url)), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
   const rule = (selector) => [...css.matchAll(/([^{}]+)\{([^}]*)\}/g)].find(([, sel]) => sel.split(",").map((s) => s.trim()).includes(selector))?.[2] ?? "";
-  // --faint (#8d969e) is 2.95:1 on the page and 60% ink 4.48:1: both under 4.5:1.
   assert.match(rule(".hub-tabs .epic"), /color: var\(--muted\)/);
   assert.match(rule(".hub-sec > h2"), /color: var\(--muted\)/);
-  // The risk text on its 10% tint was 3.97:1; on the plain surface it is 4.75:1.
   assert.doesNotMatch(rule("button.danger"), /background: color-mix/);
-  // A 30% halo is under 3:1; buttons keep the page's 2px focus ring.
   assert.equal(rule("button:focus-visible"), "", "button:focus-visible overrides the page focus ring");
-  // A text box filled #f4f4f4 on white with a transparent edge is 1.1:1; its edge needs 3:1.
   assert.match(rule(".ve-pop textarea"), /border: 1px solid var\(--muted\)/);
   assert.match(rule("html"), /scroll-padding-block: /);
   assert.match(rule(".hub-tabs"), /flex-wrap: wrap/);
   assert.doesNotMatch(rule(".hub-tabs"), /scrollbar-width: none|overflow-x/);
 });
 
-// A transcripts root with one builder lane in it, the shape lanes.test.mjs and
-// usage.test.mjs read: enough for /lanes and /usage to show real rows.
 const transcriptsFixture = (home) => {
   const root = join(home, "transcripts");
   const folder = join(root, "-Users-x--afk-claude-epics-Users-x-code-projects-atlas-workspace-841-atlas-workspace");
@@ -1126,10 +1016,6 @@ test("design: the tab bar sits on the --fill grey, the two machine tabs are pinn
   assert.match(rule(".hub-tabs .pin-first"), /margin-left: auto/);
 });
 
-// ---- The hub artifact (#274): snapshot, page, threads -------------------
-
-// A fixture transcripts folder: `lanes` builder lanes of epic 841, each with
-// `turns` assistant messages of 10 input and 100 output tokens, written now.
 const laneTranscriptsFixture = (home, { lanes = 2, turns = 3 } = {}) => {
   const root = join(home, "transcripts");
   const folder = join(root, "-Users-x--afk-claude-epics-Users-x-code-projects-atlas-workspace-841-atlas-workspace");
@@ -1177,7 +1063,6 @@ test("#274: afk hub snapshot writes the document, 50 night-log entries, usage an
   assert.equal(doc.nightLog.at(-1).text, "night note 11");
   assert.deepEqual(doc.runs.map((run) => [run.project, run.epic, run.status]), [["riverbend", "9", "no dashboard"]]);
   assert.deepEqual(doc.gates, [{ project: "riverbend", epic: "9", task: "3" }]);
-  // 2 lanes x 3 messages of 10 input and 100 output tokens.
   assert.equal(doc.usage.total.messages, 6);
   assert.equal(doc.usage.total.input, 60);
   assert.equal(doc.usage.total.output, 600);
@@ -1188,20 +1073,14 @@ test("#274: afk hub snapshot writes the document, 50 night-log entries, usage an
   assert.equal(doc.lanes.total.edited, 2);
   assert.deepEqual(doc.lanes.byProject.map((row) => [row.key, row.lanes]), [["atlas-workspace", 2]]);
   assert.deepEqual(doc.lanes.byRole.map((row) => [row.key, row.lanes]), [["builder", 2]]);
-  // Summaries only: no per-lane or per-transcript rows.
   assert.deepEqual(Object.keys(doc.lanes), ["window", "days", "total", "byProject", "byRole"]);
   assert.deepEqual(Object.keys(doc.usage), ["window", "budgetUsd", "spentUsd", "remainingUsd", "budgetShare", "total", "byProject", "byRole"]);
-  // The usage parse is cached on disk for the next check-in.
   assert.ok(existsSync(env.AFK_USAGE_CACHE));
   const again = spawnSync(process.execPath, [afk, "hub", "snapshot", "--out", out], { env, encoding: "utf8" });
   assert.equal(again.status, 0, again.stdout + again.stderr);
   assert.equal(JSON.parse(readFileSync(out, "utf8")).usage.total.messages, 6, "a warm cache gives the same totals");
 });
 
-// #273: a runner parked at a `gate: after` task has exited, so #277 cleared
-// its `dashboard` and it records no `dashboardSkipped`. The gate still waits
-// for the owner: the run is listed, and the snapshot carries the gate card.
-// An exited run with nothing awaiting acceptance stays unlisted.
 test("#273: an exited run parked at a gate is listed with that gate, on listRuns and in the snapshot", async () => {
   const m = machine();
   const parked = checkout(m.home, "afk-claude", {
@@ -1214,8 +1093,6 @@ test("#273: an exited run parked at a gate is listed with that gate, on listRuns
     tasks: { 281: { lifecycle: "passed" } },
     dashboard: null,
   });
-  // Parked at a `gate: before`: the gated task is pending and its dependency
-  // passed, which the check-in's `openGates` counts as an open gate.
   const before = checkout(m.home, "before", {
     dag: { epic: "290", branch: "feat/290", tasks: [{ id: "291" }, { id: "292", humanGated: true, dependsOn: ["291"] }] },
     tasks: { 291: { lifecycle: "passed" } },
@@ -1237,9 +1114,6 @@ test("#273: an exited run parked at a gate is listed with that gate, on listRuns
   assert.deepEqual(doc.gates, [{ project: "afk-claude", epic: "273", task: "275" }, { project: "before", epic: "290", task: "292" }]);
 });
 
-// The store keeps every chief of staff run, so an older run's adopted epic
-// parked at a gate is still listed. The snapshot is the open run's: only its
-// `epics`, its `adopted` roots and the epics its plan names.
 test("the snapshot holds only the open chief of staff run's epics, adopted roots and planned epics", async () => {
   const m = machine();
   const gated = (name, epic) => checkout(m.home, name, {
@@ -1285,7 +1159,6 @@ test("#274: an exited run closed under 24 h ago reaches the snapshot with closed
   const doc = JSON.parse(readFileSync(out, "utf8"));
   const recentClose = JSON.parse(readFileSync(join(recent, ".afk", "state.json"), "utf8")).epicClose.closedAt;
   assert.deepEqual(doc.runs.map((run) => [run.project, run.epic, run.status, run.closedAt]), [["recent", "9", "closed", recentClose]]);
-  // The local hub page draws it closed, not as a dashboard that did not start.
   const { renderPage, hubView } = await import("./hub/page.mjs");
   const html = renderPage(await hubView(env), { token: "t" });
   assert.match(html, /none — the run closed/);
@@ -1331,7 +1204,6 @@ test("#274: a snapshot over 256 KB drops its oldest night-log entries until it f
   assert.match(r.stderr, new RegExp(`dropped the ${50 - doc.nightLog.length} oldest night-log entries`));
 });
 
-// A snapshot as `afk hub snapshot` writes it, for the page and the router.
 const fixtureSnapshot = () => {
   const at = "2026-10-19T14:30:00.000Z";
   const hoursBefore = (h) => new Date(Date.parse(at) - h * 3_600_000).toISOString();
@@ -1384,7 +1256,6 @@ test("#273: a snapshot with a report draws a Report tab after Night log and a re
   const bare = drawSnapshot(snapshot, { now, state: { tab: "report" } });
   assert.doesNotMatch(bare, /data-tab="report"|data-panel="report"|id="report"/);
   assert.ok(!cardIds(snapshot).includes("report"));
-  // A saved Report tab with no report falls back to Hub.
   assert.match(bare, /<div data-panel="hub" class="sec" id="panel-hub">/);
 });
 
@@ -1393,7 +1264,6 @@ test("#274: afk hub artifact --out writes a self-contained page that reads the n
   const out = join(m.home, "hub-artifact.html");
   const r = m.hub("artifact", "--out", out);
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  // #273: Respond sends through comments.sendToClaude, which needs the full comments grant.
   assert.ok(r.stdout.includes('Publish it with capabilities {comments: {}, db: {rules: [{path: "snapshots", read: "view", write: "owner"}]}}'), r.stdout);
   const page = readFileSync(out, "utf8");
   assert.match(page, /^<title>AFK Hub<\/title>/);
@@ -1406,8 +1276,6 @@ test("#274: afk hub artifact --out writes a self-contained page that reads the n
   assert.doesNotThrow(() => new Function(script));
 });
 
-// The router's machine: an open run with an Orchestrator's ask and the chief
-// of staff's own, and a relays.log that already carries one thread.
 const threadsMachine = async () => {
   const m = machine();
   await storeRun(m, { events: [
@@ -1528,7 +1396,6 @@ test("#273 threads rule 5: a comment on the usage or lanes card on the hub is fo
 
 test("#274 threads rule 5: a card no longer in the snapshot asks which epic", async () => {
   const { route } = await threadsMachine();
-  // Closed 25 h before the snapshot: no longer drawn, so no longer a card.
   const [action] = route([thread("T11", "#run-quillnote-88")], { snapshot: true });
   assert.equal(action.action, "ask-which-epic");
   assert.match(action.reply, /#run-quillnote-88 is no longer on the hub/);
@@ -1547,9 +1414,6 @@ test("#274: afk hub threads appends one hub-threads.jsonl line per acted-on thre
   for (const row of rows) assert.deepEqual(Object.keys(row), ["threadId", "commentAt", "decidedAt", "action"]);
 });
 
-// ---- The hub artifact redesign (#273, 2026-10-19) -----------------------
-
-// The frozen design's working-state snapshot: three epics, every field drawn.
 const hubFixture = () => JSON.parse(readFileSync(new URL("./hub/fixtures/hub-snapshot.json", import.meta.url), "utf8"));
 const fixtureNow = (s) => Date.parse(s.at) + 2 * 60_000;
 
@@ -1561,12 +1425,10 @@ test("#273: drawSnapshot draws the fixture's three runs as epic cards and as row
     assert.match(html, new RegExp(`<section class="epic" id="run-${run.project}-${run.epic}" data-comment-target>`), run.id);
     assert.match(html, new RegExp(`<b><span class="dot" style="color:var\\(--c\\)"></span>${run.project} #${run.epic}</b><small>${run.activity}</small>`), run.id);
   }
-  // One Gantt bar per planned phase and per logged span.
   const bars = s.runs.reduce((n, run) => n + run.planned.length + run.timeline.length, 0);
   assert.equal((html.match(/class="gx-bar /g) ?? []).length, bars);
   assert.match(html, /<h1 id="title">3 epics running<\/h1>/);
   assert.match(html, /<span class="sub">2 building · 1 at a gate · 8 of 14 tasks passed<\/span>/);
-  // A run whose dashboard did not start is still building (#277).
   const noDashboard = drawSnapshot({ ...s, runs: s.runs.map((run) => (run.epic === "301" ? { ...run, status: "no dashboard" } : run)) }, { now: fixtureNow(s) });
   assert.match(noDashboard, /<span class="sub">2 building · 1 at a gate/);
 });
@@ -1607,15 +1469,11 @@ test("#273: the task DAG puts each task one band below its deepest dependency, a
   const { drawSnapshot, taskDag } = await import("./hub/artifact-draw.mjs");
   const s = hubFixture();
   const html = drawSnapshot(s, { now: fixtureNow(s), state: { open: { "run-riverbend-301": true } } });
-  // A band is 66 px of node and 40 px of gap.
   assert.deepEqual(dagTops(html), { 302: 0, 303: 0, 305: 106, 304: 106, 306: 212, 307: 212, 308: 318 });
   const cycle = taskDag([{ id: "a", title: "A", status: "waiting", after: ["b"] }, { id: "b", title: "B", status: "waiting", after: ["a"] }, { id: "c", title: "C", status: "waiting", after: ["c"] }]);
   assert.deepEqual(dagTops(cycle), { b: 0, c: 0, a: 106 });
 });
 
-// Run the shipped page's script against a stub DOM and a fake db holding `docs`.
-// `comments` stubs the comments API; `get(sel)` is the stub element a selector
-// returns, and each element's and the document's listeners land in `.on`.
 const runArtifactPage = async (docs, { comments = null } = {}) => {
   const vm = await import("node:vm");
   const { artifactPage } = await import("./hub/artifact.mjs");
@@ -1632,7 +1490,6 @@ const runArtifactPage = async (docs, { comments = null } = {}) => {
   return { page, main: get("#hub").innerHTML, get, document };
 };
 
-// Press the element a click handler finds with `closest(sel)`.
 const clickOn = (document, sel) => document.on.click({ target: { closest: (s) => (s === sel ? {} : null) } });
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -1643,7 +1500,6 @@ test("#273: after a Respond is sent, each sent decision card and the Respond pan
   const s = hubFixture();
   const send = async (sendToClaude) => {
     const p = await runArtifactPage([s], { comments: stub(sendToClaude) });
-    // Answer one decision, open Respond, press Send to Claude.
     p.document.on.change({ target: { closest: () => ({ value: "quarantine", closest: () => ({ dataset: { key: "cos:flaky-304" } }) }) } });
     clickOn(p.document, "#dock-respond");
     await settle();
@@ -1681,7 +1537,6 @@ test("#273: with the snapshots collection empty the page says No snapshot yet an
     assert.doesNotMatch(empty.page, new RegExp(word), `shipped in the page: ${word}`);
   }
   assert.doesNotMatch(empty.page, /__FIXTURE__|id="fixture"/);
-  // The same harness with one snapshot draws it, so the empty result is not the harness.
   const full = await runArtifactPage([hubFixture()]);
   assert.match(full.main, /id="run-riverbend-301"/);
 });
@@ -1695,7 +1550,6 @@ test("#273: every card id the router knows is drawn on an element that takes a c
   for (const id of ids) assert.match(html, new RegExp(`<section class="[\\w-]+" id="${id}" data-comment-target[ >]`), id);
 });
 
-// A fake epic checkout: state.json, the Runner's agent-auto.log and its lanes' transcripts.
 const epicFixture = (m, { name, epic, dag, tasks, extra = {}, log }) => {
   const root = checkout(m.home, name, { dag: { epic: { id: epic, title: "x" }, branch: `feat/${epic}`, tasks: dag }, tasks, ...extra });
   writeFileSync(join(root, ".afk", "agent-auto.log"), `${log.map(([ts, said]) => `[${ts}] AUTO: ${said}`).join("\n")}\n`);
@@ -1718,7 +1572,6 @@ const spendTranscripts = (home, rows) => {
 
 test("#273: afk hub snapshot carries each run's timeline, plan, tasks, spend and activity, and the live runs' lane cap", async () => {
   const m = machine();
-  // An hour boundary two hours back, so the 30-minute spend buckets are fixed.
   const t0 = Math.floor(Date.now() / 3_600_000) * 3_600_000 - 2 * 3_600_000;
   const at = (min) => new Date(t0 + min * 60_000).toISOString();
   const live = epicFixture(m, {
@@ -1747,7 +1600,6 @@ test("#273: afk hub snapshot carries each run's timeline, plan, tasks, spend and
   const env = {
     ...snapshotEnv(m),
     AFK_COS_NOW: at(60),
-    // 1M output tokens of Opus 5.5 is $20; the epic-999 message is another epic's.
     AFK_TRANSCRIPTS_ROOT: spendTranscripts(m.home, [
       { project: "riverbend", epic: "301", at: at(10), output: 1_000_000 },
       { project: "riverbend", epic: "301", at: at(40), output: 1_000_000 },
@@ -1789,9 +1641,7 @@ test("#273: a snapshot of a large epic stays under 256 KiB, dropping its oldest 
   const m = machine();
   const t0 = Date.now() - 20 * 3_600_000;
   const at = (min) => new Date(t0 + min * 60_000).toISOString();
-  // Task 99 has built since the start and is still open: it holds a lane now.
   const log = [[at(0), "continuous scheduler started (maxParallel=4)."], [at(0), "builder 99 attempt 1 started"]];
-  // 30 tasks rebuilt 120 times each: 3,600 more spans, about 400 KB of timeline.
   for (let round = 0; round < 120; round += 1) {
     for (let task = 1; task <= 30; task += 1) {
       const start = 1 + round * 10;
@@ -1865,7 +1715,6 @@ test("#273: afk hub threads routes a Respond to the chief of staff, split into q
   assert.deepEqual(action.respond.unanswered, ["cos:migrate-1294"]);
   assert.deepEqual(action.respond.comments, ["the gantt reads well"]);
   assert.deepEqual(m.inbox(), [], "printed, never written to the local inbox");
-  // The rules before routing still hold: a Respond from anyone else is refused.
   const [stranger] = route([thread("R2", "#cos", [{ by: "a viewer (commenter)", at: "2026-10-19T19:20", text: body }])]);
   assert.equal(stranger.action, "refuse");
 });
@@ -1873,8 +1722,6 @@ test("#273: afk hub threads routes a Respond to the chief of staff, split into q
 test("#273: a Respond split keeps the owner's own words on every gate and ask, each on the entry its > lines follow", async () => {
   const { buildDecisions, buildResponse } = await import("./hub/artifact-draw.mjs");
   const { route } = await threadsMachine();
-  // Both fixture asks name a `from`; dropping it gives buildResponse's other
-  // shape, where the owner's words are the only `>` lines.
   const decisions = buildDecisions(hubFixture()).map(({ from, ...d }) => (d.key.startsWith("cos:") ? d : { ...d, from }));
   const body = buildResponse(decisions, {
     answers: {
@@ -1908,9 +1755,6 @@ test("#273: a Respond split keeps the owner's own words on every gate and ask, e
   ]);
 });
 
-// ---- Last pass on #273 (M2, relays.log fail direction) ------------------
-
-// A fresh `afk hub snapshot`'s asks, by id.
 const snapshotAsks = (m) => {
   const out = join(m.home, "fresh-snapshot.json");
   const r = spawnSync(process.execPath, [afk, "hub", "snapshot", "--out", out], { env: m.env, encoding: "utf8" });
@@ -1954,7 +1798,6 @@ test("#273 M2: a plain thread on the chief of staff's own ask card records the o
   const [again] = route([plain]);
   assert.equal(again.action, "reply-only", "already recorded: only the reply is left");
   assert.equal(m.inbox().filter((e) => e.status === "stored").length, 1, "a rerun records nothing new");
-  // An Orchestrator's ask keeps its relay routing, and writes nothing.
   const [orch] = route([thread("T6", "#ask-pick-db")]);
   assert.equal(orch.action, "answer-and-relay");
   assert.equal(m.inbox().filter((e) => e.status === "stored").length, 1);

@@ -4,9 +4,6 @@ import { mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-// Every command now pays for lib.mjs, because every command is argv-checked
-// before it is spawned. `SPEC_VERSION` stays dynamic below: only `version`
-// needs it.
 import { BACKEND_ENV, RUNNER_VERSION, isMainModule, parseArgv, resolveBackend } from "./scripts/lib.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -14,12 +11,7 @@ export const commands = {
   validate: ["epic.mjs", null, ["validate"]],
   preflight: ["preflight.mjs"],
   epic: ["epic.mjs", null, ["epic"]],
-  // The plan reviewer and the ticket reviewer on their own; `plan`/`ticket`
-  // ride in as the first positional, as `wave`'s verbs do.
   review: ["review.mjs"],
-  // `wave` is a verb group, not a command: the sub-verb rides in as the first
-  // positional, so `wave.mjs` owns the `validate`/`run` split and the flag
-  // table below stays one entry.
   wave: ["wave.mjs"],
   start: ["start.mjs"],
   auto: ["auto.mjs"],
@@ -42,8 +34,6 @@ export const commands = {
   supervise: ["supervisor.mjs"],
   heartbeat: ["heartbeat.mjs"],
   notify: ["notify-test.mjs"],
-  // The chief of staff's CLI (#226), with the closeout's `fate` and `land`
-  // and the machine-wide `hub`.
   cos: ["cos.mjs"],
   fate: ["fate.mjs"],
   land: ["land.mjs"],
@@ -51,30 +41,17 @@ export const commands = {
   selftest: ["selftest.mjs", "--test"],
 };
 
-// Verbs of one command that a different script owns.
 const SUBCOMMAND_SCRIPTS = {
   measure: { dashboard: "measure-report.mjs", report: "measure-report.mjs" },
 };
 
-// The flags each subcommand accepts, beside the dispatch table because one
-// enforcement point covers every subcommand and a table per script is how the
-// enforcement rots. Derived from the help text below: a flag here with no help
-// text is a flag no operator can discover, and scripts/argv.test.mjs fails on
-// the drift for the commands it covers. `null` means "forward anything", and
-// exists for `selftest` alone, whose tail is node's own `--test` arguments.
 export const COMMAND_FLAGS = {
   validate: ["repo", "base", "json", "epic-body", "plan-review", "unattended"],
   preflight: ["runtime", "epic", "repo", "cos", "baseline", "base"],
   epic: ["repo", "base", "runtime", "worktree", "instructions", "task", "accept", "force", "delegate", "delegate-condition", "delegate-evidence", "delegated", "waive-user-facing", "epic-body", "unattended"],
   review: ["repo", "base"],
   wave: ["json", "base", "cap"],
-  // `start` forwards its tail to `afk epic` verbatim, so its accepted set is
-  // epic's; anything else would refuse in the child process, after the detach.
   start: ["repo", "base", "runtime", "worktree", "instructions", "task", "accept", "force", "delegate", "delegate-condition", "delegate-evidence", "delegated", "waive-user-facing", "epic-body", "unattended"],
-  // The dev/test entry points. `auto` and `run` take flags the help text
-  // summarises rather than lists (`--instructions=`, `--epic-base=`,
-  // `--refresh-auth`, `--dry-run`): they are read by scripts/auto.mjs and
-  // scripts/run.mjs today, and refusing them here would break working commands.
   auto: ["dag", "base", "task", "runtime", "instructions", "accept", "force", "epic-base", "refresh-auth"],
   run: ["task", "dag", "base", "runtime", "dry-run"],
   status: [],
@@ -102,24 +79,10 @@ export const COMMAND_FLAGS = {
   selftest: null,
 };
 
-// Commands whose `--root=<path>` is handled here: the script runs with that
-// directory as its cwd, so an Orchestrator runs `afk salvage 548 --root=<epic
-// checkout>` bare instead of `cd <epic> && afk ...`. A cd outside its working
-// directories takes the command out of allow-rule matching and to the auto-mode
-// classifier, which refused `afk salvage 548` on 2026-10-12. `afk merge` reads
-// its own --root and is not listed.
 const ROOT_AS_CWD = new Set(["reset", "salvage"]);
 
-// Commands whose tail after `--` is another program's argv (`afk cos run --ttl=5
-// --purpose=x -- sleep 60`): only the part before `--` is checked against the
-// flag table, and the script receives everything.
 const DASHDASH_TAIL = new Set(["cos"]);
 
-// Per-subcommand usage, keyed by `commands` above. `afk verify --help` prints
-// this one section; the manual is ~170 lines and discovering one flag used to
-// cost all of them, which a supervising agent pays for in context every time.
-// A key here with no entry is a subcommand no operator can discover, and
-// scripts/argv.test.mjs fails on it.
 export const HELP_SECTIONS = {
   validate: `  validate <issue>             Check a GitHub epic's \`afk:\` block and print the
                                graph's depth and blast radius. Creates NOTHING:
@@ -711,8 +674,6 @@ Usage:
 
 Commands:`;
 
-// `afk help` stays the whole manual: the index does not stop being useful
-// because the sections became addressable.
 export const fullHelp = () =>
   [
     HELP_BANNER,
@@ -722,32 +683,11 @@ export const fullHelp = () =>
   ].join("\n");
 
 
-// The executables' names, keyed by the backend each one selects. Both are this
-// same file: `afk` is the Claude entry point, `afk-codex.mjs` imports `main`
-// below and passes the other backend. There is one dispatch table, one flag
-// table and one manual, because a copied dispatcher is two that drift.
 const EXECUTABLES = { claude: "afk-claude", codex: "afk-codex" };
 
-/**
- * The dispatcher. The backend is chosen ONCE, by the executable the operator
- * ran — `afk` passes nothing (Claude), `afk-codex` passes "codex" — and rides
- * into every subcommand this spawns in `AFK_BACKEND`, where `resolveBackend`
- * reads it back. That env var is the single source of truth: an omitted
- * `backend` here falls through to it, so a nested `afk.mjs` — a wave's `auto`,
- * say — inherits the parent's choice instead of silently resetting to Claude.
- */
 export const main = async (argv, { backend } = {}) => {
-  // Resolve against AFK_BACKEND when the caller passed nothing, and fail here —
-  // before anything is spawned — on a backend nobody implements.
   const selectedBackend = resolveBackend(backend);
-  // Bare `afk` runs `status`, not `help`: the commonest question about a run is
-  // "what is happening", and the manual is ~170 lines of context that answers
-  // it with something else. `help`, `--help` and `-h` still print the manual.
   const [command = "status", ...args] = argv;
-  // Both versions, always, because they are two clocks and reading one as the other
-  // is the mistake this command exists to prevent: the RUNNER is 2.x, the `afk:`
-  // block schema an epic author types is still version 1. `SPEC_VERSION` is
-  // imported dynamically so no other command pays for epic-spec.mjs.
   if (command === "version" || command === "--version" || command === "-v") {
     const { SPEC_VERSION } = await import("./scripts/epic-spec.mjs");
     console.log(`${EXECUTABLES[selectedBackend]} ${RUNNER_VERSION}`);
@@ -761,9 +701,6 @@ export const main = async (argv, { backend } = {}) => {
   }
 
   const selected = commands[command];
-  // Refusals go to STDOUT, like `afk start`'s: a supervising agent reads stdout,
-  // and a decline it cannot see is a command that failed for no stated reason.
-  // The exit status is unchanged — only the channel moves.
   if (!selected) {
     console.log(
       `Unknown command: ${command}. Run with "help" for available commands.`,
@@ -771,15 +708,8 @@ export const main = async (argv, { backend } = {}) => {
     process.exit(1);
   }
 
-  // `afk <command> --help` prints that command's section and nothing else, and
-  // is answered here rather than by the subcommand script: every script would
-  // otherwise need its own flag, and the ones that have none would print the
-  // manual or nothing. Checked before the flag table, which does not list
-  // `--help` for anybody.
   if (args.includes("--help") || args.includes("-h")) {
     const section = HELP_SECTIONS[command];
-    // A dispatched command with no usage text is undiscoverable. Say so and
-    // exit non-zero rather than printing an empty help that reads as success.
     if (!section) {
       console.log(`afk ${command}: no usage text. Add a HELP_SECTIONS entry in afk.mjs.`);
       process.exit(1);
@@ -788,9 +718,6 @@ export const main = async (argv, { backend } = {}) => {
     process.exit(0);
   }
 
-  // Fail loud on a flag this subcommand does not know, BEFORE anything is
-  // spawned: a typo forwarded verbatim is silently ignored by the script that
-  // receives it, and the run proceeds with the operator's intent dropped.
   const acceptedFlags = COMMAND_FLAGS[command];
   let parsed = null;
   if (acceptedFlags) {
@@ -814,11 +741,7 @@ export const main = async (argv, { backend } = {}) => {
   }
 
   const [defaultScript, mode, prefix = []] = selected;
-  // `afk measure backfill` writes rows (measure.mjs); `dashboard` and `report`
-  // read them back (measure-report.mjs). One verb group, two scripts.
   const script = SUBCOMMAND_SCRIPTS[command]?.[args[0]] ?? defaultScript;
-  // `afk selftest` runs the whole suite: the main harness plus every
-  // scripts/*.test.mjs file, so a new test file is picked up by adding the file.
   const scriptsDir = resolve(here, "scripts");
   const testFiles =
     mode === "--test"
@@ -831,81 +754,29 @@ export const main = async (argv, { backend } = {}) => {
         ]
       : null;
   const nodeArgs = testFiles
-    ? // Cap file-level parallelism at half the cores: 26 of the 39 files spawn
-      // child processes, so at the default (one file per core) the suite over-
-      // subscribes and tests with tight deadlines (herdr 8s, fixer 10s) lose
-      // whichever one is scheduled during a load spike — the #98 flake.
-      ["--test", `--test-concurrency=${Math.max(2, Math.floor(availableParallelism() / 2))}`, ...testFiles, ...args]
+    ? ["--test", `--test-concurrency=${Math.max(2, Math.floor(availableParallelism() / 2))}`, ...testFiles, ...args]
     : [resolve(scriptsDir, script), ...prefix, ...args];
-  // Lane worktrees live outside the repo (see worktree.mjs `worktreeRoot`), so a
-  // test that builds a throwaway repo in $TMPDIR still writes lanes into the real
-  // ~/.afk-claude/worktrees. Removing the temp repo does not remove them, and they
-  // are keyed by a path that will never exist again — thousands of orphans built up
-  // this way. Point the whole suite at one directory the suite itself deletes.
   const suiteWorktrees = testFiles
     ? mkdtempSync(join(tmpdir(), "afk-suite-worktrees-"))
     : null;
-  // The backend travels to the subcommand in the environment: every script
-  // under scripts/ is shared by both executables, and this is the one channel
-  // that reaches them all without a flag on each.
   const env = { ...process.env, [BACKEND_ENV]: selectedBackend };
-  // Unattended lanes have no human to read a "run /compact" hint, and their
-  // transcripts (private-repo code) should not ship to TypeSafe. Disable the
-  // compact-adviser plugin for the runner and every lane it spawns
-  // (worker.mjs inherits this env verbatim). Only defaulted, so an explicit
-  // COMPACT_ADVISER_DISABLE in the launch environment still wins.
   if (env.COMPACT_ADVISER_DISABLE === undefined) env.COMPACT_ADVISER_DISABLE = "1";
   if (suiteWorktrees) {
     env.AFK_WORKTREE_ROOT = suiteWorktrees;
     env.AFK_EPIC_ROOT = join(suiteWorktrees, "epics");
-    // A test that clears both overrides to measure the default layout, or a
-    // child that drops them, falls back to the home's ~/code/worktrees.
-    // worktree.mjs swaps the real home for this one under the test runner.
     env.AFK_TEST_HOME = join(suiteWorktrees, "home");
-    // A test that reaches a launch or close must not append a row to the
-    // runner's real docs/measure (scripts/measure.mjs).
     env.AFK_MEASURE_ROOT = join(suiteWorktrees, "measure");
-    // The plan reviewer's carry-forward store (scripts/plan-review.mjs) lives
-    // under ~/.afk-claude; a test's refusing finding must not reach the real
-    // one, nor carry into another test's review.
     env.AFK_PLAN_REVIEW_STORE = join(suiteWorktrees, "plan-review");
-    // The lane context trim reads the host's plugins, skills and CLAUDE.md
-    // files (scripts/lane-context.mjs). Under the suite that host is an empty
-    // directory, so no assertion depends on what this machine has installed.
     env.AFK_CONTEXT_HOME = join(suiteWorktrees, "context-home");
-    // The machine-wide gate lock (scripts/gate-lock.mjs) lives in the runner's
-    // home. A suite gate must neither wait on a real epic's gate nor hold one up.
     env.AFK_GATE_LOCK_DIR = join(suiteWorktrees, "gate-lock");
-    // Every dashboard a suite test starts warms its lanes view by reading the
-    // Claude transcripts (scripts/usage.mjs) and rewriting the lanes cache
-    // (scripts/lanes.mjs). Not this machine's ~15k transcripts, nor its cache.
-    // The directory need not exist: a missing root scans as empty.
     env.AFK_TRANSCRIPTS_ROOT = join(suiteWorktrees, "transcripts");
     env.AFK_LANES_CACHE = join(suiteWorktrees, "lanes-cache.json");
     env.AFK_USAGE_CACHE = join(suiteWorktrees, "usage-cache.json");
-    // The chief of staff's store (scripts/cos/store.mjs): a suite test must
-    // never open, read or close a real run.
     env.AFK_COS_ROOT = join(suiteWorktrees, "cos");
-    // Nor wait for the host to quiet (#223): the suite's own parallel files are
-    // the load. A test that exercises the wait sets its own threshold.
     env.AFK_QUIET_HOST_LOAD = "off";
-    // Nor count or gate lanes machine-wide: the suite's parallel runners would
-    // count each other's lanes. (AFK_GATE_LOCK_DIR above already keeps the
-    // lanes directory off ~/.afk-claude.)
     env.AFK_MAX_LANES_MACHINE = "off";
-    // The self-test suite asserts BOTH backends explicitly, so it must not be
-    // reconfigured by whichever executable launched it — otherwise
-    // `afk-codex selftest` would fail every Claude command assertion, and the
-    // Claude backend would go untested exactly when it was changed.
     delete env[BACKEND_ENV];
-    // A lane or fixer running the suite carries its own RUNNER_TASK_ID, which
-    // trips auto.mjs's "--accept inside a lane" refusal in every test that
-    // spawns the runner. The suite is not a lane; its children must not be one.
     delete env.RUNNER_TASK_ID;
-    // The tier router (#294) asks Jev about every ticket when this key is set,
-    // so a suite run on a machine that has it would reach the real service
-    // and route every test's lanes. The suite stays offline; a test that
-    // exercises the router passes its own key and a fake transport.
     delete env.TYPESAFE_API_KEY;
   }
   const result = spawnSync(process.execPath, nodeArgs, {

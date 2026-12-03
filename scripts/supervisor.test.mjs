@@ -1,21 +1,3 @@
-// scripts/supervisor.test.mjs — judgment at the events, and none of the loop.
-//
-// **No test in this file reaches a model, `gh`, or `herdr`.** Four layers:
-//
-//   1. the pure functions (evidence, prior, parsing, merge, action rendering)
-//      take plain objects and return values, and touch no process at all;
-//   2. `runSupervisor` takes its agent spawn as an injected `runAgent`, so every
-//      test here supplies its own and the real `claude` is never built into a
-//      command line, let alone executed;
-//   3. the tests that must NOT spawn assert it by handing in a `runAgent` that
-//      fails the test if it is ever called;
-//   4. one end-to-end test puts a fake `claude` on PATH ahead of anything real,
-//      in a throwaway directory, and a `gh` and a `herdr` that exit non-zero, so
-//      any call to either would fail the test loudly rather than reach a network.
-//
-// The two properties most worth holding are the authority split — it proposes
-// `afk` commands and cannot express a lifecycle transition — and the fallback:
-// a supervisor that is down, slow or unauthenticated costs the run nothing.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -52,8 +34,6 @@ import {
   supervisorPrior,
 } from "./supervisor.mjs";
 
-// A worker verification.json for a lane that failed a check after real work.
-// The shape is copied from scripts/worker.mjs, not imagined.
 const VERIFICATION = {
   taskId: "207",
   attempt: 2,
@@ -82,7 +62,6 @@ const laneContext = (over = {}) => ({
 const agentText = (block, prose = "Here is what I think.") =>
   `${prose}\n\n\`\`\`json\n${JSON.stringify(block, null, 2)}\n\`\`\`\n`;
 
-// A stream file in the shape agent-stats.parseStream reads.
 const streamWith = (text) =>
   `${JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text }] } })}\n`
   + `${JSON.stringify({ type: "result", subtype: "success", result: text })}\n`;
@@ -93,14 +72,9 @@ const tempRoot = () => {
   return dir;
 };
 
-// A spawn seam that fails the test if it is ever reached.
 const neverSpawn = () => {
   throw new Error("the supervisor started a session it should not have");
 };
-
-// ---------------------------------------------------------------------------
-// The contract itself
-// ---------------------------------------------------------------------------
 
 test("every event has a classification set and a recommendation set", () => {
   for (const event of SUPERVISOR_EVENTS) {
@@ -110,9 +84,6 @@ test("every event has a classification set and a recommendation set", () => {
 });
 
 test("no recommendation anywhere is a lifecycle transition", () => {
-  // The specification's "does not own": the ready queue, slot accounting,
-  // integration serialization, and the passed/failed transitions. If any of
-  // these words becomes expressible, the split has quietly moved.
   const forbidden = /^(pass|passed|fail|failed|integrate|schedule|start|queue|close)$/;
   for (const list of Object.values(RECOMMENDATIONS)) {
     for (const value of list) assert.doesNotMatch(value, forbidden);
@@ -124,18 +95,12 @@ test("the action allowlist contains no command that moves a task", () => {
     Object.keys(SUPERVISOR_ACTIONS).sort(),
     ["ledger", "reset", "run", "stats", "status"],
   );
-  // `reset` and `run` are the two that touch a task at all, and both are
-  // literally what a human types: `afk reset 207`, `afk run --task=204`.
   assert.deepEqual(SUPERVISOR_ACTIONS.reset({ taskIds: ["207"] }), ["reset", "207"]);
   assert.deepEqual(
     SUPERVISOR_ACTIONS.run({ taskId: "204", dagPath: "/tmp/dag.json" }),
     ["run", "--task=204", "--dag=/tmp/dag.json"],
   );
 });
-
-// ---------------------------------------------------------------------------
-// Evidence
-// ---------------------------------------------------------------------------
 
 test("evidence carries only the first failing check, tail-clipped", () => {
   const evidence = supervisorEvidence("lane_failed", laneContext());
@@ -150,10 +115,6 @@ test("evidence carries only the first failing check, tail-clipped", () => {
   assert.equal(evidence.producedFiles, 2, "a count, not the file list");
 });
 
-// The test above passed for as long as the clip was head-ONLY: a uniform
-// "x".repeat(50_000) fixture cannot tell the two ends apart, and `/more chars/`
-// matches either. So this one marks both ends. A test runner prints the
-// assertion, the diff and the summary LAST; losing the tail loses the finding.
 test("a clipped check output keeps its tail, where the assertion is", () => {
   const output = `FIRST-DIAGNOSTIC\n${"x".repeat(50_000)}\nAssertionError: expected 3 to equal 4`;
   const verification = { ...VERIFICATION, checks: [{ command: "npm test", code: 1, output }] };
@@ -179,10 +140,6 @@ test("a question's evidence is the question and the run snapshot, nothing else",
   assert.equal(evidence.failedCheck, undefined);
 });
 
-// ---------------------------------------------------------------------------
-// The deterministic prior — what the runner concludes before any model runs
-// ---------------------------------------------------------------------------
-
 test("an observed expired login is infra, locked, and halts", () => {
   const prior = supervisorPrior(
     supervisorEvidence("lane_failed", laneContext({ verification: { ...VERIFICATION, authFailure: true } })),
@@ -194,10 +151,6 @@ test("an observed expired login is infra, locked, and halts", () => {
 });
 
 test("a lane that never reached the API gets a locked infra prior", () => {
-  // scheduler.neverReachedApi, imported rather than restated: counters that
-  // exist and are all zero, and nothing written. A builder that spent nothing
-  // and produced nothing never got as far as the ticket, so the ticket cannot
-  // be what failed.
   const prior = supervisorPrior(
     supervisorEvidence(
       "lane_failed",
@@ -220,9 +173,6 @@ test("a lane that never reached the API gets a locked infra prior", () => {
 });
 
 test("the never-reached-API prior outranks the auth-failure prior", () => {
-  // Both conditions hold at once. The order matters because the two reasons are
-  // different halts: an expired login says every later lane dies the same way,
-  // and a dead harness says this one never started. The specific fact wins.
   const prior = supervisorPrior(
     supervisorEvidence(
       "lane_failed",
@@ -242,8 +192,6 @@ test("the never-reached-API prior outranks the auth-failure prior", () => {
 });
 
 test("a cluster of near-instant failures across unrelated tasks is infra, locked", () => {
-  // Exactly the breaker's own reading (scheduler.looksLikeInfra), reused rather
-  // than reimplemented — a second opinion here would be a second source of truth.
   const prior = supervisorPrior(
     supervisorEvidence(
       "lane_failed",
@@ -261,9 +209,6 @@ test("a cluster of near-instant failures across unrelated tasks is infra, locked
 });
 
 test("a usage limit is `quota` and is deliberately NOT locked", () => {
-  // AGENTS.md failure mode 4, the one still OPEN. The runner can see that a
-  // limit was hit; it cannot see whether the reset is in five minutes or six
-  // days, because the provider says so in prose. That sentence is the judgment.
   const prior = supervisorPrior(
     supervisorEvidence(
       "lane_failed",
@@ -301,10 +246,6 @@ test("a failing check is unclear, and the prior says why it cannot be decided", 
 });
 
 test("a check killed at its bound is not diagnosed as a failing one", () => {
-  // #70's criterion. `swift test` exited 124 — read as "a bad ticket, a broken
-  // baseline or a flake" — is the misdiagnosis: the check never returned and
-  // was killed, so the causes are a different set, and 124 is the runner's own
-  // code rather than anything the command reported.
   const timedOut = supervisorEvidence("lane_failed", laneContext({
     verification: {
       ...VERIFICATION,
@@ -324,7 +265,6 @@ test("a check killed at its bound is not diagnosed as a failing one", () => {
     "a timed-out check was still read as a red one",
   );
 
-  // The red check is untouched, and still says nothing about a bound.
   const red = supervisorPrior(supervisorEvidence("lane_failed", laneContext()));
   assert.match(red.why.join(" "), /bad ticket, a broken baseline or a flake/);
 });
@@ -344,10 +284,6 @@ test("`shouldConsult` is the cost gate, and it is overridable in both directions
   assert.equal(shouldConsult(open, "auto"), true);
   assert.equal(shouldConsult(open, "never"), false);
 });
-
-// ---------------------------------------------------------------------------
-// Parsing and merging
-// ---------------------------------------------------------------------------
 
 const parsed = (over = {}) => {
   const evidence = supervisorEvidence("lane_failed", laneContext());
@@ -395,8 +331,6 @@ test("an off-schema value is clamped, not trusted", () => {
 });
 
 test("an invented classification falls back to the runner's reading, not to a constant", () => {
-  // "unclear" is not a legal answer to "how did the epic end", so a constant
-  // fallback would emit a value outside the event's own enum.
   const decision = normalizeDecision(
     { classification: "unclear", recommendation: "retry-clean" },
     "epic_ended",
@@ -476,10 +410,6 @@ test("auth death names the same fix the rest of the runner names", () => {
   assert.match(decision.problems.join(" "), /claude auth login/);
 });
 
-// ---------------------------------------------------------------------------
-// Actions — "the same `afk` commands a human would"
-// ---------------------------------------------------------------------------
-
 test("allowlisted actions render to afk argv", () => {
   const { commands, refused } = supervisorCommands(
     {
@@ -534,27 +464,15 @@ test("`run --task` is refused without the dag path a human would also supply", (
   assert.match(refused[0].why, /without the arguments it needs/);
 });
 
-// ---------------------------------------------------------------------------
-// Structural: it cannot mutate state and it does not own the queue
-// ---------------------------------------------------------------------------
-
 test("the module contains no state mutation and no queue ownership", () => {
-  // The technique is Lane H's, in scripts/verifier.test.mjs. The list is longer
-  // here because this role is the one with a plausible reason to reach for them.
-  // Comment lines are stripped first: this file argues about state at length and
-  // the assertion is about what it DOES, not what it says.
   const source = readFileSync(fileURLToPath(new URL("./supervisor.mjs", import.meta.url)), "utf8")
     .split("\n")
     .filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line))
     .join("\n");
   assert.doesNotMatch(source, /saveState|queueStatus|lifecycle\s*=/);
   assert.doesNotMatch(source, /enqueueIntegration|dequeueIntegration|nextBuilderTasks|freeBuilderSlots|canStartIntegration/);
-  // It is handed a run snapshot by the caller; it never opens `.afk/state.json`.
   assert.doesNotMatch(source, /state\.json/);
-  // No timer, no polling — docs/build-prompt.md states this as a requirement of
-  // the design, not a preference.
   assert.doesNotMatch(source, /setInterval|setTimeout/);
-  // And it never spawns an `afk` command itself: it renders argv, the runner runs it.
   assert.doesNotMatch(source, /spawnSync|execFile/);
 });
 
@@ -567,14 +485,7 @@ test("the supervisor's own artifacts live under .afk/supervisor and nowhere else
   }
 });
 
-// ---------------------------------------------------------------------------
-// The role record
-// ---------------------------------------------------------------------------
-
 test("the supervisor is the ONE role that keeps the herdr skill", () => {
-  // docs/notifications-and-agent-scope.md, roles table: implementer no,
-  // integrator no, plan-reviewer no, verifier no, supervisor YES — "Reading
-  // panes is how it answers 'what is 207 doing'".
   for (const [name, role] of Object.entries(ROLES)) {
     const denied = skillDenyRules(role).includes("Skill(herdr)");
     assert.equal(denied, name !== "supervisor", `${name}: herdr deny should be ${name !== "supervisor"}`);
@@ -586,11 +497,8 @@ test("the supervisor is the ONE role that keeps the herdr skill", () => {
 
 test("the supervisor is denied the mutating herdr verbs and every afk command", () => {
   const deny = roleFor("supervisor").permissions.deny;
-  // It may read a pane. It may not start an agent in one, or close a workspace —
-  // that would be scheduling, which it does not own.
   assert.ok(deny.includes("Bash(herdr agent:*)"));
   assert.ok(deny.includes("Bash(herdr workspace close:*)"));
-  // And it may not run the commands it proposes. The runner runs them.
   assert.ok(deny.includes("Bash(afk:*)"));
   assert.ok(deny.includes("Bash(node afk.mjs:*)"));
 });
@@ -600,8 +508,6 @@ test("the supervisor is read-only and never gets bypass mode", () => {
   assert.equal(role.permissions.bypassPermissions, false);
   assert.equal(supervisorAgent(role, {}).bypassPermissions, false);
   const settings = JSON.parse(settingsArg(role));
-  // A sandbox naming no cwd renders the whole profile onto the invocation —
-  // roles.mjs `settingsArg`. Not re-rendered here; that workaround is retired.
   assert.deepEqual(settings.sandbox.filesystem.allowWrite, ["/tmp", "/private/tmp", "/var/tmp"]);
   assert.ok(settings.permissions.deny.includes("Write"));
   assert.ok(settings.permissions.deny.includes("Edit"));
@@ -610,10 +516,6 @@ test("the supervisor is read-only and never gets bypass mode", () => {
 test("the supervisor's timeout is short, because a run waits behind it", () => {
   assert.equal(roleFor("supervisor").timeoutMs, 180_000);
 });
-
-// ---------------------------------------------------------------------------
-// Running it — always with an injected spawn
-// ---------------------------------------------------------------------------
 
 test("a locked prior spends no session at all", async () => {
   const root = tempRoot();
@@ -699,8 +601,6 @@ test("a high-confidence no-op-ticket verdict turns a blocked lane into terminal 
 });
 
 test("a second end of one epic with a different failed task is judged afresh, not replayed (#179)", async () => {
-  // #489's end-of-epic text still said "flaky email test" after that task
-  // passed: the tally's counts matched an earlier end, so its judgment replayed.
   const root = tempRoot();
   let calls = 0;
   const runAgent = async ({ streamPath }) => {
@@ -756,7 +656,6 @@ test("the same failure twice costs one session — a flaky suite cannot run up a
   assert.equal(second.reused, true);
   assert.equal(second.classification, first.classification);
 
-  // A materially different failure is a different question and is paid for.
   await onLaneFailed({
     root,
     config: {},
@@ -844,41 +743,23 @@ test("two different events never collide in the artifact directory", () => {
 });
 
 test("an epic that ended well is a different question from one that ended badly", () => {
-  // The signature is a CACHE KEY: an identical one replays the earlier decision
-  // verbatim instead of paying for a session. `onEpicEnded` carries no taskId,
-  // no failed check and no timeout, so the outcome is the only thing telling the
-  // two apart. Without it the first live epic's successful close replayed the
-  // failed run's decision and announced "the epic closed with nothing merged"
-  // over a run that merged everything.
   const ended = (tally) => eventSignature({ event: "onEpicEnded", tally });
   const bad = ended({ status: "incomplete", reason: "task(s) 4 did not pass", passed: [] });
   const good = ended({ status: "completed", reason: "every task passed", passed: ["4", "5", "6"] });
   assert.notEqual(bad, good);
-  // Same outcome twice IS the same question, which is what the cache is for.
   assert.equal(good, ended({ status: "completed", reason: "every task passed", passed: ["4", "5", "6"] }));
 });
 
 test("two epics that ended the same way are still two questions", () => {
-  // The fix above made two OUTCOMES of one epic distinct and left two EPICS
-  // with one outcome identical, which is the same bug one level up. Epic #12
-  // closed with #7's exact shape — three tasks passed, nothing failed, same
-  // reason — replayed #7's cached decision, and the runner announced "Epic 7 is
-  // genuinely done" at the close of #12. Measured on a live run, not imagined.
   const tally = { status: "completed", reason: "every task passed", passed: ["4", "5", "6"] };
   const ended = (id) => eventSignature({ event: "onEpicEnded", tally, epic: { id } });
   assert.notEqual(ended("7"), ended("12"));
   assert.equal(ended("7"), ended("7"));
-  // A --dag= run carries no epic, and two of those still cache against each
-  // other exactly as before.
   assert.equal(
     eventSignature({ event: "onEpicEnded", tally }),
     eventSignature({ event: "onEpicEnded", tally, epic: null }),
   );
 });
-
-// ---------------------------------------------------------------------------
-// End to end, offline
-// ---------------------------------------------------------------------------
 
 test("end to end against a fake claude: the read-only profile reaches the process", () => {
   const dir = mkdtempSync(join(tmpdir(), "afk-supervisor-e2e-"));
@@ -915,9 +796,6 @@ test("end to end against a fake claude: the read-only profile reaches the proces
     ].join("\n"),
     { mode: 0o755 },
   );
-  // A `gh` and a `herdr` that fail loudly. This test drives runSupervisor
-  // directly and neither should be reached; if one is, the run fails here rather
-  // than in a place where it might have reached a network.
   writeFileSync(join(bin, "gh"), "#!/bin/sh\nexit 97\n", { mode: 0o755 });
   writeFileSync(join(bin, "herdr"), "#!/bin/sh\nexit 97\n", { mode: 0o755 });
 
@@ -951,9 +829,6 @@ test("end to end against a fake claude: the read-only profile reaches the proces
     },
   );
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
-  // The judgment a regex could not make: prose "Aug 16th" became a timestamp,
-  // and a soft-looking rate limit was called a hard quota. AGENTS.md failure
-  // mode 4.
   assert.match(result.stdout, /SUPERVISE: lane_failed — `quota`/);
   assert.match(result.stdout, /RESETS=2026-08-16/);
   assert.match(result.stdout, /WAKE=\{"title"/);
@@ -967,16 +842,10 @@ test("end to end against a fake claude: the read-only profile reaches the proces
   assert.ok(settings.permissions.deny.includes("Bash(afk:*)"));
   assert.ok(!settings.permissions.deny.some((rule) => /Skill\(herdr/.test(rule)), "herdr stays");
 
-  // Where it ran is the cap that matters. `allowWrite` only widens, so it cannot
-  // take back Claude Code's default grant of the agent's own cwd — a supervisor
-  // at the project root writes the run it is advising on, through a Bash
-  // redirect no deny rule can name (docs/findings.md 3.2). So it runs in a
-  // scratch directory, and that directory does not outlive the session.
   const agentCwd = readFileSync(seenCwd, "utf8").trim();
   assert.notEqual(agentCwd, realpathSync(repo));
   assert.match(agentCwd, /role-cwd-supervise-/);
   assert.equal(existsSync(agentCwd), false);
-  // ... and it was told where the project is, since its cwd is no longer there.
   const supervisorRuns = spawnSync("ls", [resolve(repo, ".afk", "supervisor")], { encoding: "utf8" })
     .stdout.trim().split("\n").filter((name) => name.startsWith("207-"));
   assert.equal(supervisorRuns.length, 1, "one judged event, one directory");
@@ -984,7 +853,6 @@ test("end to end against a fake claude: the read-only profile reaches the proces
   assert.match(prompt, /scratch directory, NOT the project/);
   assert.ok(prompt.includes(repo), "the prompt names the project root it must read by absolute path");
 
-  // Nothing outside .afk/ was created in the project it supervised.
   assert.deepEqual(spawnSync("ls", ["-A", repo], { encoding: "utf8" }).stdout.trim().split("\n"), [".afk"]);
   assert.ok(existsSync(resolve(repo, ".afk", "supervisor", "budget.json")));
   rmSync(dir, { recursive: true, force: true });

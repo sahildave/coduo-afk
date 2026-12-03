@@ -1,13 +1,3 @@
-// scripts/grounded-retry.test.mjs — what a retried builder is told about the
-// attempt that died before it (docs/wave-mode.md §5).
-//
-// Until this landed, a retry re-ran an identical prompt in a clean worktree:
-// the evidence existed — `verification.json`, written per attempt precisely so a
-// retry could not overwrite it — and nothing read it. The two things worth
-// holding here are the two ways this goes wrong rather than merely useless:
-// carrying every failing check (the 1.3M-token prompt of AGENTS.md failure mode
-// 5), and grounding a retry on an attempt that never reached the API, which
-// hands a model an infra error as if it were its own mistake.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
@@ -46,9 +36,6 @@ test("a prior attempt is carried as its number, its first failing check and its 
 });
 
 test("a clipped output names the record that holds the unclipped copy", () => {
-  // The 2,000-char window is orientation. The whole output is already on disk
-  // in that attempt's verification.json; before this, nothing told the
-  // successor the file existed, so the clip read as the end of the evidence.
   const text = renderPriorAttempts([verification({
     recordPath: "/repo/.afk/runs/204/builder-1/verification.json",
     checks: [{ command: "npm test", code: 1, output: "y".repeat(5_000) }],
@@ -57,7 +44,6 @@ test("a clipped output names the record that holds the unclipped copy", () => {
 });
 
 test("an output that fitted the window says nothing about a path", () => {
-  // Noise discipline: the line only earns its place when something was cut.
   const text = renderPriorAttempts([verification({
     recordPath: "/repo/.afk/runs/204/builder-1/verification.json",
   })]);
@@ -65,8 +51,6 @@ test("an output that fitted the window says nothing about a path", () => {
 });
 
 test("only the FIRST failing check is carried", () => {
-  // The whole prompt-size guard. A suite stops at its first failure anyway, so
-  // the later entries are noise that costs tokens the retry needs for the work.
   const text = renderPriorAttempts([verification({
     checks: [
       { command: "npm run lint", code: 0, output: "clean" },
@@ -77,7 +61,6 @@ test("only the FIRST failing check is carried", () => {
   assert.match(text, /First failing check: npm test/);
   assert.match(text, /FIRST FAILURE/);
   assert.doesNotMatch(text, /SECOND FAILURE/);
-  // A skipped check is not a failing one (`checkFailed`, scripts/lib.mjs).
   const skipped = renderPriorAttempts([verification({
     checks: [
       { command: "cargo test", skipped: true, code: null, reason: "run changed no Rust" },
@@ -96,9 +79,6 @@ test("a long check output is clipped rather than carried whole", () => {
 });
 
 test("an attempt that never reached the API is dropped, so the retry runs plain", () => {
-  // Zero tokens AND no produced files: the herdr kill / expired login shape.
-  // Its failure says nothing about the ticket, so there is nothing to ground on
-  // and the section must be absent rather than empty.
   assert.equal(
     renderPriorAttempts([verification({
       tokens: { input: 0, output: 0, cacheRead: 0 },
@@ -111,9 +91,6 @@ test("an attempt that never reached the API is dropped, so the retry runs plain"
 });
 
 test("zero counters with files on disk is a metering gap, not an infra death", () => {
-  // Epic 50 on gitproj-demo: all-zero counters and `src/cli.js` written. Files
-  // are proof the API was reached whatever the counters say, so this attempt
-  // still grounds the retry.
   const text = renderPriorAttempts([verification({
     tokens: { input: 0, output: 0, cacheRead: 0 },
     producedFiles: ["src/cli.js"],
@@ -153,7 +130,6 @@ test("an unreadable verification costs the retry its grounding, never the lane",
   const text = priorAttemptsFor({ root, taskId: "204", attempt: 3 });
   assert.match(text, /Attempt 2 failed\./);
   assert.doesNotMatch(text, /Attempt 1 failed\./);
-  // And a task with no run directory at all is not an error.
   assert.equal(priorAttemptsFor({ root, taskId: "999", attempt: 3 }), null);
 });
 
@@ -167,10 +143,7 @@ test("the implementer prompt carries the section only when there is evidence", (
   });
   assert.match(grounded, /Earlier attempts at this same task failed/);
   assert.match(grounded, /expected 3 to equal 4/);
-  // Placed after the builder rules, whose closing sentence overrides anything
-  // an earlier attempt's output might read as an instruction.
   assert.ok(grounded.indexOf("Builder rules:") < grounded.indexOf("Earlier attempts"));
-  // And nothing of the template leaks when the value is absent.
   assert.doesNotMatch(plain, /\{\{/);
 });
 
@@ -190,8 +163,6 @@ test("agent.maxBuilderRetries defaults to 1 and is read like every other agent v
 });
 
 test("a malformed maxBuilderRetries refuses the run instead of coercing", () => {
-  // `"2"` compares against the attempt counter by JS coercion and quietly gives
-  // the run a budget the operator did not write.
   assert.throws(() => agentConfig({ agent: { maxBuilderRetries: "2" } }), /maxBuilderRetries/);
   assert.throws(() => agentConfig({ agent: { maxBuilderRetries: -1 } }), /maxBuilderRetries/);
   assert.throws(() => agentConfig({ agent: { maxBuilderRetries: 2.5 } }), /maxBuilderRetries/);

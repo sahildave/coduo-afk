@@ -1,8 +1,3 @@
-// scripts/dashboard-launcher.test.mjs — `./dashboard` opens the dashboard on
-// its own port (PORT, else the port derived from the caller's cwd), replaces a
-// stale server from another checkout there, and never touches the hub port.
-// Every test points AFK_HUB_PORT at a free port, so no run of this file (old
-// launcher or new) can reach the real hub on 4099.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -27,9 +22,6 @@ const bindable = (port) => new Promise((ok) => {
   probe.listen(port, () => probe.close(() => ok(true)));
 });
 
-// A checkout dir holding the launcher, the real dashboard-process.mjs it asks
-// for the derived port, and a stub server that reports the PORT it was given.
-// The fake `open` records the URL it was asked to open.
 const checkout = (t) => {
   const dir = mkdtempSync(join(tmpdir(), "afk-dash-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -54,7 +46,6 @@ const launch = ({ co, bin }, { cwd, env }) => {
 
 test("./dashboard leaves the hub port alone and opens the dashboard's derived port", async (t) => {
   const c = checkout(t);
-  // A caller dir whose derived port is free, so the launcher cannot touch a real dashboard.
   let cwd; let derived;
   for (let i = 0; i < 20; i++) {
     cwd = realpathSync(mkdtempSync(join(c.dir, "caller-")));

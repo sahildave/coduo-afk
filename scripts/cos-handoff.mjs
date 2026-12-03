@@ -1,24 +1,4 @@
 #!/usr/bin/env node
-// scripts/cos-handoff.mjs — `afk cos handoff <session>`, the derived handoff (#229).
-//
-//   node scripts/cos-handoff.mjs <session> [--notes-file=<path>]
-//       Render the handoff (scripts/cos/handoff.mjs), write it to
-//       <run>/handoffs/<session>-<time>.md, append a `handoff` event naming
-//       the file, and print it. The file is the `--prompt-file` of the
-//       restart line the cold guard prints. Notes: at most 8000 characters.
-//
-//   node scripts/cos-handoff.mjs --auto <session>
-//       The end-of-turn hook (a Claude Code Stop hook; it reads the hook's
-//       JSON on stdin). Writes the handoff only when the session's context is
-//       at least 150k tokens AND work is open; otherwise prints why it
-//       skipped. Never blocks the turn: exit 0 either way. There is no idle
-//       timer; nothing writes a handoff between turns.
-//
-// Context is read from the transcript's last assistant message: input plus
-// cache-read plus cache-creation tokens, the size of the next call's prompt.
-// The 150k threshold is the epic's measured break-even (PR #172: a fresh
-// session pays 41-54k on its first call and 51-73k exploring before its first
-// edit, so below about 120k one cold re-send is cheaper than a restart).
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { NOTES_MAX, buildHandoff } from "./cos/handoff.mjs";
@@ -29,7 +9,6 @@ export const AUTO_MIN_CONTEXT = 150_000;
 
 const say = (...lines) => console.log(lines.join("\n"));
 
-/** Tokens in the prompt of the transcript's last assistant call, or null. */
 export const contextTokens = (transcriptPath) => {
   let lines;
   try { lines = readFileSync(transcriptPath, "utf8").trim().split("\n"); } catch { return null; }

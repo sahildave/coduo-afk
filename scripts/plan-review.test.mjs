@@ -1,17 +1,3 @@
-// scripts/plan-review.test.mjs — the semantic tier of validation.
-//
-// **No test in this file calls a real model or reaches the network.** There are
-// two ways an agent is faked here and no third:
-//
-//   1. the injected `exec` seam on `runPlanReview`, which returns a canned exit
-//      code and writes a canned JSONL transcript where the real command would;
-//   2. a fake `claude` and a fake `gh` on PATH ahead of anything real, in a
-//      throwaway git repo — the same fixture shape scripts/pr.test.mjs uses.
-//
-// The property under test is the one the whole role exists for: a contradiction
-// aborts before any branch or worktree exists. `an epic whose plan review finds
-// a contradiction creates nothing` at the bottom is what holds it, and it
-// asserts on the repository's state, not on a log line.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -35,7 +21,6 @@ import {
 import { preflightSettings, roleFor } from "./roles.mjs";
 import { buildAgentCommand } from "./lib.mjs";
 
-// 204 → 205 → 208, and 206 parallel to 205. 208 reaches 206 only through 205.
 const DAG = {
   epic: { id: "203", title: "Stripe" },
   branch: "feat/203-stripe",
@@ -67,10 +52,6 @@ const finding = (over = {}) => ({
   message: "208 needs 206's receipt id.",
   ...over,
 });
-
-// ---------------------------------------------------------------------------
-// Seam 1 — the prompt: what the reviewer is actually given
-// ---------------------------------------------------------------------------
 
 test("the prompt carries the epic body, every child body, the edges and the graph math", () => {
   const text = planReviewPrompt({
@@ -128,10 +109,6 @@ test("custom instructions are context, and are placed after the five questions",
   assert.match(text, /it does not change the five questions above/);
 });
 
-// ---------------------------------------------------------------------------
-// Seam 2 — the output contract
-// ---------------------------------------------------------------------------
-
 test("a clean review is an empty findings array, not silence", () => {
   assert.deepEqual(extractFindings('```json\n{"findings": []}\n```'), []);
 });
@@ -176,22 +153,16 @@ test("a JSON object with no findings array is a format error", () => {
   assert.throws(() => extractFindings('```json\n{"verdict": "ok"}\n```'), PlanReviewFormatError);
 });
 
-// ---------------------------------------------------------------------------
-// Seam 3 — the audit: code refutes what the graph can refute
-// ---------------------------------------------------------------------------
-
 const audit = (findings, epicBody = EPIC_BODY) =>
   auditFindings({ findings, dag: DAG, epicBody });
 
 test("a missing dependency the graph already satisfies transitively is dropped", () => {
-  // 208 → 205 → 204. The reviewer only read `depends_on: 205` and missed 204.
   const { kept, dropped } = audit([finding({ tasks: ["208", "204"] })]);
   assert.equal(kept.length, 0);
   assert.match(dropped[0].reason, /already depends on #204 transitively/);
 });
 
 test("a genuine missing dependency survives the audit", () => {
-  // 208 does not reach 206 at all: 206 is a sibling of 205, not an ancestor.
   const { kept, dropped } = audit([finding({ tasks: ["208", "206"] })]);
   assert.equal(dropped.length, 0);
   assert.equal(kept.length, 1);
@@ -267,7 +238,6 @@ test("a needs_human finding quoting its task's body survives the audit", () => {
 });
 
 test("a needs_human finding whose evidence is not in the named task's body is dropped", () => {
-  // The sentence is #204's, not #206's.
   const { kept, dropped } = audit([humanFinding({ evidence: "Create the Price table." })]);
   assert.equal(kept.length, 0);
   assert.match(dropped[0].reason, /the quoted evidence does not appear in #206's body/);
@@ -296,10 +266,6 @@ test("a needs_human finding never aborts the review, whatever severity it claims
   assert.equal(verdictOf([humanFinding({ severity: "contradiction" })]).abort, false);
 });
 
-// ---------------------------------------------------------------------------
-// Seam 4 — the verdict, decided in code
-// ---------------------------------------------------------------------------
-
 test("the abort set is exactly the three kinds nothing downstream recovers from", () => {
   assert.deepEqual([...ABORT_KINDS].sort(), ["inconsistent_ticket", "missing_dependency", "unsatisfied_criterion"]);
 });
@@ -326,10 +292,6 @@ test("a kind the runner has never heard of warns — it cannot stop a run", () =
 test("no findings is no abort", () => {
   assert.equal(verdictOf([]).abort, false);
 });
-
-// ---------------------------------------------------------------------------
-// Seam 5 — read-only enforcement, as rendered onto the invocation
-// ---------------------------------------------------------------------------
 
 test("the role's rendered settings permit no write anywhere and deny the write tools", () => {
   const role = roleFor("plan-reviewer");
@@ -371,12 +333,6 @@ test("the role pins a short timeout rather than inheriting the 15-minute lane ce
   assert.equal(roleFor("plan-reviewer").timeoutMs, 300_000);
 });
 
-// ---------------------------------------------------------------------------
-// Seam 6 — runPlanReview, driven entirely through its injected `exec`
-// ---------------------------------------------------------------------------
-
-// A fake agent: writes the transcript the real command would have written, then
-// returns an exit code. Nothing spawns; nothing resolves a hostname.
 const fakeAgent = (turns) => {
   const calls = [];
   let turn = 0;
@@ -533,10 +489,6 @@ test("a store whose findings is not an array refuses and is left as it was", asy
   }
 });
 
-// ---------------------------------------------------------------------------
-// Seam 7 — end to end: a contradiction aborts before anything exists
-// ---------------------------------------------------------------------------
-
 const EPIC_YAML = [
   "```yaml",
   "afk:",
@@ -567,8 +519,6 @@ const epicJson = ({ yaml = [], schemaBody = SCHEMA_BODY } = {}) => JSON.stringif
         subIssues: {
           totalCount: 2,
           nodes: [
-            // The criteria sections are load-bearing: a child that states none
-            // is a `no_acceptance_criteria` error and this epic never validates.
             { number: 204, title: "Schema", state: "OPEN", body: schemaBody },
             { number: 205, title: "Lookup", state: "OPEN", body: "Resolve Price by lookup_key.\n\n## Acceptance criteria\n\n- A price resolves by lookup_key\n" },
           ],
@@ -578,9 +528,6 @@ const epicJson = ({ yaml = [], schemaBody = SCHEMA_BODY } = {}) => JSON.stringif
   },
 });
 
-// `claude` here is a shell script that ignores its prompt and prints one
-// stream-json line. It cannot reach a model; `gh` is a shell script too, and
-// `origin` never exists. The whole fixture is a directory under $TMPDIR.
 const fixture = (reviewOutput, epic = {}) => {
   const dir = mkdtempSync(join(tmpdir(), "afk-plan-review-e2e-"));
   const repo = join(dir, "work");
@@ -601,9 +548,6 @@ const fixture = (reviewOutput, epic = {}) => {
     ].join("\n"),
     { mode: 0o755 },
   );
-  // The transcript is `cat`ed from a file, never interpolated into the script:
-  // a review report contains ``` fences, and a backtick inside a double-quoted
-  // shell string is command substitution.
   writeFileSync(
     join(dir, "review.jsonl"),
     `${JSON.stringify({
@@ -640,10 +584,6 @@ const fixture = (reviewOutput, epic = {}) => {
 };
 
 const afk = (fx, args) => {
-  // The outer runner may have an explicit dashboard PORT. These fixtures are
-  // separate projects and must use their own derived ports, especially when
-  // the suite runs as an active epic's baseline check and that port is bound.
-  // Each fixture has its own carry-forward store, outside its repository.
   const env = { ...process.env, PATH: `${fx.bin}:${process.env.PATH}`, AFK_PLAN_REVIEW_STORE: join(fx.dir, "store") };
   delete env.PORT;
   return spawnSync(process.execPath, [fileURLToPath(new URL("./epic.mjs", import.meta.url)), ...args], {
@@ -667,7 +607,6 @@ test("an epic whose plan review finds a contradiction creates nothing", () => {
   assert.match(result.stdout, /✗ unsatisfied_criterion/);
   assert.match(result.stderr, /plan review refused/);
 
-  // The assertion that matters is the repository's, not the log's.
   assert.equal(fx.git("branch", "--list").stdout, branchesBefore, "no feature branch");
   assert.equal(
     fx.git("rev-parse", "--abbrev-ref", "HEAD").stdout.trim(),
@@ -723,17 +662,10 @@ test("`afk validate --plan-review` opts in, refuses, and still creates nothing i
 
 test("a clean plan review lets `afk epic` get as far as creating the branch", () => {
   const fx = fixture('```json\n{"findings": []}\n```');
-  // The run itself will not get far — `claude` is a stub and there is no
-  // remote — but the branch is the first thing downstream of the review, and its
-  // existence is what proves the gate opened rather than silently held.
   afk(fx, ["epic", "203", "--repo=owner/afk"]);
   assert.match(fx.git("branch", "--list").stdout, /feat\/203-stripe/);
   rmSync(fx.dir, { recursive: true, force: true });
 });
-
-// ---------------------------------------------------------------------------
-// Seam 8 — needs_human: a forecast stop, never a refusal of its own
-// ---------------------------------------------------------------------------
 
 const NEEDS_HUMAN_BODY = `Create the Price table.\n\nAsk the owner to paste the live Stripe secret key into Infisical before running the migration.\n\n## Acceptance criteria\n\n- The Price table exists\n`;
 const NEEDS_HUMAN = "```json\n" + JSON.stringify({

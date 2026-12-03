@@ -1,15 +1,3 @@
-// scripts/measure-report.fixture.mjs — a docs/measure folder whose numbers are
-// known, for scripts/measure-report.test.mjs (#182).
-//
-// Dates are relative to `now`, so the two 7-day windows of `afk measure
-// report` always hold the same epics:
-//
-//   earlier window  alpha #101 (10 days ago), alpha #102 (9 days ago)
-//   latest window   beta #201 (3 days ago), alpha #202 (1 day ago, null fields)
-//   outside both    alpha #50 (30 days ago)
-//
-// `node scripts/measure-report.fixture.mjs <dir>` writes it to <dir>, for a
-// hand run with AFK_MEASURE_ROOT=<dir>.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { isMainModule } from "./lib.mjs";
@@ -42,7 +30,6 @@ export const fixtureRows = (now) => ({
       relaunches: 9, gateReleases: 9, acceptances: 9, stops: [], falseReds: 9, repeats: 9,
       tasks: [task("1", 3)], closeout: { found: 9, fixed: 0, dropped: 0, left: 9 }, lanes: [lane("1", 9999)],
     }),
-    // times 2+1+1 = 4, parked 3h, share 2/4, cleared 2+1 = 3, cost (100+300)/2
     close("alpha", "101", 10, now, {
       relaunches: 2, gateReleases: 1, acceptances: 1,
       stops: [{ kind: "human gate", at: null, parkedMs: 2 * HOUR_MS }, { kind: "fatal", at: null, parkedMs: HOUR_MS }],
@@ -51,14 +38,12 @@ export const fixtureRows = (now) => ({
       closeout: { found: 4, fixed: 2, dropped: 1, left: 1 },
       lanes: [lane("1", 100), lane("2", 300)],
     }),
-    // times 0, parked 0h, share 2/2, cleared 2, cost 400
     close("alpha", "102", 9, now, {
       relaunches: 0, gateReleases: 0, acceptances: 0, stops: [], falseReds: 1, repeats: 0,
       tasks: [task("1", 1), task("2", 1)],
       closeout: { found: 2, fixed: 2, dropped: 0, left: 0 },
       lanes: [lane("1", 400)],
     }),
-    // Every field the rows may leave null, left null. Only the share is known.
     close("alpha", "202", 1, now, {
       relaunches: null, gateReleases: null, acceptances: 0, stops: null, falseReds: null, repeats: null,
       tasks: [task("1", 1), task("2", 1)],
@@ -67,7 +52,6 @@ export const fixtureRows = (now) => ({
     }),
   ],
   beta: [
-    // times 1, parked unknown (the still-parked null stop makes it a gap), share 1/4, cleared 1, cost 150
     close("beta", "201", 3, now, {
       relaunches: 1, gateReleases: 0, acceptances: 0,
       stops: [{ kind: "fatal", at: null, parkedMs: HOUR_MS }, { kind: "human gate", at: null, parkedMs: null }],
@@ -81,7 +65,6 @@ export const fixtureRows = (now) => ({
 
 export const FIXTURE_EPICS = ["50", "101", "102", "201", "202"];
 
-/** The report on this fixture, number by number: [earlier, latest, change, direction]. */
 export const FIXTURE_EXPECTED = {
   timesNeeded: [2, 1, -1, "improvement"],
   hoursParked: [1.5, null, null, "not comparable"],

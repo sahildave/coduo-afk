@@ -1,37 +1,16 @@
-// scripts/criteria-lints.mjs — the ticket lints `afk validate` runs over every
-// child and once over the epic. Pure and offline: text in, findings out, in the
-// shape the validate report already uses (`code`, `taskId`, `message`).
-//
-// Four rules that lived only in prose and kept breaking runs (docs/validate-lints.md):
-//
-//   human_in_criteria        a lane told to wait for a person
-//   whole_suite_in_criteria  a lane told to run the integrator's whole suite
-//   story_not_cited          an epic user story no child carries
-//   one_way_door_ungated     a lane touching a path that cannot be taken back
-//
-// The severity split is `protectedPathsNamed`'s: a line inside the ticket's
-// acceptance criteria binds the lane, so it is an error; the same line anywhere
-// else in the body may be context, so it is a warning.
 import { checkPaths, criteriaSection } from "./epic.mjs";
 import { parseStopAnswer } from "./forecast.mjs";
 import { globToRegExp, ownScope } from "./lib.mjs";
 
-// Trimmed, without the list marker or checkbox, so a message quotes the words.
 const lines = (text) =>
   String(text ?? "")
     .split("\n")
     .map((line) => line.trim().replace(/^(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?/, ""))
     .filter(Boolean);
 
-// The body with one section cut out. `split/join` rather than an index, the
-// same way `epicModifiedPaths` cuts the `afk:` block out of the epic body.
 const without = (body, section) =>
   section ? String(body ?? "").split(section).join("\n") : String(body ?? "");
 
-/**
- * A `##`-style section's text by heading, up to the next heading of any level,
- * or null when the body has no such heading.
- */
 export const sectionNamed = (body, name) => {
   const text = String(body ?? "");
   const start = text.match(new RegExp(`^[ \\t]*#{1,6}[ \\t]*${name}[ \\t]*$`, "im"));
@@ -40,10 +19,6 @@ export const sectionNamed = (body, name) => {
   const next = rest.match(/^[ \t]*#{1,6}[ \t]/m);
   return next ? rest.slice(0, next.index) : rest;
 };
-
-// ---------------------------------------------------------------------------
-// 1. human_in_criteria
-// ---------------------------------------------------------------------------
 
 const PEOPLE = String.raw`(?:the owner|the human|the maintainer)`;
 const HUMAN_PHRASES = new RegExp(
@@ -61,12 +36,7 @@ const HUMAN_PHRASES = new RegExp(
   "i",
 );
 
-/** The lines of `text` that hand a decision or an approval to a person. */
 export const humanLines = (text) => lines(text).filter((line) => HUMAN_PHRASES.test(line));
-
-// ---------------------------------------------------------------------------
-// 2. whole_suite_in_criteria
-// ---------------------------------------------------------------------------
 
 const SUITE_PHRASES = [
   "check:all",
@@ -81,18 +51,14 @@ const SUITE_PHRASES = [
   "all tests pass",
 ];
 
-// A line naming one test file is about that file, whatever else it says.
 const NARROWED = /(?:^|[\s`'"(])[\w./-]*(?:\.spec\.|\.test\.)[\w./-]*|(?:^|[\s`'"(./])e2e\/[\w./-]+/i;
 
-// The commands only the integrator's baseline runs: in `baselineChecks`, not in
-// `defaultChecks`. A command in both is a lane gate already and naming it is fine.
 const baselineOnly = (config) => {
   const lane = new Set(Array.isArray(config?.defaultChecks) ? config.defaultChecks : []);
   return (Array.isArray(config?.baselineChecks) ? config.baselineChecks : [])
     .filter((command) => typeof command === "string" && command.trim() && !lane.has(command));
 };
 
-/** The lines of `text` that make a lane run a whole suite. */
 export const wholeSuiteLines = (text, config = null) => {
   const commands = baselineOnly(config);
   return lines(text).filter((line) => {
@@ -107,7 +73,6 @@ const LINE_LINTS = [
   {
     code: "human_in_criteria",
     lines: (text) => humanLines(text),
-    // A gated task's approval is what its gate is for.
     applies: (task) => !task?.gate,
     what: "hand a decision to a person inside a lane, where nobody is",
     fix: "Make the task `gate: before` or `gate: after` in the `afk:` block, or state what the lane does instead (for example, \"any pixel change fails the lane and is reported\").",
@@ -121,13 +86,6 @@ const LINE_LINTS = [
   },
 ];
 
-/**
- * The line lints for one child. Errors for lines in its acceptance criteria,
- * one warning per lint for the same lines anywhere else in the body — a ticket
- * that describes a pattern would otherwise bury the report.
- * @param {{id: string, body: string, task: object, config: object|null}} input
- * @returns {{errors: object[], warnings: object[]}}
- */
 export const childLints = ({ id, body, task, config = null }) => {
   const errors = [];
   const warnings = [];
@@ -146,11 +104,6 @@ export const childLints = ({ id, body, task, config = null }) => {
   return { errors, warnings };
 };
 
-// ---------------------------------------------------------------------------
-// 3. story_not_cited
-// ---------------------------------------------------------------------------
-
-/** The epic's numbered user stories, as a Map of number to text. */
 export const epicStories = (body) => {
   const section = sectionNamed(body, "user stories");
   if (section === null) return null;
@@ -162,17 +115,10 @@ export const epicStories = (body) => {
   return stories;
 };
 
-/**
- * The story numbers a child's `## User stories` section cites, or null when it
- * has no such section. `1–4, 7`, hyphen or en dash. An issue reference (`#190`,
- * `epic 190`, `issue 190`, `task 204`, `PR 198`) is not a story number.
- */
 export const citedStories = (body) => {
   const section = sectionNamed(body, "user stories");
   if (section === null) return null;
   const cited = new Set();
-  // A reference and its whole list or range: "epics 190 and 191", "PRs 198, 199",
-  // "task 204–206", "issue: 12". `[ \t]`, not `\s`: a reference never eats the next line.
   const text = section.replace(
     /#\d+|\b(?:epics?|issues?|tasks?|prs?)[ \t]*[#:]?[ \t]*\d+(?:[ \t]*(?:[-–,]|\band\b)[ \t]*#?\d+)*/gi,
     " ",
@@ -223,42 +169,21 @@ const storyFindings = ({ epic, ids, children }) => {
   return { errors, warnings };
 };
 
-// ---------------------------------------------------------------------------
-// 4. One-way doors
-// ---------------------------------------------------------------------------
-
 const isStringList = (value) =>
   Array.isArray(value) && value.length > 0 && value.every((entry) => typeof entry === "string" && entry.trim() !== "");
 
-/**
- * The paths a task names: its `## Allowed paths` section, or, when it has none,
- * its whole body minus the `## Prohibited` section. A path a ticket forbids is
- * not one it will touch.
- */
 export const namedPaths = (body) => {
   const allowed = sectionNamed(body, "allowed paths");
   return checkPaths(allowed ?? without(body, sectionNamed(body, "prohibited")));
 };
 
-/**
- * Does `path` hit the door glob `glob`? When the glob matches it, or when one
- * side's literal prefix contains the other's: `supabase/migrations/**` named in
- * a ticket reaches the scanner as `supabase/migrations`, which is the door's
- * own directory.
- */
 export const doorHit = (glob, path) => {
   if (globToRegExp(glob).test(path)) return true;
   const door = ownScope(glob);
   const named = ownScope(path);
-  // The path covers the door: `src` or `src/billing` against `src/billing/**`.
   if (door === named || door.startsWith(`${named}/`)) return true;
   const wildcard = glob.search(/[*?[]/);
-  // The path sits inside a wildcard-free door: `supabase/migrations/001.sql`
-  // against `supabase/migrations`.
   if (wildcard === -1) return named.startsWith(`${door}/`);
-  // The path sits inside a globbed door's literal prefix: `.github/workflows/deploy`
-  // against `.github/workflows/deploy*.yml`. Character-wise on purpose, so
-  // `scripts/purge-` is inside `scripts/purge-*` and `scripts/build.mjs` is not.
   return wildcard > 0 && named.startsWith(glob.slice(0, wildcard));
 };
 
@@ -268,8 +193,6 @@ const doorFindings = ({ spec, ids, children, config }) => {
   const waivers = spec.waivers && typeof spec.waivers === "object" ? spec.waivers : {};
   const doors = config?.oneWayDoors;
   let valid = {};
-  // Fails closed: a malformed `oneWayDoors` is an error, not "no doors", since
-  // reading it as empty would let every path behind a door through ungated.
   if (doors !== undefined && doors !== null) {
     const ok = typeof doors === "object" && !Array.isArray(doors)
       && Object.values(doors).every(isStringList);
@@ -334,12 +257,6 @@ const doorFindings = ({ spec, ids, children, config }) => {
   return { errors, warnings };
 };
 
-/**
- * The epic-wide lints: user-story coverage and one-way doors.
- * @param {{epic: object, spec: object, config: object|null}} input `spec` has
- *   already passed `validateEpicSpec`
- * @returns {{errors: object[], warnings: object[]}}
- */
 export const epicLints = ({ epic, spec, config = null }) => {
   const ids = Object.keys(spec?.tasks ?? {});
   const children = new Map((epic?.children ?? []).map((child) => [String(child.number), child]));

@@ -1,14 +1,3 @@
-// scripts/dashboard-herdr-log.test.mjs — the ticket panel on a herdr run.
-//
-// A `direct` lane streams JSONL into its attempt directory and the panel reads
-// it. A herdr lane draws into a terminal pane and writes nothing there until it
-// ends, so for the whole life of every herdr run the panel answered
-// `no stream log yet · (waiting for output)` — the buttons were real, the log
-// behind them never was. Two channels replace it: the pane while the attempt is
-// the live one, and the scrollback captured into `agent-output.log` afterwards.
-//
-// Nothing here talks to a model or to a real herdr: `herdr` is a shell script on
-// PATH that prints a known pane.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -37,11 +26,8 @@ const getJson = async (port, path) => {
 };
 
 const PANE_TEXT = "⏺ writing the filter row\n❯";
-// The lane's OWN pane, which by now hosts whatever ran there next. Answering
-// with it for a finished attempt is the failure the liveness guard exists for.
 const LANE_PANE_TEXT = "⏺ some other agent entirely";
 
-/** A `herdr` on PATH that answers `pane read`, and nothing else. */
 const fakeHerdr = (dir) => {
   const bin = join(dir, "bin");
   mkdirSync(bin, { recursive: true });
@@ -83,9 +69,7 @@ test("a herdr lane's log is its pane while it runs, and its capture after", asyn
     mkdirSync(dir, { recursive: true });
     return dir;
   };
-  // Attempt 1 ended: only the scrollback captured when it finished.
   writeFileSync(join(attempt("builder-1"), "agent-output.log"), "all gates green\n");
-  // Attempt 2 is the integrator, live in the parent pane. No file at all.
   attempt("integration-1");
   writeFileSync(
     join(root, ".afk", "herdr.json"),
@@ -98,8 +82,6 @@ test("a herdr lane's log is its pane while it runs, and its capture after", asyn
   writeFileSync(
     join(root, ".afk", "state.json"),
     JSON.stringify({
-      // This process is alive by definition, so the run reads as live — the
-      // pane belongs to a dead run otherwise and must not be quoted.
       orchestratorPid: process.pid,
       activeWorkers: {},
       activeIntegrator: { taskId: "661", attempt: 1, pid: process.pid },
@@ -119,8 +101,6 @@ test("a herdr lane's log is its pane while it runs, and its capture after", asyn
 
   const ended = await getJson(port, "/task-log?id=661&attempt=builder-1");
   assert.equal(ended.status, 200);
-  // Not the integrator's pane: this attempt is not the live one, so the only
-  // honest answer is what it left behind.
   assert.match(ended.body.timeline, /all gates green/);
   assert.match(ended.body.summary, /pane is gone/);
   assert.doesNotMatch(ended.body.timeline, /some other agent/);
@@ -156,7 +136,6 @@ test("the phase walk an attempt reported is served with its log", async (t) => {
   assert.equal(log.body.phases[0].step, 1);
   assert.equal(log.body.phases[0].at, "2026-09-18T22:07:00.000Z");
 
-  // An attempt that reported nothing has no walk — not a fabricated first phase.
   const bare = join(root, ".afk", "runs", "663", "builder-1");
   mkdirSync(bare, { recursive: true });
   const none = await getJson(port, "/task-log?id=663");
@@ -170,12 +149,9 @@ test("a phase is recorded once, when it changes", (t) => {
     readFileSync(phaseLogPath(dir), "utf8").trim().split("\n").map((l) => JSON.parse(l));
 
   let last = null;
-  // `.afk-report.json` is rewritten on every poll, not only on a transition:
-  // recording each read would put one line per 5s tick in the walk.
   last = recordPhase(dir, { status: "working", phase: "Resolve", step: 1, total: 7, updatedAt: "2026-09-18T22:07:00.000Z" }, last);
   last = recordPhase(dir, { status: "working", phase: "Resolve", step: 1, total: 7, updatedAt: "2026-09-18T22:08:00.000Z" }, last);
   last = recordPhase(dir, { status: "working", phase: "Test", step: 5, total: 7, updatedAt: "2026-09-18T22:41:00.000Z" }, last);
-  // A lane with no report yet writes nothing at all.
   last = recordPhase(dir, null, last);
   last = recordPhase(dir, { status: "done", updatedAt: "2026-09-18T22:59:00.000Z" }, last);
 
@@ -187,7 +163,5 @@ test("a phase is recorded once, when it changes", (t) => {
       ["done", null, "2026-09-18T22:59:00.000Z"],
     ],
   );
-  // The agent's own timestamp, not the poll's: a phase is dated when it was
-  // entered, not when the runner next looked.
   assert.equal(lines()[1].step, 5);
 });

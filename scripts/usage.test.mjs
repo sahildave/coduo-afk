@@ -1,4 +1,3 @@
-// scripts/usage.test.mjs — token usage and cost from Claude Code transcripts.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -56,7 +55,6 @@ test("collectUsage dedupes repeated message lines, inherits role into subagents,
     line({ type: "user", cwd, timestamp: "2026-10-02T00:00:02Z", message: { content: "Explore the repo" } }),
     line({ type: "assistant", cwd, timestamp: "2026-10-02T00:00:03Z", message: { id: "b", model: "claude-haiku-4-5", usage: usage(2) } }),
   ].join("\n"));
-  // Not an AFK folder: ignored.
   mkdirSync(join(dir, "-Users-x-code-other"));
   writeFileSync(join(dir, "-Users-x-code-other", "z.jsonl"), line({ type: "assistant", message: { id: "z", model: "claude-opus-5-5", usage: usage(9) } }));
 
@@ -85,7 +83,6 @@ test("normaliseProject folds Lumina folders and sends junk keys to other", () =>
 
 test("usageInsights: lane median/p90, verdicts, small roles and greedy packing", () => {
   const rows = [
-    // three afk-claude builder lanes: 2, 4, 10 (the 10 spans two models)
     row({ project: "afk-claude", taskId: "1", costUsd: 2 }),
     row({ project: "afk-claude", taskId: "2", costUsd: 4 }),
     row({ project: "afk-claude", taskId: "3", costUsd: 6 }), row({ project: "afk-claude", taskId: "3", costUsd: 4 }),
@@ -111,7 +108,6 @@ test("usageInsights: lane median/p90, verdicts, small roles and greedy packing",
 
   assert.equal(r.nonUi.smallRoles.costUsd, 3 + 150 + 5 + 30);
   assert.equal(r.nonUi.smallRoles.weekShare, 0.05);
-  // cheapest first: preflight 5, integration 3 -> 3, 5, fixer 30, verifier 150 (=188), then afk builders 16 overflows.
   assert.deepEqual(r.recommendation.packed.map((i) => i.id), ["role:integration", "role:preflight", "role:fixer", "role:verifier"]);
   assert.deepEqual(r.recommendation.skipped.map((i) => i.id), ["builders:afk-claude"]);
   assert.equal(r.recommendation.leftUsd, 12);

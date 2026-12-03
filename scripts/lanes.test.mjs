@@ -1,5 +1,3 @@
-// scripts/lanes.test.mjs — lane efficiency rows, report and the code-map comparison.
-// Fixtures only: every test points the readers at a temp transcripts root.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -24,12 +22,10 @@ const assistant = (context, calls = [], { model = "claude-opus-5-5", output = 10
   message: { id: `m${++msg}`, model, content: calls.map(([name, input]) => ({ type: "tool_use", id: `t${msg}${name}`, name, input })), usage: { input_tokens: 10, cache_read_input_tokens: context - 10, cache_creation_input_tokens: 0, output_tokens: output } },
 });
 const user = (text, cwd, at = "2026-10-06T09:59:00Z") => JSON.stringify({ type: "user", cwd, timestamp: at, message: { content: text } });
-// A large tool result: skipped before parsing, so it must not change any number.
 const toolResult = () => JSON.stringify({ type: "user", timestamp: "2026-10-06T10:00:30Z", message: { content: [{ type: "tool_result", content: "x".repeat(5000) }] } });
 
 const BUILDER = (task, attempt = 1) => `Read the file /Users/x/.afk-claude/epics/Users-x-code-projects-atlas-workspace-841/atlas-workspace/.afk/runs/${task}/builder-${attempt}/prompt.md and execute`;
 
-// A builder lane: explore twice (Read, then a grep), graphify once, then edit.
 const builderLane = (task, { readMap = false, grow = 30_000 } = {}) => [
   user(BUILDER(task), cwdOf("atlas-workspace", 841)),
   assistant(20_000, [["Read", { file_path: readMap ? "docs/CODE-MAP.md" : "src/a.ts" }]]),
@@ -82,14 +78,9 @@ test("laneOf re-reads a transcript only when its size or mtime moves, and persis
   assert.ok(existsSync(process.env.AFK_LANES_CACHE), "rows are written to the disk cache");
 });
 
-// The dashboard's warm-up worker, its /lanes workers and the hub each hold their
-// own cache and write one file. Written in place, a reader could parse half of
-// one, and loadCache then started empty without a word.
 test("two processes writing one lanes cache at once never leave a reader a partial file", async (t) => {
   const cachePath = join(scratch, "shared-cache.json");
   writeFileSync(cachePath, JSON.stringify({ version: CACHE_VERSION, rows: {} }));
-  // Distinct tool names make each row big, so the file passes 1 MB and one
-  // write takes long enough for a reader to land inside it.
   const wideLane = (task, k) => [
     user(BUILDER(task), cwdOf("atlas-workspace", 841)),
     assistant(20_000, Array.from({ length: 4_000 }, (_, i) => [`tool_${k}_${task}_${i}_${"w".repeat(40)}`, {}])),
@@ -99,7 +90,6 @@ test("two processes writing one lanes cache at once never leave a reader a parti
     const r = root();
     for (let task = 1; task <= 5; task += 1) write(r, GP, `w${task}`, wideLane(task, k));
     const lanes = JSON.stringify(new URL("./lanes.mjs", import.meta.url).href);
-    // Each round appends to a transcript, so the row moves and saveCache writes.
     const code = `import { appendFileSync } from "node:fs";
       const m = await import(${lanes});
       for (let i = 0; i < ${ROUNDS}; i += 1) {
@@ -233,15 +223,11 @@ test("the dashboard serves /lanes, /lanes/compare and /lanes.html", async (t) =>
 test("collectLanes finds AFK sessions by their opening, in any folder, and skips interactive ones", () => {
   const r = root();
   const now = Date.parse("2026-10-09T12:00:00Z");
-  // A plan-reviewer run from the project's main checkout, with a large attachment before its first user line.
   const attachment = JSON.stringify({ type: "attachment", attachment: { content: "y".repeat(200_000) } });
   write(r, "-Users-x-code-projects-riverbend", "pr", [attachment, user("You are the plan-reviewer for an automated parallel task runner.", "/Users/x/code/projects/riverbend"), assistant(9_000)].join("\n"), now - 3_600_000);
-  // A merger in a temp folder; its prompt names the epic worktree.
   const merger = "You are a fresh merger agent integrating exactly ONE completed task into main.\n\nTask ID: 72\nTask worktree verification:\n{\"cwd\":\"/Users/x/.afk-claude/worktrees/Users-x-afk-claude-epics-Users-x-code-projects-harbour-486-harbour/72/harbour\"}";
   write(r, "-private-var-folders-ab-T-afk-merge-Xy12", "m", [user(merger, "/private/var/folders/ab/T/afk-merge-Xy12"), assistant(7_000, [["Edit", { file_path: "a" }]])].join("\n"), now - 3_600_000);
-  // A worktree folder that does not carry "afk-claude-epics" in its name.
   write(r, "-Users-x--afk-claude-worktrees-Users-x-code-projects-riverbend-72-riverbend-role-cwd-supervise-72", "s", [user("You are the supervisor of one running AFK epic.", "/Users/x/.afk-claude/worktrees/Users-x-code-projects-riverbend-72-riverbend/role-cwd-supervise-72"), assistant(5_000)].join("\n"), now - 3_600_000);
-  // The owner's own session in the same main checkout folder: not a lane.
   write(r, "-Users-x-code-projects-riverbend", "me", [user("I want to explore making the pills movable", "/Users/x/code/projects/riverbend"), assistant(5_000)].join("\n"), now - 3_600_000);
   write(r, "-private-var-folders-ab-T-afk-merge-Xy12", "ping", [user("Reply with the single word: OK", "/private/var/folders/ab/T/afk-merge-Xy12"), assistant(1_000)].join("\n"), now - 3_600_000);
 

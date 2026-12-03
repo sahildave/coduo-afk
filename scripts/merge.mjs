@@ -1,36 +1,3 @@
-// `afk merge <epic>` — merge one epic's PR when every guardrail passes (#189).
-//
-// The verb evaluates every guardrail in scripts/merge-guards.mjs (#188), plus
-// two of its own (`epic-closed`, `pr-head`), prints each as
-// `PASS|FAIL|WAIT <name>: <evidence>`, and merges only when all pass:
-// `gh pr ready` for a draft, then `gh pr merge <n> --<method>
-// --match-head-commit <sha>`. After the merge it runs the project's health
-// probe and, when the probe is green, lands the PR the `coduo-land-pr` way:
-// closes the issues, deletes the remote branch, prunes the lanes and removes
-// a clean epic worktree.
-//
-// Fail direction: CLOSED. Any `fail` or `wait` is a refusal, posted once on the
-// PR. There is no flag that skips a guardrail: no --force, no --admin, no
-// --skip-*. One PR per call, one merge per machine at a time (`merge.lock` in
-// the Runner's home), and nothing here ever reverts: a red probe prints the
-// revert for a human.
-//
-// Exit codes: 0 merged (or a dry run with every guardrail passing), 1 refused,
-// 2 merged with a red health probe.
-//
-// Two merge paths (#212). With no `merge.author` in .afk-setup/config.yaml the
-// merge goes through `gh pr merge`, and is authored by whoever runs the verb.
-// With one, the verb merges itself, for repos that deploy only one author's
-// commits: `git merge --no-ff` of the guarded head sha into the fetched base,
-// in a throwaway detached worktree, authored and committed as `merge.author`
-// with one `Co-Authored-By:` trailer per `merge.coAuthors` entry, then a plain
-// (never forced) push of the base. The guardrails and the head-sha check are
-// the same on both paths; the local path re-reads the PR head and the remote
-// branch head just before merging and refuses if either moved off the sha the
-// guardrails ran on, and it merges that sha, never the branch name.
-//
-// `gh` and `git` arrive as injectable runners, the `exec` pattern of
-// `findEpicPr` in scripts/pr.mjs: `(command, options) => { status, stdout, stderr }`.
 import { randomUUID } from "node:crypto";
 import { appendFileSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -52,18 +19,12 @@ export const DEFAULT_WAIT_HOURS = 8;
 const PROBE_TAIL_LINES = 20;
 const TASK_DONE = new Set(["passed", "no-op"]);
 
-/** The verb's refusal comments carry this, so it can find its own last one. */
 export const verdictMarker = (epic) => `<!-- afk:merge-verdict ${epic} -->`;
 
 const short = (sha) => (sha ? String(sha).slice(0, 12) : "(none)");
 const LABEL = { pass: "PASS", fail: "FAIL", wait: "WAIT" };
 export const renderGuardLine = (guard) => `${LABEL[guard.status] ?? "FAIL"} ${guard.name}: ${guard.evidence}`;
 
-// ---------------------------------------------------------------------------
-// The merge lock: one merge at a time on this machine
-// ---------------------------------------------------------------------------
-
-/** `~/.afk-claude/merge.lock`, beside the gate lock. */
 export const mergeLockPath = () => resolve(
   process.env.AFK_MERGE_LOCK_DIR ? resolve(process.env.AFK_MERGE_LOCK_DIR) : join(homedir(), ".afk-claude"),
   "merge.lock",
@@ -73,13 +34,6 @@ const readJson = (path) => {
   try { return JSON.parse(readFileSync(path, "utf8")); } catch { return null; }
 };
 
-/**
- * Take the lock, or name its live holder. A dead holder is taken over through
- * the gate lock's breaker (`takeOver`), so two takers never both win. Created
- * with `link(2)` from a complete temp file, as the gate lock is.
- *
- * @returns {{release: Function} | {held: object}}
- */
 export const takeMergeLock = ({ path = mergeLockPath(), holder = {}, alive = pidAlive }) => {
   const token = randomUUID();
   const record = { pid: process.pid, ...holder, since: new Date().toISOString(), token };
@@ -119,11 +73,6 @@ export const takeMergeLock = ({ path = mergeLockPath(), holder = {}, alive = pid
 const describeHolder = (holder) =>
   `${holder.project ?? "an unknown project"}${holder.epic == null ? "" : ` epic #${holder.epic}`} (pid ${holder.pid}, since ${holder.since ?? "unknown"})`;
 
-// ---------------------------------------------------------------------------
-// The verb's own two guardrails
-// ---------------------------------------------------------------------------
-
-/** Every task passed (or was a confirmed no-op), and every `gate: after` accepted. */
 export const epicClosedGuard = (state) => {
   const name = "epic-closed";
   const dag = state?.dag ?? null;
@@ -142,7 +91,6 @@ export const epicClosedGuard = (state) => {
   return { name, status: "pass", evidence };
 };
 
-/** The PR's head is the local and the remote branch head, and the PR is this epic's. */
 export const prHeadGuard = ({ pr, epic, branch, root, git }) => {
   const name = "pr-head";
   if (pr.state !== "OPEN") return { name, status: "fail", evidence: `PR #${pr.number} is ${pr.state}, not open` };
@@ -160,17 +108,8 @@ export const prHeadGuard = ({ pr, epic, branch, root, git }) => {
     : { name, status: "fail", evidence: `${evidence}: the heads differ` };
 };
 
-// ---------------------------------------------------------------------------
-// Merge method: what the repository's last five merged PRs used
-// ---------------------------------------------------------------------------
-
 const METHOD_QUERY = "query($owner:String!,$name:String!){repository(owner:$owner,name:$name){pullRequests(states:MERGED,first:5,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number mergeCommit{messageHeadline parents{totalCount}}}}}}";
 
-/**
- * Two parents is a merge commit; one parent with GitHub's "Title (#n)" headline
- * is a squash; one parent otherwise is a rebase. The method most of the five
- * used wins; a tie, or no answer, is a merge commit.
- */
 export const pickMergeMethod = ({ gh, repo, root }) => {
   const [owner, name] = String(repo).split("/");
   const result = gh(`gh api graphql -F owner=${shellQuote(owner)} -F name=${shellQuote(name)} -f query=${shellQuote(METHOD_QUERY)}`, { cwd: root });
@@ -197,17 +136,11 @@ export const pickMergeMethod = ({ gh, repo, root }) => {
   return { method: ranked[0][0], evidence: `${ranked[0][0]}: ${ranked[0][1]} of the last ${nodes.length} merged PRs (${listed})` };
 };
 
-// ---------------------------------------------------------------------------
-// The verb
-// ---------------------------------------------------------------------------
-
-/** `{ name, email }` when this repo merges as a configured author, else null. */
 export const mergeAuthor = (config) => {
   const author = config?.merge?.author;
   return author?.name && author?.email ? { name: author.name, email: author.email } : null;
 };
 
-/** The local merge commit's message: GitHub's headline, then the trailers. */
 export const localMergeMessage = ({ pr, branch, coAuthors = [] }) => `${[
   `Merge pull request #${pr.number} from ${branch}`,
   "",
@@ -217,9 +150,6 @@ export const localMergeMessage = ({ pr, branch, coAuthors = [] }) => `${[
 
 const usage = "usage: afk merge <epic> [--root=<run root>] [--repo=<owner/name>] [--dry-run] [--wait[=<hours>]]";
 
-/**
- * @returns {Promise<number>} the exit code
- */
 export const mergeVerb = async ({
   epic,
   repo,
@@ -238,8 +168,6 @@ export const mergeVerb = async ({
   probeTimeoutMs = PROBE_TIMEOUT_MS,
   acceptanceRoot,
 }) => {
-  // A lane does not merge the epic it is part of — the same rule `--accept`
-  // follows in scripts/auto.mjs. Checked before anything is called.
   if (env.RUNNER_TASK_ID) {
     log(`MERGE: refusing inside task ${env.RUNNER_TASK_ID}'s agent environment. An epic's PR is merged from outside the run, not by one of its lanes.`);
     return 1;
@@ -250,8 +178,6 @@ export const mergeVerb = async ({
   }
   epic = String(epic);
   root = resolve(root);
-  // The run state is the evidence every guardrail reads, and `afk finish`
-  // removes it — so the verb runs before finish, against the epic's run root.
   const state = readJson(join(root, ".afk", "state.json"));
   const stateEpic = normalizeId(state?.dag?.epic?.id ?? state?.dag?.epic ?? state?.epic?.id ?? null);
   if (!state?.dag || stateEpic !== epic) {
@@ -268,7 +194,6 @@ export const mergeVerb = async ({
     try {
       config = loadConfig(root);
     } catch (error) {
-      // Fail closed: the guardrails that read config fail on an empty one.
       log(`MERGE: .afk-setup/config.yaml did not load (${error.message}); the guardrails that read it will fail.`);
       config = {};
     }
@@ -289,7 +214,6 @@ export const mergeVerb = async ({
   }
   const project = slug.split("/")[1] ?? slug;
 
-  // One evaluation: the PR, every guardrail, the method. Reads only.
   const evaluate = () => {
     const found = findEpicPr({ repo: slug, branch, exec, cwd: root });
     if (!found) return { refusal: `no PR exists for ${branch} in ${slug}. Nothing to merge.` };
@@ -299,8 +223,6 @@ export const mergeVerb = async ({
     ));
     const ctx = { root, epicId: epic, taskId: null, state, config, base: pr.baseRefName || "main", repo: slug, gh: exec, git, acceptanceRoot };
     const guards = evaluateMergeGuards(ctx);
-    // A delegated gate that needed walkthrough evidence is re-checked here, at
-    // the head being merged, one line per gate.
     for (const [id, delegation] of Object.entries(state.delegations ?? {})) {
       if (delegation?.evidence !== "walkthrough") continue;
       const result = evaluateGuard("walkthrough", { ...ctx, taskId: id, delegation });
@@ -388,8 +310,6 @@ export const mergeVerb = async ({
     }
   }
 
-  // --- helpers that close over the run --------------------------------------
-
   function postComment(number, body) {
     const dir = mkdtempSync(join(tmpdir(), "afk-merge-"));
     const path = join(dir, "comment.md");
@@ -401,8 +321,6 @@ export const mergeVerb = async ({
     }
   }
 
-  // One comment per distinct refusal: the same verdict and lines as the verb's
-  // own last comment on the PR is not posted again.
   function postVerdict({ pr, verdict, guards }) {
     const body = [
       verdictMarker(epic),
@@ -427,8 +345,6 @@ export const mergeVerb = async ({
     if (posted.status !== 0) log(`MERGE: could not comment on PR #${pr.number}: ${String(posted.stderr ?? "").trim()}`);
   }
 
-  // The configured-author path (#212). Throws, before anything is pushed, on a
-  // head that moved since the guardrails ran, a conflict or a rejected push.
   function localMerge({ pr, author }) {
     const sha = pr.headRefOid;
     const base = pr.baseRefName || "main";
@@ -437,7 +353,6 @@ export const mergeVerb = async ({
       if (result.status !== 0) throw new Error(`git could not ${what}: ${String(result.stderr || result.stdout || "").trim().split("\n")[0]}`);
       return String(result.stdout ?? "").trim();
     };
-    // The same head-sha check `--match-head-commit` makes, made at merge time.
     const current = JSON.parse(ghOk(`gh pr view ${pr.number} --repo ${shellQuote(slug)} --json headRefOid`, `re-read PR #${pr.number}'s head`)).headRefOid;
     const remote = gitOk(`git ls-remote origin ${shellQuote(`refs/heads/${branch}`)}`, `read origin/${branch}`).split(/\s+/)[0] || null;
     if (current !== sha || remote !== sha) {
@@ -462,7 +377,6 @@ export const mergeVerb = async ({
         throw new Error(`git could not merge ${short(sha)} into origin/${base}: ${String(merged.stderr || merged.stdout || "").trim().split("\n")[0]}`);
       }
       const mergeSha = gitOk("git rev-parse HEAD", "read the merge commit", { cwd: tree });
-      // Never forced: a base that moved since the fetch rejects the push.
       gitOk(`git push -q origin ${mergeSha}:${shellQuote(`refs/heads/${base}`)}`, `push ${base}`);
       return { mergeSha, mergedAt: new Date(now()).toISOString() };
     } finally {
@@ -471,7 +385,6 @@ export const mergeVerb = async ({
     }
   }
 
-  // The gh path: GitHub merges, authored by whoever runs gh.
   function ghMerge({ pr }) {
     const { method, evidence } = pickMergeMethod({ gh: exec, repo: slug, root });
     log(`  method: ${evidence}`);
@@ -534,8 +447,6 @@ export const mergeVerb = async ({
       return 2;
     }
 
-    // The merge stands whatever happens from here: a landing step that throws
-    // is reported, never turned into a refusal.
     let landed;
     try {
       landed = land({ pr, mergeSha });
@@ -574,7 +485,6 @@ export const mergeVerb = async ({
   function runProbe() {
     const command = config?.merge?.healthProbe;
     if (!command) {
-      // `launch-status` has already refused a launched project with no probe.
       log("MERGE: no probe declared; pre-launch, so going on.");
       return { declared: false, exit: null, ms: null, tail: [] };
     }
@@ -587,7 +497,6 @@ export const mergeVerb = async ({
     return { declared: true, exit, ms, tail };
   }
 
-  // Fail direction: open. A measurement is never worth failing a merge that happened.
   function writeMeasureRow({ pr, mergeSha, mergedAt, delegatedGates, guards, probe }) {
     try {
       const row = buildMergeRow({ project, epic, pr: pr.number, mergeSha, mergedAt, delegatedGates, guards, probe, state });
@@ -599,7 +508,6 @@ export const mergeVerb = async ({
     }
   }
 
-  // The `coduo-land-pr` steps, for this epic only. Touches no other checkout.
   function land({ pr, mergeSha }) {
     const shipped = `Shipped in #${pr.number} (${short(mergeSha).slice(0, 7)}).`;
     const closed = [];
@@ -634,8 +542,6 @@ export const mergeVerb = async ({
     return { closed, leftOpen, problems };
   }
 
-  // Last: it deletes the run root. Only the epic's own `--worktree` checkout,
-  // only when `git status --porcelain` is empty, and never with force.
   function removeWorktreeIfClean() {
     const main = mainCheckout(root);
     if (!ownedEpicParent({ root, main, epicId: epic })) return;
