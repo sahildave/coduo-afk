@@ -705,9 +705,7 @@ export const runSupervisor = async ({
         resolve(supervisorDir(root, key), "decision.json"),
         `${JSON.stringify(decision, null, 2)}\n`,
       );
-    } catch {
-      return decision;
-    }
+    } catch {}
     return decision;
   };
 

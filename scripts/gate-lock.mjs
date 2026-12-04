@@ -71,7 +71,7 @@ export const takeOver = (path, dead, between = () => {}) => {
     if (error.code !== 'EEXIST') throw error;
     try {
       if (Date.now() - statSync(breaker).mtimeMs > BREAKER_STALE_MS) rmSync(breaker, { force: true });
-    } catch { return false; }
+    } catch {}
     return false;
   }
   try {
@@ -133,7 +133,7 @@ export const acquireGateLock = async ({
     released = true;
     process.removeListener('exit', onExit);
     if (readGateHolder(path)?.token === token) {
-      try { unlinkSync(path); } catch { return; }
+      try { unlinkSync(path); } catch {}
     }
   };
   return { release, waitedMs };
@@ -161,7 +161,7 @@ export const withGateLock = async ({
         try {
           mkdirSync(dirname(waitPath), { recursive: true });
           writeFileSync(waitPath, `${JSON.stringify({ pid: process.pid, kind, holder })}\n`);
-        } catch { return; }
+        } catch {}
       },
       ...options,
     });

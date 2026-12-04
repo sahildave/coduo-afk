@@ -27,7 +27,7 @@ const signalLaneGroup = (pid, worktree, signal = "SIGTERM") => {
   const groupIsOurs = recordedLaneStillOwns(pid, worktree);
   process.kill(pid, signal);
   if (!groupIsOurs) return;
-  try { process.kill(-pid, signal); } catch { /* group gone, or never ours */ }
+  try { process.kill(-pid, signal); } catch {}
 };
 
 const laneRunning = (pid) => {
@@ -95,7 +95,7 @@ export const stopProcessesUnder = (dirs, { selfPid = process.pid, settleMs = 3_0
   const pids = [...new Set(processCwds()
     .filter(({ pid, cwd }) => !spared.has(pid) && roots.some((dir) => cwd === dir || cwd.startsWith(`${dir}/`)))
     .map(({ pid }) => pid))];
-  const send = (pid, signal) => { try { process.kill(pid, signal); } catch { /* already gone */ } };
+  const send = (pid, signal) => { try { process.kill(pid, signal); } catch {} };
   for (const pid of pids) send(pid, "SIGTERM");
   const deadline = Date.now() + settleMs;
   let left = pids;

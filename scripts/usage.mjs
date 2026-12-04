@@ -119,9 +119,7 @@ export const loadUsageCache = (path = usageCachePath()) => {
       const messages = new Map(parsed.messages.map(([id, ...values]) => [id, Object.fromEntries(MESSAGE_KEYS.map((k, i) => [k, values[i]]))]));
       cache.set(file, { key, parsed: { ...parsed, messages } });
     }
-  } catch {
-    return undefined;
-  }
+  } catch {}
 };
 
 export const saveUsageCache = (path = usageCachePath(), now = Date.now()) => {
@@ -133,9 +131,7 @@ export const saveUsageCache = (path = usageCachePath(), now = Date.now()) => {
   try {
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, JSON.stringify({ version: USAGE_CACHE_VERSION, rows }));
-  } catch {
-    return undefined;
-  }
+  } catch {}
 };
 
 export const parseTranscript = (path) => {

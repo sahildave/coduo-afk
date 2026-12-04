@@ -38,6 +38,10 @@ Context is read from the transcript's last assistant message: input plus cache-r
 
 Tokens in the prompt of the transcript's last assistant call, or null.
 
+### `scripts/cos-handoff.mjs`: `try { hook = JSON.parse(readStdin() || "{}"); } catch {}`
+
+no hook input
+
 ### `scripts/cos-handoff.test.mjs`: `import test from "node:test";`
 
 scripts/cos-handoff.test.mjs — the derived handoff (#229). A fixture store,

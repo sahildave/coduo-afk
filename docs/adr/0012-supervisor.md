@@ -108,7 +108,7 @@ a PR — the lane failed its gate and that judgment is a human's.
 Includes an unimportable module, a thrown entry point and a notifier
 that blew up. None of them is the run's problem.
 
-### `scripts/auto.mjs`: `} catch {`
+### `scripts/auto.mjs`: `} catch {}`
 
 Even the log line is optional.
 

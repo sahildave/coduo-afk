@@ -69,7 +69,7 @@ esac`);
 const startHub = async (m, extraEnv = {}, port) => {
   port ??= await freePort();
   const child = spawn(process.execPath, [afk, "hub", `--port=${port}`], { env: { ...m.env, ...extraEnv }, stdio: ["ignore", "pipe", "pipe"], detached: true });
-  const killGroup = (signal) => { try { process.kill(-child.pid, signal); } catch { return; } };
+  const killGroup = (signal) => { try { process.kill(-child.pid, signal); } catch {} };
   let out = "";
   child.stdout.on("data", (chunk) => { out += chunk; });
   child.stderr.on("data", (chunk) => { out += chunk; });

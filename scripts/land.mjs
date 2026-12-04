@@ -15,7 +15,7 @@ const ciGreen = ({ gh, repo, number, config }) => {
   const name = "ci-green";
   const result = gh(`gh pr checks ${number} --repo ${shellQuote(repo)} --json name,state`);
   let checks = null;
-  try { checks = JSON.parse(String(result.stdout ?? "").trim() || "null"); } catch { /* below */ }
+  try { checks = JSON.parse(String(result.stdout ?? "").trim() || "null"); } catch {}
   if (!Array.isArray(checks)) {
     if (/no checks reported/i.test(`${result.stderr ?? ""}${result.stdout ?? ""}`)) checks = [];
     else return check(name, "fail", `gh could not list the checks on PR #${number}: ${String(result.stderr ?? "").trim() || "no output"}`);
@@ -97,7 +97,7 @@ export const cli = (args = process.argv.slice(2), { root = process.cwd(), gh = r
   const exec = (command) => gh(command, { cwd: root });
   const view = exec(`gh pr view ${number} --repo ${shellQuote(repo)} --json number,state,isDraft,title,body,baseRefName,headRefName,headRefOid,isCrossRepository,author,reviews,comments`);
   let pr = null;
-  try { pr = JSON.parse(String(view.stdout ?? "")); } catch { /* below */ }
+  try { pr = JSON.parse(String(view.stdout ?? "")); } catch {}
   if (view.status !== 0 || !pr?.number) {
     say(`LAND: gh could not read ${repo}#${number}: ${String(view.stderr || view.stdout || "no output").trim().split("\n")[0]}`);
     return 1;

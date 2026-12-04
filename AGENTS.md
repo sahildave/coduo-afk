@@ -232,7 +232,8 @@ Not built in yet. Until it is, a builder that runs out of context is lost work.
   record under `docs/adr/`, where the swept comments now live, grouped by subject, each
   under ``### `path`: <code line>``: before changing a file, read its entries
   (`grep -l scripts/foo.mjs docs/adr`). After deleting comments run `scripts/no-comments --update`, which only lowers
-  the baseline; `--show <file>` prints a file's comment lines.
+  the baseline; `--show <file>` prints a file's comment lines. An ignored error is a
+  bare `catch {}`; the reason, if any, lives in `docs/adr`.
 - A test that needs a port takes one from `freePort()` in `scripts/free-port.mjs`,
   which binds 0 and lets the kernel choose. Fourteen call sites used to compute
   one from `process.pid` with a per-file base and modulus; the ranges overlapped,

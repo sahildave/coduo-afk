@@ -74,7 +74,7 @@ const repoName = (root) => {
   const name = (dir.split('/').pop() === '.git' ? dirname(dir).split('/').pop() : dir.split('/').pop().replace(/\.git$/, ''))
     ?.replace(/[^A-Za-z0-9._-]+/g, '-') || checkoutName(root);
   let claim = null;
-  try { claim = readFileSync(resolve(codeWorktrees(), name, REPO_CLAIM), 'utf8').trim(); } catch { claim = null; }
+  try { claim = readFileSync(resolve(codeWorktrees(), name, REPO_CLAIM), 'utf8').trim(); } catch {}
   return !claim || claim === dir ? name : hashedName(name, dir);
 };
 const claimRepo = (root) => {
@@ -341,7 +341,7 @@ const rmdirIfEmpty = (dir) => {
 };
 
 const removeClaimFolder = (folder) => {
-  try { unlinkSync(resolve(folder, REPO_CLAIM)); } catch { return rmdirIfEmpty(folder); }
+  try { unlinkSync(resolve(folder, REPO_CLAIM)); } catch {}
   return rmdirIfEmpty(folder);
 };
 

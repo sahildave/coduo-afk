@@ -53,7 +53,7 @@ export const countOtherLanes = ({ dir = lanesDir(), alive = pidAlive, startedAt 
   for (const name of names) {
     const file = resolve(dir, name);
     let record = null;
-    try { record = JSON.parse(readFileSync(file, 'utf8')); } catch { record = null; }
+    try { record = JSON.parse(readFileSync(file, 'utf8')); } catch {}
     if (record && Number(record.pid) === process.pid) continue;
     if (!record || !alive(record.pid) || pidReused(record, startedAt)) { rmSync(file, { force: true }); continue; }
     lanes += 1;

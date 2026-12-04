@@ -264,7 +264,7 @@ export const priorAttemptsFor = ({ root, taskId, attempt }) => {
     try {
       const recordPath = resolve(builderRunDir(root, taskId, n), 'verification.json');
       verifications.push({ ...JSON.parse(readFileSync(recordPath, 'utf8')), recordPath });
-    } catch { continue; }
+    } catch {}
   }
   return renderPriorAttempts(verifications);
 };
@@ -446,7 +446,7 @@ export const runBuilder = async ({ root, config, task, worktree, branch, baseSha
   const reverted = new Set(protectedFiles);
   const produced = changed.filter((file) => !isBookkeeping(file, config) && !reverted.has(file));
   let manifestText = null;
-  try { manifestText = readFileSync(resolve(worktree, 'package.json'), 'utf8'); } catch { manifestText = null; }
+  try { manifestText = readFileSync(resolve(worktree, 'package.json'), 'utf8'); } catch {}
   const readSibling = (file) => {
     try { return readFileSync(resolve(worktree, file), 'utf8'); } catch { return ''; }
   };

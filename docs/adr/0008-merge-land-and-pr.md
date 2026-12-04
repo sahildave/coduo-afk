@@ -647,6 +647,10 @@ A delegated gate that needed walkthrough evidence is re-checked here, at the hea
 
 One comment per distinct refusal: the same verdict and lines as the verb's own last comment on the PR is not posted again.
 
+### `scripts/merge.mjs`: `} catch {}` (in `postVerdict`)
+
+unreadable: post
+
 ### `scripts/merge.mjs`: `function localMerge({ pr, author }) {`
 
 The configured-author path (#212). Throws, before anything is pushed, on a head that moved since the guardrails ran, a conflict or a rejected push.

@@ -306,8 +306,8 @@ const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 /* ---------- state: the owner's picks, kept across redraws ---------- */
 const KEY = "afk-hub-artifact:v1";
 const S = { tab: "hub", answers: {}, sent: {}, note: "", open: {}, gtab: {} };
-try { Object.assign(S, JSON.parse(localStorage.getItem(KEY) || "{}")); } catch { /* storage off: state lasts the visit */ }
-const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ tab: S.tab, answers: S.answers, sent: S.sent, note: S.note })); } catch { /* see above */ } };
+try { Object.assign(S, JSON.parse(localStorage.getItem(KEY) || "{}")); } catch {}
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ tab: S.tab, answers: S.answers, sent: S.sent, note: S.note })); } catch {} };
 
 let snap = null;      // the snapshot drawn; null until the db holds one
 let now = Date.now();

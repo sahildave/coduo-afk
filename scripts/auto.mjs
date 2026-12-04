@@ -2141,9 +2141,7 @@ export const runAuto = async ({
     }).catch((error) => {
       try {
         say(`AUTO: supervisor (${event}) failed; ignored — ${error?.message ?? error}`);
-      } catch {
-        return undefined;
-      }
+      } catch {}
     });
     return supervisorChain;
   };

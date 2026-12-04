@@ -311,7 +311,7 @@ Codex: commands arrive wrapped in a login shell, edits as `file_change`.
 > the same file, and an in-place write let a reader parse half of one and start empty.
 > The temp name is per writer (pid and thread), so two writers never share one.
 
-### `scripts/lanes.mjs`: `try { rmSync(tmp, { force: true }); } catch { return; }`
+### `scripts/lanes.mjs`: `try { rmSync(tmp, { force: true }); } catch {}`
 
 > A read-only home only costs the next cold start.
 
@@ -690,7 +690,7 @@ or deferred) and a no-op are dropped; only distinct fixes are fixed.
 A lane's wall time: the sum of its stream's `result.duration_ms`, one per
 turn. A stream with no result event (a transcript, a lane that died) is null.
 
-### `scripts/measure.mjs`: `} catch { continue; }` (in `streamDurationMs`)
+### `scripts/measure.mjs`: `} catch {}` (in `streamDurationMs`)
 
 a torn line is not a turn
 
@@ -744,7 +744,7 @@ Append the close row. `once` is for the late writers (`afk archive`, the
 wave driver): they skip a close the runner already recorded. `mark: false`
 leaves the run folder untouched — backfill reads a run, it does not edit it.
 
-### `scripts/measure.mjs`: `} catch { return row; }` (after `appendRow(closeMarkerPath(afkDir), { closedAt });`)
+### `scripts/measure.mjs`: `} catch {}` (after `appendRow(closeMarkerPath(afkDir), { closedAt });`)
 
 the marker only prevents a duplicate row
 
@@ -926,7 +926,7 @@ on save: a month's scan never reads them.
 
 Fill the parse cache from disk. A missing or unreadable file starts empty.
 
-### `scripts/usage.mjs`: `} catch {` (in `loadUsageCache`, and the same in `saveUsageCache`)
+### `scripts/usage.mjs`: `} catch {}` (in `loadUsageCache`, and the same in `saveUsageCache`)
 
 no cache yet, or unreadable: start empty
 

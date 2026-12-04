@@ -554,7 +554,7 @@ The `afk status` line for a project waiting on another's gate, or null.
 
 gone already
 
-### `scripts/gate-lock.mjs`: `try { unlinkSync(path); } catch {`
+### `scripts/gate-lock.mjs`: `try { unlinkSync(path); } catch {}`
 
 already gone
 

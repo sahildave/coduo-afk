@@ -26,7 +26,7 @@ const loadCache = () => {
   try {
     const disk = JSON.parse(readFileSync(cachePath(), "utf8"));
     if (disk.version === CACHE_VERSION) cache = new Map(Object.entries(disk.rows));
-  } catch { cache = new Map(); }
+  } catch {}
   return cache;
 };
 const saveCache = () => {
@@ -38,7 +38,7 @@ const saveCache = () => {
     renameSync(tmp, cachePath());
     dirty = false;
   } catch {
-    try { rmSync(tmp, { force: true }); } catch { return; }
+    try { rmSync(tmp, { force: true }); } catch {}
   }
 };
 

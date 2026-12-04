@@ -21,7 +21,7 @@ const relay = (target, text, session, at, env) => new Promise((resolve) => {
   const limit = relayTimeoutMs(env);
   const timer = setTimeout(() => {
     timedOut = true;
-    try { process.kill(-child.pid, "SIGKILL"); } catch { /* already gone */ }
+    try { process.kill(-child.pid, "SIGKILL"); } catch {}
   }, limit);
   child.on("error", (error) => { clearTimeout(timer); resolve({ ok: false, reason: `relay failed: ${error.message}` }); });
   child.on("close", (code) => {

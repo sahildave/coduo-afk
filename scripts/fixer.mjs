@@ -618,7 +618,7 @@ export const unpassedLanes = ({ root, dag, state }) =>
         stage = kind;
         attempt = n;
         break;
-      } catch { continue; }
+      } catch {}
     }
     return {
       taskId: id,

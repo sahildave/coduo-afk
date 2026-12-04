@@ -48,7 +48,7 @@ export const main = async (argv, env = process.env) => {
   if (auto) {
     if (!run) { say("HANDOFF: skipped, no afk cos run is open."); return 0; }
     let hook = {};
-    try { hook = JSON.parse(readStdin() || "{}"); } catch { /* no hook input */ }
+    try { hook = JSON.parse(readStdin() || "{}"); } catch {}
     const tokens = hook.transcript_path ? contextTokens(hook.transcript_path) : null;
     if (tokens == null) { say("HANDOFF: skipped, no transcript usage to measure."); return 0; }
     if (tokens < AUTO_MIN_CONTEXT) { say(`HANDOFF: skipped, context ${tokens} tokens is under ${AUTO_MIN_CONTEXT}.`); return 0; }

@@ -57,7 +57,7 @@ export const takeMergeLock = ({ path = mergeLockPath(), holder = {}, alive = pid
         released = true;
         process.removeListener("exit", release);
         if (readJson(path)?.token === token) {
-          try { unlinkSync(path); } catch { /* already gone */ }
+          try { unlinkSync(path); } catch {}
         }
       };
       process.once("exit", release);
@@ -116,7 +116,7 @@ export const pickMergeMethod = ({ gh, repo, root }) => {
   let nodes = null;
   try {
     nodes = JSON.parse(String(result.stdout || "null"))?.data?.repository?.pullRequests?.nodes ?? null;
-  } catch { /* falls through */ }
+  } catch {}
   if (result.status !== 0 || !Array.isArray(nodes)) {
     return { method: "merge", evidence: `merge commit (could not read the last merged PRs: ${String(result.stderr || "no output").trim().split("\n")[0]})` };
   }
@@ -336,7 +336,7 @@ export const mergeVerb = async ({
     try {
       const comments = JSON.parse(String(read.stdout || "{}")).comments ?? [];
       last = comments.filter((comment) => String(comment.body ?? "").startsWith(verdictMarker(epic))).at(-1)?.body ?? null;
-    } catch { /* unreadable: post */ }
+    } catch {}
     if (last !== null && last.trim() === body.trim()) {
       log(`MERGE: PR #${pr.number}'s last afk merge comment already says this; not posting it again.`);
       return;

@@ -99,7 +99,6 @@ def page(slug, eyebrow, title, desc, width, height, body):
 """
 
 
-# 1. From idea to merged code: five artifacts, the skill that makes each one on the arrow.
 W1, Y, H, NW, GAP = 1124, 40, 64, 132, 104
 xs = [24 + i * (NW + GAP) for i in range(5)]
 cy = Y + H // 2
@@ -116,7 +115,6 @@ H1 = 168
     "Pipeline from an idea to an epic issue, its child issues, a pull request built unattended by afk epic, and the merge to main, with the skill that produces each step.",
     W1, H1, "".join(arrows + labels + nodes) + legend(H1 - 40, W1, ["input", "backend", "focal", "store"], backend="GitHub issue")))
 
-# 2. Inside one afk epic run.
 W2, RY, RH = 1312, 160, 64
 col = {"dag": (24, 120), "sch": (200, 120), "lane": (384, 152), "merge": (600, 136), "epic": (800, 120), "close": (984, 128), "pr": (1176, 112)}
 lane_y = [64, 160, 256]

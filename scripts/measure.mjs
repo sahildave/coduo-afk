@@ -321,7 +321,7 @@ const streamDurationMs = (text) => {
     try {
       const event = JSON.parse(line);
       if (event.type === "result" && Number.isFinite(event.duration_ms)) total = (total ?? 0) + event.duration_ms;
-    } catch { continue; }
+    } catch {}
   }
   return total;
 };
@@ -470,7 +470,7 @@ export const appendCloseRow = async ({ root, afkDir = resolve(root, ".afk"), epi
     if (mark) {
       try {
         appendRow(closeMarkerPath(afkDir), { closedAt });
-      } catch { return row; }
+      } catch {}
     }
     return row;
   } catch (error) {

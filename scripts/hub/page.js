@@ -41,8 +41,8 @@
   const token = $('meta[name="afk-hub-token"]').content;
   const KEY = "afk-hub:comments";
   const S = { comments: [], note: "" };
-  try { S.comments = JSON.parse(localStorage.getItem(KEY) || "[]"); } catch { /* storage off: the queue lasts as long as the page */ }
-  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S.comments)); } catch { /* see above */ } };
+  try { S.comments = JSON.parse(localStorage.getItem(KEY) || "[]"); } catch {}
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S.comments)); } catch {} };
 
   const toast = (msg) => { const t = h("div", { class: "ve-toast", role: "status" }, msg); document.body.append(t); setTimeout(() => t.remove(), 1800); };
   const last = $(".ve-last");
@@ -308,6 +308,6 @@
     try {
       const run = (await (await fetch(`${hub}/runs.json`)).json()).find((r) => r.id === current);
       if (!run || run.status === "not answering") location.reload();
-    } catch { /* the hub itself is down: nothing better to show */ }
+    } catch {}
   }, 60_000);
 })();

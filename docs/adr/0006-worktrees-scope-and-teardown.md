@@ -405,6 +405,10 @@ THE LEADER GOES FIRST BECAUSE IT IS IN THAT GROUP. Signalling the group first st
 
 THE GROUP SIGNAL IS GATED ON IDENTITY (#95). The leader signal stays unguarded — a dead pid must still raise so the fate reads honestly — but a `-pid` group signal is only sent when `recordedLaneStillOwns` proves the pid is the lane we recorded and not a recycled stranger. The identity is read BEFORE the leader signal, so a leader that honours SIGTERM in the same breath cannot turn the check into a false mismatch.
 
+### `scripts/teardown.mjs`: `try { process.kill(-pid, signal); } catch {}`
+
+group gone, or never ours
+
 ### `scripts/teardown.mjs`: `const laneRunning = (pid) => {`
 
 Is `pid` a process that is still RUNNING, as opposed to merely signallable?
@@ -704,7 +708,7 @@ first clone to make a worktree there writes its git directory into
 usual one clone per name. Read-only: only `claimRepo`, called when a
 worktree is created, writes the claim.
 
-### `scripts/worktree.mjs`: `try { claim = readFileSync(resolve(codeWorktrees(), name, REPO_CLAIM), 'utf8').trim(); } catch { claim = null; }`
+### `scripts/worktree.mjs`: `try { claim = readFileSync(resolve(codeWorktrees(), name, REPO_CLAIM), 'utf8').trim(); } catch {}`
 
 unclaimed
 
@@ -1004,7 +1008,7 @@ Remove a folder `orphanClaim` approved: unlink the claim, then `rmdir`. Never
 a recursive delete, so a folder that gained an entry after the check (another
 tool's worktree, a file) is kept with that entry. Never throws.
 
-### `scripts/worktree.mjs`: `try { unlinkSync(resolve(folder, REPO_CLAIM)); } catch { return rmdirIfEmpty(folder); }`
+### `scripts/worktree.mjs`: `try { unlinkSync(resolve(folder, REPO_CLAIM)); } catch {}`
 
 already gone
 
