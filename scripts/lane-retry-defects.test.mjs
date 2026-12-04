@@ -1,10 +1,3 @@
-// scripts/lane-retry-defects.test.mjs — #215: a lane that fails its own check
-// and is fixed by the builder's retry found a real defect, and owes a lesson
-// the same as one the post-merge check or the closeout fixer catches.
-//
-// Drives the retry end to end: attempt 1 red on its own check, attempt 2 green,
-// a merge, and a closeout and PR body that list the defect. The retried
-// builder is asked for a lesson; one that gives none shows `Lesson: missing`.
 import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -69,7 +62,6 @@ const runIn = async (repo, args) => {
   }
 };
 
-// Attempt 1 fails its own check on the code; attempt 2 passes it, with `lesson`.
 const builderWith = (firstOutput, lesson) => async ({ worktree, attempt }) => {
   if (attempt === 1)
     return { outcome: "failed", verification: { attempt, checks: [{ command: CHECK, code: 1, output: firstOutput }] } };
@@ -150,7 +142,6 @@ test("a held lane red never outlives its run: reset and attempt-resetting paths 
   const state = { tasks: { 7: { builderAttempt: 2, laneDefect: { command: CHECK, failedAttempt: 1 } } } };
   clearTaskRuntime(state, "7");
   assert.equal(state.tasks[7].laneDefect, undefined);
-  // An infra path reset the attempts to 0; the next pass is attempt 1, not a retry.
   const runtime = { laneDefect: { command: CHECK, failedAttempt: 1 } };
   assert.equal(recordLaneDefect(state, { taskId: "7", taskRuntime: runtime, verification: {}, attempt: 1 }), null);
   assert.equal(runtime.laneDefect, undefined);

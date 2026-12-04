@@ -1,4 +1,3 @@
-// scripts/sweep.test.mjs — the closeout sweep over an epic's run artefacts (#110).
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -19,8 +18,6 @@ const put = (root, relative, content = "x\n") => {
   writeFileSync(join(root, relative), content);
 };
 
-// A run branch as the closeout finds it: this epic's lane artefacts alongside a
-// sibling epic's (`afk epic --worktree` allows two live in one repo).
 const seedRepo = (t) => {
   const root = mkdtempSync(join(tmpdir(), "afk-sweep-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -58,7 +55,6 @@ test("the sweep removes this epic's artefacts, both prefixes, and leaves a sibli
     ".agents/evidence/999/01.png",
     "src/app.js",
   ]);
-  // Gone from the working tree too, not only the index.
   assert.equal(existsSync(join(root, ".afk-runs/204")), false);
   assert.equal(existsSync(join(root, ".agents/evidence/204")), false);
   assert.equal(existsSync(join(root, ".afk-runs/999/verification.json")), true);
@@ -106,16 +102,11 @@ test("the sweep commit is pathspec-limited: work someone else staged is neither 
 });
 
 test("a commit that fails after `git rm` puts the artefacts back, staged deletions included", (t) => {
-  // Reviewer-demonstrated: with the object store read-only, `git rm` succeeds
-  // and `git commit` fails, leaving `D .afk-runs/204/...` staged for the next
-  // un-pathspec'd `flushStatuses` commit to absorb under the wrong subject.
   const root = seedRepo(t);
   const head = gitIn(root, "rev-parse", "HEAD").trim();
   const objects = join(root, ".git", "objects");
   chmodSync(objects, 0o555);
   const sweep = sweepRunArtefacts({ root, epicId: "203", ids: ["204"] });
-  // Before the assertions: `seedRepo`'s cleanup hook runs first and cannot
-  // remove a read-only object store.
   chmodSync(objects, 0o755);
 
   assert.match(sweep.problem, /git commit failed/);

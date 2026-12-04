@@ -1,12 +1,3 @@
-// scripts/merge.test.mjs — `afk merge`, the guarded merge (#189).
-//
-// No test here calls GitHub: `gh` is `fakeGh`, which answers only the calls
-// the test scripted and throws on anything else, so a write nobody planned for
-// — a `pr merge` in a refusal test, say — fails the test instead of reaching
-// GitHub. `git` is real, against throwaway repositories with a local bare
-// `origin`, so `trial-merge`, `pr-head` and the branch delete run for real but
-// never anywhere that matters. The measure root, the merge lock and the
-// acceptance root are all temp directories.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -26,12 +17,7 @@ process.env.AFK_MEASURE_ROOT = join(SCRATCH, "measure");
 test.after(() => rmSync(SCRATCH, { recursive: true, force: true }));
 
 const WRITES = /^gh (pr (merge|ready|comment|close|edit)|issue (close|comment|edit)|api (?!graphql))/;
-// The reads a dry run is allowed to make; anything else fails the test.
 const READS = /^gh (issue view|pr list|pr view|pr checks|api graphql) /;
-
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
 
 const git = (cwd, ...args) => {
   const result = spawnSync("git", args, { cwd, encoding: "utf8" });
@@ -49,11 +35,6 @@ const commit = (root, files, message) => {
   return git(root, "rev-parse", "HEAD");
 };
 
-/**
- * A run root on branch `feat`, pushed to a bare `origin` that holds `main`,
- * with a closeout review, a fixer report and its gate at the head, and a run
- * state where every task passed and the one `gate: after` is accepted.
- */
 const makeRun = ({
   headFiles = { "src/app.js": "export const app = 1;\n" },
   mainAfter = null,
@@ -116,7 +97,6 @@ const makeRun = ({
 
 const CONFIG = { oneWayDoors: { migrations: ["migrations/**"] }, launchStatus: "pre-launch" };
 
-/** A `gh` that answers only what the test scripted, and throws on anything else. */
 const fakeGh = (script) => {
   const calls = [];
   const comments = [];
@@ -151,7 +131,6 @@ const MERGED_PRS = JSON.stringify({ data: { repository: { pullRequests: { nodes:
 ] } } } });
 const MERGE_SHA = "feedfacefeedfacefeedfacefeedfacefeedface";
 
-/** Every read and write a full merge makes. `overrides` replace by pattern source. */
 const script = (fx, { checks = [{ name: "test", state: "SUCCESS" }], pr = {}, comments = [], omit = [] } = {}) => {
   const rows = [
     [/^gh pr list /, { stdout: JSON.stringify([{ number: PR, state: "OPEN", isDraft: true }]) }],
@@ -185,10 +164,6 @@ const measureRows = () => {
   return existsSync(path) ? readFileSync(path, "utf8").trim().split("\n").map((line) => JSON.parse(line)) : [];
 };
 const cleanup = (fx) => rmSync(fx.dir, { recursive: true, force: true });
-
-// ---------------------------------------------------------------------------
-// The merge
-// ---------------------------------------------------------------------------
 
 test("every guardrail passes: ready, one guarded merge, the issue closes, the branch delete and a merge row", async () => {
   const fx = makeRun();
@@ -269,10 +244,6 @@ test("the fake gh throws on a call nobody scripted, so reaching an unscripted me
   }
 });
 
-// ---------------------------------------------------------------------------
-// Each guardrail failing in turn
-// ---------------------------------------------------------------------------
-
 const FAILURES = [
   ["review-at-head", { run: { state: (s) => ({ ...s, epicClose: { ...s.epicClose, verifier: { ...s.epicClose.verifier, skipped: "quota" } } }) } }],
   ["must-fix-cleared", { run: { left: ["src/app.js returns the wrong value"] } }],
@@ -334,7 +305,6 @@ test("a refusal identical to the verb's last comment posts no second comment", a
     assert.equal(code, 1);
     assert.equal(second.comments.length, 0, out);
     assert.match(out, /already says this; not posting it again/);
-    // A different verdict is a new comment.
     const third = fakeGh(script(fx, { checks: [{ name: "test", state: "PENDING" }], comments: earlier }));
     assert.equal((await drive(fx, { gh: third })).code, 1);
     assert.equal(third.comments.length, 1);
@@ -343,10 +313,6 @@ test("a refusal identical to the verb's last comment posts no second comment", a
     cleanup(fx);
   }
 });
-
-// ---------------------------------------------------------------------------
-// The lock
-// ---------------------------------------------------------------------------
 
 test("a merge lock held by a live pid refuses with no gh write; a dead holder is taken over", async () => {
   const fx = makeRun();
@@ -369,10 +335,6 @@ test("a merge lock held by a live pid refuses with no gh write; a dead holder is
     cleanup(fx);
   }
 });
-
-// ---------------------------------------------------------------------------
-// The health probe
-// ---------------------------------------------------------------------------
 
 test("a red probe exits 2, comments 'merged; health probe red', closes no issue and deletes no branch", async () => {
   const fx = makeRun();
@@ -419,10 +381,6 @@ test("a launched project with no probe declared is refused before any merge", as
     cleanup(fx);
   }
 });
-
-// ---------------------------------------------------------------------------
-// Dry run, --wait, lanes, run state
-// ---------------------------------------------------------------------------
 
 test("--dry-run prints every guardrail and the command, and records zero gh writes", async () => {
   const fx = makeRun();
@@ -526,10 +484,6 @@ test("a root with no run state for this epic is refused before any call", async 
     cleanup(fx);
   }
 });
-
-// ---------------------------------------------------------------------------
-// Merging as a configured author (#212)
-// ---------------------------------------------------------------------------
 
 const AUTHORED = {
   ...CONFIG,

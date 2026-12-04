@@ -1,9 +1,3 @@
-// scripts/model-check.test.mjs — the Opus 5.5 lane hardening:
-//
-//   1. a role silently moved to another model is recorded, logged and surfaced;
-//   2./3. the implementer's checklist lives in scratch outside the lane, is
-//      copied back under .afk/runs/, and is named to the supervisor;
-//   4. a verifier finding says how to show it fails, and that reaches the fixer.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -18,20 +12,12 @@ import { renderModelSwitches, renderPrBody } from './pr.mjs';
 import { normalizeReport, renderVerifierMarkdown, parseVerifierOutput, verifierDecision } from './verifier.mjs';
 import { fixerItems, renderFixerItems } from './fixer.mjs';
 
-// --- fixtures: stream.jsonl lines in the shape `claude -p --output-format
-// stream-json` writes them (checked against real lane streams) -------------
-
 const init = (model) => JSON.stringify({ type: 'system', subtype: 'init', model });
 const said = (model, extra = {}) =>
   JSON.stringify({ type: 'assistant', message: { model, content: [{ type: 'text', text: 'x' }] }, parent_tool_use_id: null, ...extra });
 const stream = (...lines) => `${lines.join('\n')}\n`;
 
-// --- 1. the pure reading -----------------------------------------------------
-
 test('a session whose later turns came from another model is a switch, with counts per model', () => {
-  // No real stream on this machine shows a safeguard switch yet; this fixture
-  // encodes the assumption stated in scripts/model-check.mjs (init keeps the
-  // starting model, later turns carry the fallback model).
   const raw = stream(
     init('claude-opus-5-5'),
     said('claude-opus-5-5'), said('claude-opus-5-5'),
@@ -54,7 +40,6 @@ test('every turn on the init model is a match and says nothing', () => {
 });
 
 test('no init model, or no assistant turns, is unknown, never an alarm', () => {
-  // A herdr pane, a Codex stream and a fast-forward merge all look like this.
   for (const raw of [
     '',
     stream(JSON.stringify({ type: 'result', subtype: 'success' })),
@@ -73,22 +58,14 @@ test('synthetic turns and sub-agent turns on another model are not a switch', ()
     init('claude-opus-5-5'),
     said('claude-opus-5-5'),
     said('<synthetic>'),
-    // A sub-agent runs on its own definition's model; that is a choice.
     said('claude-haiku-4-5', { parent_tool_use_id: 'toolu_1' }),
   );
   assert.deepEqual(observedModels(raw).counts, { 'claude-opus-5-5': 1 });
   assert.equal(modelCheck(raw).status, 'match');
 });
 
-// --- 1 + 3, end to end through a real builder --------------------------------
-
 const git = (cwd, ...args) => spawnSync('git', args, { cwd, encoding: 'utf8' });
 
-/**
- * A lane and a fake `claude` that reads its prompt from stdin, keeps a checklist
- * at the scratch path the prompt names, makes one edit, and answers on the
- * model `answeredOn` — the forced mismatch.
- */
 const fakeLane = (answeredOn) => {
   const repo = mkdtempSync(join(tmpdir(), 'afk-model-'));
   git(repo, 'init', '-b', 'main');
@@ -149,7 +126,6 @@ const build = async ({ repo, lane, baseSha, bin }) => {
 test('a builder moved to another model mid-lane is recorded, logged, noted on the branch — and still passes', async () => {
   const fixture = fakeLane('claude-opus-4-6');
   const { built, lines } = await build(fixture);
-  // Not failed: the work continued legitimately.
   assert.equal(built.outcome, 'ready_to_integrate');
   assert.deepEqual(built.verification.modelCheck, {
     started: 'claude-opus-5-5',
@@ -159,7 +135,6 @@ test('a builder moved to another model mid-lane is recorded, logged, noted on th
   const alarms = lines.filter((line) => /MODEL SWITCH/.test(line));
   assert.equal(alarms.length, 1, `expected one MODEL SWITCH line, got: ${JSON.stringify(lines)}`);
   assert.match(alarms[0], /builder 301 \(attempt 1\) started on claude-opus-5-5, later replies came from claude-opus-4-6 ×2\./);
-  // The copy restart and integration read back, off the task commit.
   const note = readLaneVerification(fixture.repo, '301', built.commitSha);
   assert.equal(note?.modelCheck?.status, 'switched');
 });
@@ -179,20 +154,16 @@ test('the checklist path is substituted, lies outside the lane, and is kept for 
   const scratch = prompt.match(/`(\/tmp\/[^`]*checklist\.md)`/)?.[1];
   assert.ok(scratch, 'the prompt names no /tmp checklist path');
   assert.ok(!resolve(scratch).startsWith(resolve(fixture.lane.worktree)), 'the checklist is inside the lane');
-  // Copied back under .afk/runs/, and the scratch removed.
   assert.equal(built.verification.checklistPath, join(runDir, 'checklist.md'));
   assert.match(readFileSync(built.verification.checklistPath, 'utf8'), /- \[x\] Orient/);
   assert.equal(existsSync(scratch), false);
-  // Nothing of it rode the branch.
   assert.equal(git(fixture.repo, 'show', '--name-only', '--format=', built.commitSha).stdout.trim(), 'feature.txt');
-  // And the supervisor is told where it is, for every lane event.
   const evidence = supervisorEvidence('lane_failed', { taskId: '301', verification: built.verification });
   assert.equal(evidence.artifacts.checklist, built.verification.checklistPath);
 });
 
 test('the scratch goes even when the agent run throws, and its parent is private', async () => {
   const fixture = fakeLane('claude-opus-5-5');
-  // A herdr that fails every call: `runHerdrRole` throws before any agent runs.
   writeFileSync(join(fixture.bin, 'herdr'), '#!/bin/sh\necho "herdr: no server" >&2\nexit 1\n');
   chmodSync(join(fixture.bin, 'herdr'), 0o755);
   const parent = `/tmp/afk-implementer-${process.getuid()}`;
@@ -225,8 +196,6 @@ test('the scratch path is under /tmp, per attempt, never in a worktree', () => {
   assert.notEqual(a, b);
 });
 
-// --- 1, surfaced where lane results are summarised ---------------------------
-
 test('the PR body names every switched lane, and says nothing on a clean run', () => {
   const switched = { started: 'claude-opus-5-5', observed: { 'claude-opus-4-6': 4 }, status: 'switched' };
   const state = {
@@ -241,14 +210,10 @@ test('the PR body names every switched lane, and says nothing on a clean run', (
   assert.doesNotMatch(body, /builder 302/);
   assert.match(renderModelSwitches({}, { modelCheck: switched }), /the closeout verifier started on/);
   assert.equal(renderModelSwitches({ tasks: { 302: state.tasks[302] } }, null), null);
-  // A clean run leaves no trace in the body, not even a blank line (the body's
-  // own blank-line collapse sees to it; this pins that it stays so).
   const clean = renderPrBody({ epic: { id: '9' }, dag: { tasks: [{ id: '302', title: 'b', dependsOn: [] }] }, state: { tasks: { 302: state.tasks[302] } }, renderedAt: 'T' });
   assert.doesNotMatch(clean, /\n\n\n## Progress/);
   assert.match(clean, /[^\n]\n\n## Progress/);
 });
-
-// --- 4. howToShowItFails -----------------------------------------------------
 
 const withProof = {
   axis: 'spec', severity: 'blocker', title: 'no auth check', detail: 'anyone can call it',
@@ -284,13 +249,11 @@ test('the fixer is handed the reproduction as its fail-first check', () => {
   const items = fixerItems({ status: 'ok', findings: [withProof], mustFix: [], criteria: [] });
   assert.equal(items[0].howToShowItFails, withProof.howToShowItFails);
   assert.match(renderFixerItems(items), /- shows it fails: curl -s localhost:3000\/api\/x returns 200 without a token/);
-  // A must-fix line restating the same finding keeps the reproduction.
   const merged = fixerItems({ status: 'ok', findings: [withProof], mustFix: ['no auth check'], criteria: [] });
   assert.equal(merged.length, 1);
   assert.equal(merged[0].howToShowItFails, withProof.howToShowItFails);
   const prompt = readFileSync(new URL('../prompts/fixer.md', import.meta.url), 'utf8');
   assert.match(prompt, /shows it fails.*fail-first/s);
-  // Bounded: only a local command that ends by itself, never a server or a human harness.
   assert.match(prompt, /local, non-interactive command that terminates/);
   assert.match(prompt, /dev:web:e2e/);
   assert.match(prompt, /skip it, say why/);
@@ -303,24 +266,18 @@ test('the verifier may not fill howToShowItFails with an excuse', () => {
   assert.match(prompt, /Never fill the field with an explanation/);
 });
 
-// --- the integrator's record describes its latest attempt ---------------------
-
 test('a clean integration retry clears the switch an earlier attempt recorded', async () => {
   const { recordIntegratorModelCheck } = await import('./auto.mjs');
   const switched = { started: 'claude-opus-5-5', observed: { 'claude-opus-4-6': 2 }, status: 'switched' };
   const taskRuntime = { lifecycle: 'running' };
   recordIntegratorModelCheck(taskRuntime, switched);
   assert.deepEqual(taskRuntime.integratorModelCheck, switched);
-  // The retry stayed on the model it started on: the PR must not name a switch the
-  // merge that landed never had.
   recordIntegratorModelCheck(taskRuntime, { ...switched, observed: { 'claude-opus-5-5': 1 }, status: 'match' });
   assert.equal('integratorModelCheck' in taskRuntime, false);
   assert.equal(renderModelSwitches({ tasks: { 301: taskRuntime } }), null);
-  // A fast-forward retry (no agent, `unknown`) replaces it too.
   recordIntegratorModelCheck(taskRuntime, switched);
   recordIntegratorModelCheck(taskRuntime, undefined);
   assert.equal('integratorModelCheck' in taskRuntime, false);
-  // And a second switch replaces the first rather than keeping the stale one.
   recordIntegratorModelCheck(taskRuntime, switched);
   const again = { ...switched, observed: { 'claude-sonnet-4-5': 1 } };
   recordIntegratorModelCheck(taskRuntime, again);

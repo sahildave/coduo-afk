@@ -1,7 +1,3 @@
-// A `gate: after` task's criteria describe what the human does at the gate, so
-// the closeout review cannot judge them (#78). They stay out of its counts, its
-// recommendation and the fixer's queue, and the closeout shows them under the
-// gate as the human's checklist.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -82,8 +78,6 @@ test("#78: the closeout lists the gate's criteria under the gate with its accept
   assert.match(accepted, /✅ 3 accepted 2026-11-29T09:30:00.000Z/);
   assert.match(accepted, /\n {2}- \[x\] `afk epic 1 --accept=3` has run\n {2}- \[x\] the running app shows the new panel/);
 
-  // (#78 review) A delegate's acceptance is a condition met, not a person who did
-  // each check, so its boxes stay unticked.
   const delegated = section(renderCloseout(
     dag({ gateAfter: true }),
     closed({ 3: { at: "2026-11-29T09:30:00.000Z", by: "delegate", condition: "CI green", note: null } }),
@@ -98,7 +92,6 @@ test("#78 review: the closeout fix pass skips a gate's criteria, even from a rep
   const skips = closeoutFixerSkips(gated, { tasks: { 2: { lifecycle: "passed" }, 3: { lifecycle: "passed" } } });
   assert.ok(skips.includes("3"), JSON.stringify(skips));
   assert.ok(!skips.includes("2"), "a built task that passed is still the fixer's");
-  // A pre-#78 report that scored the gate's criteria queues none of them.
   const stale = { criteria: [{ id: "3.1", taskId: "3", verdict: "unknown", text: "`afk epic 1 --accept=3` has run", evidence: "a person does this" }], findings: [], mustFix: [] };
   assert.deepEqual(fixerItems(stale, { skipTasks: skips }), []);
 });

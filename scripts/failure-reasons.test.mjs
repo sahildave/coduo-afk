@@ -1,8 +1,3 @@
-// scripts/failure-reasons.test.mjs — #79: a red builder attempt and a red
-// baseline name what was red. The retry line named nothing, so the line before
-// it ("stopped with 6 open checklist item(s)") read as the cause; the baseline
-// excerpt kept TAP `not ok` lines only, so swiftlint's one serious violation
-// was cut and its "Found 84 violations, 1 serious" summary was all that showed.
 import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,7 +6,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { runAuto } from "./auto.mjs";
-// A namespace, so a missing export fails its own test rather than the file.
 import * as lib from "./lib.mjs";
 import { freePort } from "./free-port.mjs";
 import { readConfig, writeConfig } from "./test-helpers.mjs";
@@ -106,9 +100,6 @@ test("the failure reason reuses checkFailureReason: a timeout is named as one, w
   assert.equal(lib.builderFailureReason(undefined), null);
 });
 
-// swiftlint prints every violation as `<path>:<line>:<col>: <severity>: ...`
-// and a summary last. The one serious violation sits above 40 warnings, so a
-// 25-line tail cannot reach it.
 const swiftlintOutput = [
   "Linting Swift files in current working directory",
   "/w/Sources/App/Store.swift:12:5: error: Force Cast Violation: Force casts should be avoided (force_cast)",
@@ -151,7 +142,6 @@ test("a run of `: error:` lines before the TAP section cannot crowd out its `not
 });
 
 test("a red baseline logs its swiftlint serious violation before the tail (#79)", async (t) => {
-  // Outside the repo, so running it leaves the tree clean.
   const scripts = mkdtempSync(join(tmpdir(), "afk-failure-reasons-lint-"));
   t.after(() => rmSync(scripts, { recursive: true, force: true }));
   const script = join(scripts, "swiftlint.mjs");

@@ -1,17 +1,3 @@
-// scripts/herdr-launch-length.test.mjs — what a herdr lane types into its pane
-// (#161).
-//
-// `herdr agent start --kind claude -- <argv>` types `claude <argv>` into the
-// pane's shell. Once the standing instruction rode `--append-system-prompt`,
-// that line was ~4,800 characters; the pane cut it at ~3,150, mid single-quote,
-// zsh sat in its continuation prompt, and `claude` never started. Every lane
-// failed with 0 tokens. So the payloads (settings JSON, the standing
-// instruction, the broker's MCP config) go into files in the lane's run dir and
-// the pane only ever sees their paths.
-//
-// Nothing here talks to herdr or a model: the typed line is reconstructed from
-// the argv exactly as herdr quotes it, and a real `sh` runs it against a fake
-// `claude` that prints its argv.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -23,9 +9,7 @@ import { roleAgent, roleFor } from "./roles.mjs";
 import { permissionBrokerArgs } from "./permission-broker.mjs";
 import { laneAgentStartArgs } from "./runtime-herdr.mjs";
 
-// Well under the ~3,150 characters the pane was seen to keep.
 const SAFE_LINE = 1024;
-// Every shell-hostile character a system prompt could carry.
 const HOSTILE = `Don't stop. "Quoted" and 'single', a $HOME, a \`tick\`, a \\ backslash,\nand a second line; & | > < * ? ! ~ #end`;
 
 const setup = (role) => {
@@ -37,7 +21,6 @@ const setup = (role) => {
   return { dir, agent, broker };
 };
 
-// The words after `--` are what herdr hands to the pane's shell.
 const typedLine = (argv) => `claude ${argv.slice(argv.indexOf("--") + 1).map(shellQuote).join(" ")}`;
 
 for (const role of ["implementer", "integrator"]) {
@@ -73,7 +56,6 @@ test("a real shell running the typed line hands claude every payload byte for by
       JSON.parse(readFileSync(after("--mcp-config"), "utf8")),
       JSON.parse(broker[broker.indexOf("--mcp-config") + 1]),
     );
-    // The short flags are untouched.
     assert.equal(after("--model"), agent.model);
     assert.equal(after("--permission-prompt-tool"), broker[1]);
     assert.ok(argv.includes("--dangerously-skip-permissions"));

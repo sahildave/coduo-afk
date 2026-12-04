@@ -1,19 +1,3 @@
-// scripts/epic-spec.mjs — the `afk:` block on a GitHub epic: extract, parse,
-// validate, and measure. See docs/epic-schema.md ("Spec lives on the epic").
-//
-// Self-contained on purpose: this runner ships with no package.json, so there is
-// no YAML library to reach for. What is here is a *strict subset* parser, not a
-// small YAML. Every construct outside the subset is refused by line number
-// rather than guessed at, because this block is a dependency graph — a parser
-// that quietly misreads `depends_on` schedules work in the wrong order and the
-// run looks healthy the whole time.
-//
-// Deliberately NOT here: checking that a task key is a real open issue whose
-// parent is the epic, and checking whether `branch` already exists with
-// divergent history. Both need `gh` and `git`; docs/epic-schema.md lists them
-// under the same deterministic tier, but they belong to the layer that owns
-// those processes. Everything in this file is pure and offline.
-
 import { validateStops } from "./forecast.mjs";
 
 export class EpicSpecError extends Error {
@@ -23,22 +7,6 @@ export class EpicSpecError extends Error {
     this.line = line;
   }
 }
-
-// ---------------------------------------------------------------------------
-// YAML subset parser
-// ---------------------------------------------------------------------------
-//
-// Accepted: block mappings nested by space indentation; block sequences
-// (`- 204`) either indented under their key or at the key's own indent; inline
-// flow sequences (`[204, 205]`, `[]`); scalars — integers, floats, `true`/
-// `false`, single- and double-quoted strings, bare strings; `#` comments (whole
-// line, or trailing after a space); blank lines.
-//
-// Refused, each naming its line: tabs in indentation, anchors/aliases (`&`/`*`),
-// tags (`!`), block scalars (`|`/`>`), flow mappings (`{}`), nested flow
-// collections, document markers (`---`/`...`), duplicate keys, mappings inside
-// block sequences, a key with no value (implicit null), inconsistent
-// indentation, unterminated quotes or flow lists, and unknown escapes.
 
 const NULLISH = new Set(["null", "Null", "NULL", "~"]);
 const TRUE = new Set(["true", "True", "TRUE"]);
@@ -70,7 +38,6 @@ const scanLines = (text, lineOffset) => {
   return out;
 };
 
-// Reads a quoted scalar starting at `from`. Returns [value, indexAfterQuote].
 const readQuoted = (text, from, lineNo) => {
   const quote = text[from];
   let out = "";
@@ -110,8 +77,6 @@ const readQuoted = (text, from, lineNo) => {
   throw new EpicSpecError("unterminated quoted string", lineNo);
 };
 
-// Only valid on text already known to hold no quotes. YAML needs the space
-// before `#`, otherwise `feat/203#2` would lose its tail.
 const stripTrailingComment = (text) => {
   if (text.trimStart().startsWith("#")) return "";
   const at = text.indexOf(" #");
@@ -212,8 +177,6 @@ const parseScalar = (text, lineNo) => {
 
 const isListItem = (line) => line.text === "-" || line.text.startsWith("- ");
 
-// Keys keep their raw source text: `007:` must stay "007" and fail id
-// validation loudly, not become the number 7 and quietly retarget a task.
 const splitKey = (line) => {
   const text = line.text;
   let key;
@@ -243,6 +206,8 @@ const splitKey = (line) => {
   return { key, rest };
 };
 
+const MAPPING_IN_LIST_ITEM = /^[^\s"'[]*:( |$)/;
+
 const parseSequence = (lines, start, indent) => {
   const out = [];
   let i = start;
@@ -254,21 +219,12 @@ const parseSequence = (lines, start, indent) => {
         line.lineNo,
       );
     }
-    if (!isListItem(line)) break; // a sibling mapping key ends the sequence
+    if (!isListItem(line)) break;
     const item = line.text.slice(2).trim();
     if (item === "" || item.startsWith("#")) {
       throw new EpicSpecError("empty list item", line.lineNo);
     }
-    // `key: value` inside a list item is a mapping in a sequence — the one YAML
-    // shape this subset does not model, so it must be refused rather than
-    // silently kept as the scalar string "key: value". Every exclusion in the
-    // character class buys something: `"` and `'` keep a quoted scalar
-    // (`- "note: see 204"`) a scalar, `[` keeps a flow sequence from reading as
-    // a key, and `\s` keeps the key one token. The trailing `( |$)` is the
-    // load-bearing part: a colon only opens a mapping when a space or the end
-    // of the item follows it, so `- https://example.com` stays a URL instead of
-    // being refused as a mapping called `https`.
-    if (/^[^\s"'[]*:( |$)/.test(item)) {
+    if (MAPPING_IN_LIST_ITEM.test(item)) {
       throw new EpicSpecError(
         "mapping inside a block list — outside this parser's subset",
         line.lineNo,
@@ -330,8 +286,6 @@ const parseMapping = (lines, start, indent) => {
         line.lineNo,
       );
     }
-    // Scalar first: `key: |` or `key: &anchor` followed by an indented block
-    // should report the construct it refuses, not the indentation it caused.
     map[key] = parseScalar(rest, line.lineNo);
     if (next && next.indent > indent) {
       throw new EpicSpecError(
@@ -349,12 +303,6 @@ const parseBlock = (lines, start, indent) =>
     ? parseSequence(lines, start, indent)
     : parseMapping(lines, start, indent);
 
-/**
- * Parse the strict YAML subset. `lineOffset` shifts reported line numbers so an
- * extracted fenced block can name lines in the original issue body.
- * @returns {object} a plain object/array/scalar tree
- * @throws {EpicSpecError}
- */
 export const parseYamlSubset = (text, { lineOffset = 0 } = {}) => {
   const lines = scanLines(text, lineOffset);
   if (lines.length === 0) throw new EpicSpecError("empty YAML document");
@@ -368,17 +316,8 @@ export const parseYamlSubset = (text, { lineOffset = 0 } = {}) => {
   return value;
 };
 
-// ---------------------------------------------------------------------------
-// Block extraction
-// ---------------------------------------------------------------------------
-
 const FENCE_OPEN = /^ {0,3}(`{3,})\s*([^\s`]*)\s*$/;
 
-/**
- * Every fenced block in a markdown body whose info string is empty/yaml/yml and
- * whose content declares a top-level `afk:` key.
- * @returns {{content: string, lineOffset: number, fenceLine: number}[]}
- */
 export const findEpicBlocks = (issueBody) => {
   const lines = String(issueBody ?? "").split(/\r?\n/);
   const blocks = [];
@@ -397,9 +336,6 @@ export const findEpicBlocks = (issueBody) => {
     const content = lines.slice(start, end).join("\n");
     const label = info.toLowerCase();
     if (
-      // Matched on `afk:` in any form, not just a bare key: `afk: {…}` should
-      // reach the parser and get "flow mapping is outside the subset", not the
-      // misleading "there is no afk: block".
       (label === "" || label === "yaml" || label === "yml") &&
       /^afk:(\s|$)/m.test(content)
     ) {
@@ -410,9 +346,6 @@ export const findEpicBlocks = (issueBody) => {
   return blocks;
 };
 
-// Ids normalise to strings at the parse boundary. YAML hands back `204` as a
-// number from `depends_on` and "204" as a mapping key; that mismatch makes a
-// dependency look satisfied-by-nobody and strands the task with no error.
 const normalizeSpec = (afk) => {
   const tasks = afk.tasks;
   if (tasks && typeof tasks === "object" && !Array.isArray(tasks)) {
@@ -428,13 +361,6 @@ const normalizeSpec = (afk) => {
   return afk;
 };
 
-/**
- * Extract and parse the epic's `afk:` block.
- * @param {string} issueBody the epic issue body
- * @returns {object} the value of `afk:`, with task ids normalised to strings
- * @throws {EpicSpecError} when there is no such block, more than one, or the
- *   YAML falls outside the accepted subset
- */
 export const parseEpicBlock = (issueBody) => {
   const blocks = findEpicBlocks(issueBody);
   if (blocks.length === 0) {
@@ -465,33 +391,12 @@ export const parseEpicBlock = (issueBody) => {
   return normalizeSpec(afk);
 };
 
-// ---------------------------------------------------------------------------
-// Validation
-// ---------------------------------------------------------------------------
-
 export const SPEC_VERSION = 1;
 export const TOP_LEVEL_KEYS = ["version", "branch", "max_parallel", "tasks", "stops", "waivers"];
-// `waivers:` maps a task id to why it may cross a one-way door without
-// `gate: before` (scripts/criteria-lints.mjs). Long enough to be a reason.
 export const MIN_WAIVER_REASON = 10;
 export const TASK_KEYS = ["depends_on", "gate", "checks"];
 export const GATES = ["before", "after"];
-// A TYPO GUARD, not a capacity plan. This was flagged as an invented number, and
-// the resolution is to say plainly what it is rather than to derive it:
-//
-// A validator must be machine-independent. Derive this from `os.cpus()` and the
-// same epic passes `afk validate` on a workstation and fails on a laptop, which
-// makes the spec unportable and the failure unreproducible — for a number that
-// is not the real limit anyway. The real capacity limit is applied downstream by
-// `effectiveMaxParallel` (scripts/epic.mjs), which takes the MINIMUM of this
-// epic's `max_parallel` and the machine's own `.afk-setup/config.yaml` `maxParallel`.
-// So a 32 here never means 32 lanes run; it means "a hand-typed number past this
-// is a slip, not an intention".
-//
-// The machine-derived advice does exist, where the machine is actually known:
-// `afk validate` warns when the effective parallelism exceeds the host's cores.
 export const MAX_PARALLEL_CEILING = 32;
-// Failure mode 1: depth amplifies a single failure. Past this, say so.
 export const DEEP_GRAPH_DEPTH = 3;
 
 const ISSUE_ID = /^[1-9]\d*$/;
@@ -510,13 +415,8 @@ const BRANCH_RULES = [
   [/[\u0000-\u001f\u007f]/, "contains a control character"],
 ];
 
-// Where an inline list stops being more readable than a block one. 78 so the
-// line still fits an 80-column terminal with a `# ` comment prefix, which is
-// how every optional key in the shipped config is written.
 const INLINE_LIST_WIDTH = 78;
 
-// Items that MAY render inline: no space, comma, bracket, quote or `#`.
-// `needsQuote` still has the final say — see the call site.
 const FLOW_SAFE = /^[\w.:@/+-]+$/;
 
 const isPlainObject = (value) =>
@@ -525,8 +425,6 @@ const isPlainObject = (value) =>
 const dependenciesOf = (task) =>
   Array.isArray(task?.depends_on) ? task.depends_on : [];
 
-// DFS over dependency edges; a hit on a node already on the stack yields the
-// real cycle path. "a cycle exists" is not actionable on an eight-task graph.
 const findCycles = (ids, edges) => {
   const state = new Map();
   const stack = [];
@@ -536,14 +434,9 @@ const findCycles = (ids, edges) => {
     state.set(id, "open");
     stack.push(id);
     for (const next of edges.get(id) ?? []) {
-      if (!edges.has(next)) continue; // dangling; reported separately
+      if (!edges.has(next)) continue;
       if (state.get(next) === "open") {
         const path = stack.slice(stack.indexOf(next)).concat(next);
-        // Sorted so every rotation of one cycle collapses to one key. The DFS
-        // reaches a 3-cycle from all three of its nodes and reports it as
-        // a→b→c→a, b→c→a→b, c→a→b→c — three "errors" for one broken edge set,
-        // which reads as three separate problems to fix. Drop the repeated
-        // head (`slice(0, -1)`) first, or it weights one member twice.
         const key = [...path.slice(0, -1)].sort().join(",");
         if (!seen.has(key)) {
           seen.add(key);
@@ -564,7 +457,7 @@ const depthsOf = (ids, edges) => {
   const depths = new Map();
   const walk = (id) => {
     if (depths.has(id)) return depths.get(id);
-    depths.set(id, 0); // guard: a cycle would otherwise recurse forever
+    depths.set(id, 0);
     let depth = 0;
     for (const next of edges.get(id) ?? []) {
       if (edges.has(next)) depth = Math.max(depth, walk(next) + 1);
@@ -576,13 +469,6 @@ const depthsOf = (ids, edges) => {
   return depths;
 };
 
-/**
- * Deterministic validation of a parsed `afk:` block. Pure and offline — it does
- * not know whether a task id is a real open issue or whether `branch` exists.
- * @param {object} spec the object from `parseEpicBlock`
- * @returns {{ok: boolean, errors: {code: string, taskId: string|null, message: string}[],
- *            warnings: {code: string, taskId: string|null, message: string}[]}}
- */
 export const validateEpicSpec = (spec) => {
   const errors = [];
   const warnings = [];
@@ -669,9 +555,6 @@ export const validateEpicSpec = (spec) => {
         );
       }
     }
-    // `depends_on` may be omitted; absent means "no dependencies", which shows
-    // up immediately as the task running in the first wave. The dangerous
-    // default is the other direction, so nothing is inferred here.
     if (Object.hasOwn(task, "depends_on")) {
       if (!Array.isArray(task.depends_on)) {
         fail(
@@ -727,8 +610,6 @@ export const validateEpicSpec = (spec) => {
     fail("cycle", `dependency cycle: ${cycle.join(" → ")}`, cycle[0]);
   }
 
-  // `stops:` — the recorded answer per human stop (scripts/forecast.mjs). It is
-  // a record, not graph shape: it never reaches the DAG or the shape hash.
   const stops = validateStops(spec);
   errors.push(...stops.errors);
   warnings.push(...stops.warnings);
@@ -767,10 +648,6 @@ export const validateEpicSpec = (spec) => {
   return { ok: errors.length === 0, errors, warnings };
 };
 
-// ---------------------------------------------------------------------------
-// Graph shape: depth and blast radius
-// ---------------------------------------------------------------------------
-
 const byIssueNumber = (a, b) => {
   const left = Number(a);
   const right = Number(b);
@@ -778,19 +655,6 @@ const byIssueNumber = (a, b) => {
   return a < b ? -1 : a > b ? 1 : 0;
 };
 
-/**
- * Pure graph math over `depends_on` — no agent, no tokens. Validate first;
- * this throws rather than guess on a graph that does not hold together.
- *
- * depth = longest dependency chain from a root to this task.
- * blastRadius = how many tasks are stranded if this one fails, i.e. the size of
- *   its transitive dependent set, excluding itself (failure mode 1).
- *
- * @param {object} spec the object from `parseEpicBlock`
- * @returns {{total: number, rows: {id: string, depth: number, blastRadius: number,
- *            total: number, dependsOn: string[], dependents: string[]}[]}}
- * @throws {EpicSpecError} on a dangling reference or a cycle
- */
 export const graphMetrics = (spec) => {
   if (!isPlainObject(spec) || !isPlainObject(spec.tasks)) {
     throw new EpicSpecError("`tasks` must be a mapping of issue numbers");
@@ -842,12 +706,6 @@ export const graphMetrics = (spec) => {
   return { total: ids.length, rows };
 };
 
-/**
- * Render `graphMetrics` output as the line docs/epic-schema.md quotes:
- * `204: depth 0, blast radius 7 of 8`.
- * @param {{rows: {id: string, depth: number, blastRadius: number, total: number}[]}} metrics
- * @returns {string} one line per task, newline-joined, no trailing newline
- */
 export const formatGraphMetrics = (metrics) =>
   metrics.rows
     .map(
@@ -856,27 +714,6 @@ export const formatGraphMetrics = (metrics) =>
     )
     .join("\n");
 
-// ---------------------------------------------------------------------------
-// Rendering the subset back out
-// ---------------------------------------------------------------------------
-
-// The inverse of `parseYamlSubset` over the shapes it can read, and it REFUSES
-// the rest rather than emitting text that parser would reject. Needed because
-// `afk stack detect` proposes a `roles:` block for a human to paste or a skill
-// to merge, and hand-built YAML strings drift from the parser they must satisfy.
-//
-// The contract is one-directional and worth stating exactly: everything this
-// emits, `parseYamlSubset` reads back identically. It is NOT total over every
-// JS value — the subset has no `null`, no empty mapping, and no mapping inside
-// a list, so a tree containing one throws here, naming the path. That is the
-// whole point: the alternative is a `roles:` block that looks fine on screen
-// and fails at load, which is exactly what a multi-plugin `notes` join did
-// before this refusal existed.
-//
-// Bare strings are the common case and stay unquoted. A string is quoted only
-// when leaving it bare would change its meaning on the way back in: empty,
-// leading/trailing space, a leading indicator character, an inline `#`, a `: `
-// that would read as a mapping, or a word the parser resolves to a scalar.
 const YAML_RESERVED = new Set(["true", "false", "null", "~", "yes", "no", "on", "off"]);
 const needsQuote = (value) =>
   value === ""
@@ -889,8 +726,6 @@ const needsQuote = (value) =>
   || /^-?\d+(\.\d+)?$/.test(value);
 
 const renderScalar = (value, path) => {
-  // `null` is not in the subset. Emitting the bare word would parse back as an
-  // error, and emitting `""` would silently change the value.
   if (value === null || value === undefined) {
     throw new EpicSpecError(
       `cannot render ${path || "value"}: this YAML subset has no null — omit the key instead`,
@@ -901,11 +736,6 @@ const renderScalar = (value, path) => {
   return needsQuote(text) ? JSON.stringify(text) : text;
 };
 
-/**
- * Render a tree as the strict YAML subset `parseYamlSubset` accepts.
- * @param {object|Array|string|number|boolean|null} value
- * @returns {string} newline-terminated YAML, or "" for an empty tree
- */
 export const toYamlSubset = (value, indent = 0, path = "") => {
   const pad = " ".repeat(indent);
   const at = (key) => (path ? `${path}.${key}` : String(key));
@@ -913,8 +743,6 @@ export const toYamlSubset = (value, indent = 0, path = "") => {
     if (value.length === 0) return `${pad}[]\n`;
     return value
       .map((item, index) => {
-        // `parseSequence` rejects a mapping inside a block list, in either
-        // spelling, so there is nothing correct to emit here.
         if (isPlainObject(item) || Array.isArray(item)) {
           throw new EpicSpecError(
             `cannot render ${at(index)}: this YAML subset has no collection inside a list`,
@@ -935,20 +763,12 @@ export const toYamlSubset = (value, indent = 0, path = "") => {
       .map((key) => {
         const child = value[key];
         if (Array.isArray(child) && child.length === 0) return `${pad}${key}: []\n`;
-        // A short list of plain words goes inline. Block style is correct but
-        // unreadable for `always: [implement, karpathy-guidelines]`, and this
-        // file is edited by hand. Restricted to items that cannot contain a
-        // delimiter, so the flow form round-trips without quoting rules.
-        // `needsQuote` still governs: without it `["true"]` renders as
-        // `[true]` and parses back as a boolean.
         if (Array.isArray(child)
             && child.every((item) => typeof item === "string" && FLOW_SAFE.test(item) && !needsQuote(item))
             && `${pad}${key}: [${child.join(", ")}]`.length <= INLINE_LIST_WIDTH) {
           return `${pad}${key}: [${child.join(", ")}]\n`;
         }
         if (isPlainObject(child) || Array.isArray(child)) {
-          // A sequence sits at the parent's own indent; the parser reads a `- `
-          // at the key's column as that key's list.
           const childIndent = Array.isArray(child) ? indent : indent + 2;
           return `${pad}${key}:\n${toYamlSubset(child, childIndent, at(key))}`;
         }

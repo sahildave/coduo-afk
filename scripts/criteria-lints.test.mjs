@@ -1,5 +1,3 @@
-// scripts/criteria-lints.test.mjs — the four ticket lints, driven through
-// `validateEpic` the way `afk validate` runs them. See docs/validate-lints.md.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { citedStories, doorHit, humanLines, namedPaths, wholeSuiteLines } from "./criteria-lints.mjs";
@@ -15,7 +13,6 @@ const NEW_CODES = new Set([
   "one_way_door_delegated", "waiver_unused", "waivers",
 ]);
 
-// harbour #492's acceptance-criteria line, verbatim from the ticket text.
 const HARBOUR_492 =
   "Its 30 baselines (aria + screenshot) re-record only where the fixture move changes nothing visible; any pixel change is a stop-and-ask to the owner, not a re-record.";
 
@@ -34,10 +31,6 @@ const ticket = ({ criteria = ["The thing works."], prose = [], stories = null, a
     ...(prohibited === null ? [] : ["## Prohibited", "", ...prohibited.map((line) => `- ${line}`), ""]),
   ].join("\n");
 
-/**
- * An epic of `children` (id → { body, gate }) with an optional user-stories
- * list and extra top-level block lines (`stops:`, `waivers:`).
- */
 const epicOf = ({ children, stories = null, extra = [] }) => ({
   number: 900,
   title: "Lint fixture",
@@ -68,10 +61,6 @@ const epicOf = ({ children, stories = null, extra = [] }) => ({
 const validate = (epic, cfg = config) => validateEpic({ epic, config: cfg, branchStatus: noBranch });
 const lintErrors = (report) => report.errors.filter((entry) => NEW_CODES.has(entry.code));
 const lintWarnings = (report) => report.warnings.filter((entry) => NEW_CODES.has(entry.code));
-
-// ---------------------------------------------------------------------------
-// 1 and 2: line lints
-// ---------------------------------------------------------------------------
 
 const MUST_HIT = [
   ["human_in_criteria", HARBOUR_492, config],
@@ -138,10 +127,6 @@ test("the phrase lists match only what they say", () => {
   ]);
 });
 
-// ---------------------------------------------------------------------------
-// 3: user stories
-// ---------------------------------------------------------------------------
-
 const FIVE_STORIES = [
   "As an operator, I see every task's state on one board so I never open the log to find a stuck lane.",
   "As an operator, I can stop a run.",
@@ -207,10 +192,6 @@ test("stories: plural keywords, lists, ranges and punctuation after a reference 
   assert.deepEqual(cite("Carries 4 of Epic #190 issue: 12"), [4]);
   assert.deepEqual(cite("Carries 5, blocked by task\n6"), [5, 6]);
 });
-
-// ---------------------------------------------------------------------------
-// 4: one-way doors
-// ---------------------------------------------------------------------------
 
 const DOORS_CONFIG = {
   ...config,
@@ -282,7 +263,6 @@ test("doors: a path the prohibited section names is not a hit when the allowed p
   assert.deepEqual(namedPaths(body), ["src/db/schema.ts"]);
   const report = validate(epicOf({ children: { 901: { body } } }), DOORS_CONFIG);
   assert.deepEqual(lintErrors(report), []);
-  // With no allowed-paths section, the body minus the prohibited section is scanned.
   const loose = ticket({ prose: ["Edit `src/db/schema.ts`."], prohibited: ["Do not touch `supabase/migrations/`."] });
   assert.deepEqual(namedPaths(loose), ["src/db/schema.ts"]);
   assert.deepEqual(lintErrors(validate(epicOf({ children: { 901: { body: loose } } }), DOORS_CONFIG)), []);
@@ -314,18 +294,12 @@ test("doors: a glob match, a covering directory, or a path inside a globbed pref
   assert.equal(doorHit("scripts/purge-*", "scripts/purge-users.mjs"), true);
   assert.equal(doorHit("scripts/purge-*", "scripts/build.mjs"), false);
   assert.equal(doorHit("vercel.json", "vercel.json"), true);
-  // A wildcard-free door is a directory too: a file inside it hits.
   assert.equal(doorHit("supabase/migrations", "supabase/migrations/001.sql"), true);
   assert.equal(doorHit("supabase/migrations", "supabase/migrations-old/001.sql"), false);
   assert.equal(doorHit("src/auth/**", "src/authz/rules.ts"), false);
 });
 
-// ---------------------------------------------------------------------------
-// Unchanged
-// ---------------------------------------------------------------------------
-
 test("an epic with none of these patterns and no `oneWayDoors` validates as before", () => {
-  // Snapshot taken from `validateEpic` at the base commit, before these lints.
   const epic = epicOf({
     stories: FIVE_STORIES,
     children: {

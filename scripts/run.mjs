@@ -1,5 +1,3 @@
-// Explicit one-task entry point, including human-gated tasks. It deliberately
-// uses the same worktree → builder → integration pipeline as auto.mjs.
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -19,11 +17,6 @@ if (!taskArg) {
 if (process.argv.includes('--dry-run')) {
   const id = normalizeId(taskArg.slice(7));
   if (!dagArg) { console.error('--dry-run needs --dag=<path> to describe the task.'); process.exit(1); }
-  // Route the file through the same DAG boundary the run itself uses. Reading it
-  // raw was a bug: `checks` and `allowedPaths` are legally absent on a task, so
-  // `task.allowedPaths.join(' ')` died with a TypeError on exactly the DAG shape
-  // the `afk:` block produces. normalizeDag resolves both and refuses an
-  // ungateable task by id, so --dry-run now predicts what the run would do.
   let dag;
   try {
     dag = normalizeDag(

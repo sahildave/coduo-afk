@@ -1,12 +1,3 @@
-// scripts/gate-rerun.test.mjs — #179: a red gate the runner can pin on the
-// environment reruns once instead of halting, and a refused push is state.
-//
-// harbour #489 ran 18.5 hours for four tasks, 11 of them an overnight halt on a
-// baseline whose code was never the cause. Its closeout push was refused by a
-// pre-push hook and written to one log line; the epic read as finished.
-//
-// The baseline commands append to a file OUTSIDE the repo, so the assertions are
-// on runs that really happened and running them leaves the tree clean.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -19,7 +10,6 @@ import { renderCloseoutGateLine } from "./wave-driver.mjs";
 import { applyPrDelivery, persistPrDelivery } from "./pr.mjs";
 import { freePort } from "./free-port.mjs";
 import { readConfig, writeConfig } from "./test-helpers.mjs";
-// Namespaces, so a missing export fails its own test rather than the file.
 import * as supervisor from "./supervisor.mjs";
 import * as scheduler from "./scheduler.mjs";
 import * as status from "./status.mjs";
@@ -31,7 +21,6 @@ const deliveryLine = (...args) => status.deliveryLine(...args);
 const gateRerunLines = (...args) => status.gateRerunLines(...args);
 
 process.setMaxListeners(60);
-// The machine's gate lock is shared with live epics; waiting on theirs hangs this suite.
 process.env.AFK_GATE_LOCK_DIR ??= mkdtempSync(join(tmpdir(), "afk-gate-rerun-lock-"));
 
 const fakeBin = (() => {
@@ -41,8 +30,6 @@ const fakeBin = (() => {
   return bin;
 })();
 
-// A fake `gh` that names a repository and finds no PR, so the closeout reaches
-// the push. Only the push test puts it on PATH.
 const fakeGh = (() => {
   const bin = mkdtempSync(join(tmpdir(), "afk-gate-rerun-gh-"));
   writeFileSync(join(bin, "gh"), [
@@ -60,10 +47,6 @@ const fakeGh = (() => {
 
 const PORT_HELD = "Error: listen EADDRINUSE: address already in use :::5173";
 
-/**
- * A repo whose only task already passed, and a baseline command that fails
- * with `failOutput` on its first `failRuns` runs and passes after.
- */
 const repoWith = ({ failRuns, failOutput }) => {
   const repo = realpathSync(mkdtempSync(join(tmpdir(), "afk-gate-rerun-")));
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), "afk-gate-rerun-count-")));
@@ -92,8 +75,6 @@ const repoWith = ({ failRuns, failOutput }) => {
   }));
   return {
     repo, git, script,
-    // The baseline's own runs. Not the script's counter: the closeout's
-    // pre-review gate (#59, `kind: "fix"`) runs the same script over the tip.
     runs: () => {
       const path = join(repo, ".afk", "runs", "gate-events.jsonl");
       return existsSync(path)
@@ -123,7 +104,6 @@ const start = async (repo, { path = fakeBin, ...args } = {}) => {
   try {
     return await runAuto({
       config: readConfig(repo), dag: DAG, root: repo, interactive: false,
-      // A quiet host unless a test says otherwise: the real load is not this suite's.
       hostLoad: () => 0,
       verify: async () => ({ version: 1, status: "ok", summary: "Reviewed.", criteria: [], findings: [], mustFix: [], problems: [], outstanding: [] }),
       commentOnEpic: () => ({ status: 0 }),
@@ -135,10 +115,6 @@ const start = async (repo, { path = fakeBin, ...args } = {}) => {
     else process.env.PORT = previousPort;
   }
 };
-
-// ---------------------------------------------------------------------------
-// The baseline
-// ---------------------------------------------------------------------------
 
 test("an environment-classed red baseline reruns once and the run goes on (#179)", async () => {
   const fx = repoWith({ failRuns: 1, failOutput: PORT_HELD });
@@ -155,7 +131,6 @@ test("an environment-classed red baseline reruns once and the run goes on (#179)
     assert.equal(rerun.headSha, head);
     assert.equal(rerun.passed, true);
     assert.equal(fx.state().lastGreenBaseline.headSha, head, "the green is this tree's");
-    // Both runs went through the gate lock and are recorded as gate events.
     const baselines = fx.gateEvents().filter((event) => event.kind === "baseline");
     assert.equal(baselines.length, 2);
     assert.ok(baselines.every((event) => typeof event.lockWaitS === "number"), "each run took the gate lock");
@@ -181,8 +156,6 @@ test("an environment-classed red baseline that fails twice halts with no third r
 });
 
 test("a baseline that hits baselineTimeoutMs says it timed out, not that it failed", async () => {
-  // coduo-games #65: the baseline was killed at 600s, and the log's last line was
-  // a harmless Dart build notice that read as the cause.
   const fx = repoWith({ failRuns: 0, failOutput: "" });
   try {
     writeConfig(fx.repo, { ...readConfig(fx.repo), baselineChecks: ["sleep 30"], baselineTimeoutMs: 500 });
@@ -230,21 +203,14 @@ test("classifyGateFailure: environment only on a named sign, never on a killed c
     "a command killed at its bound would hold the gate for another full bound");
 });
 
-// ---------------------------------------------------------------------------
-// #223: GitHub 5xx and timeouts outside the epic's diff, read as the environment
-// ---------------------------------------------------------------------------
-
-// harbour #545 launch-545f, verbatim: a roadmap read during `next build`.
 const GITHUB_502 = "[roadmap] owner/brightpath open: Roadmap read failed (http): GitHub returned HTTP 502";
 
-// harbour #545 launch-545g, trimmed: a Playwright locator inside vitest.
 const VITEST_LOCATOR_TIMEOUT = [
   " FAIL  src/lib/dev-personas/support-round-trip.test.ts > the Support round trip > mails the End User",
   "TimeoutError: locator.waitFor: Timeout 90000ms exceeded.",
   " ❯ src/lib/dev-personas/support-round-trip.test.ts:179:41",
 ].join("\n");
 
-// A Playwright test-runner timeout, the shape launch-545i's first red carried.
 const PLAYWRIGHT_TIMEOUT = [
   "  1) [chromium] › e2e/board.spec.ts:12:3 › a Board loads",
   "    Test timeout of 30000ms exceeded.",
@@ -271,9 +237,7 @@ test("classifyGateFailure: a timeout outside the epic's diff is the environment,
   assert.equal(inside.classification, "ticket");
   assert.match(inside.evidence.join("\n"), /support-round-trip\.test\.ts/);
   assert.equal(classifyGateFailure({ output: PLAYWRIGHT_TIMEOUT, changedFiles: ["e2e/board.spec.ts"] }).classification, "ticket");
-  // Playwright prints a path relative to its testDir; the diff is repo-relative.
   assert.equal(classifyGateFailure({ output: PLAYWRIGHT_TIMEOUT.replace("e2e/", ""), changedFiles: ["e2e/board.spec.ts"] }).classification, "ticket");
-  // A timeout inside the diff outranks a dropped connection beside it.
   assert.equal(classifyGateFailure({ output: `${PLAYWRIGHT_TIMEOUT}\n[WebServer]   code: 'ECONNRESET'`, changedFiles: ["e2e/board.spec.ts"] }).classification, "ticket");
 });
 
@@ -289,7 +253,6 @@ const withQuietThreshold = async (value, body) => {
 test("a baseline red on a GitHub 5xx waits for a quiet host and reruns once (#223)", async () => {
   const fx = repoWith({ failRuns: 1, failOutput: GITHUB_502 });
   try {
-    // Quiet for the first run; busy for three reads after it, then quiet.
     let reads = 0;
     const hostLoad = () => { reads += 1; return reads >= 2 && reads <= 4 ? 30 : 2; };
     const code = await withQuietThreshold("20", () => start(fx.repo, { hostLoad, quietPollMs: 10 }));
@@ -323,7 +286,6 @@ test("a GitHub 5xx red that fails again on a quiet host is a code red (#223)", a
 test("a baseline timeout in a test the epic's diff touches halts with no rerun (#223)", async () => {
   const fx = repoWith({ failRuns: 1, failOutput: PLAYWRIGHT_TIMEOUT });
   try {
-    // The epic's branch adds the very spec that timed out.
     fx.git("checkout", "-q", "-b", "feat/203");
     mkdirSync(join(fx.repo, "e2e"), { recursive: true });
     writeFileSync(join(fx.repo, "e2e", "board.spec.ts"), "// the epic's own test\n");
@@ -354,17 +316,6 @@ test("a baseline timeout in a test outside the epic's diff reruns once (#223)", 
   }
 });
 
-// ---------------------------------------------------------------------------
-// The closeout gate (#77)
-// ---------------------------------------------------------------------------
-
-/**
- * A repo with a fix commit on top, and a closeout chain of `first` (red with
- * `failOutput` on its first `failRuns` runs), `second` (red with
- * `laterFailOutput` when given) and `third`. Each script appends its name to a
- * log outside the repo, so the assertions read runs that really happened. The
- * gate lock lives in a temp dir, and each run notes whether it was held then.
- */
 const closeoutWith = ({ failRuns, failOutput, laterFailOutput = null, beforeRun = null }) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "afk-closeout-rerun-")));
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), "afk-closeout-rerun-count-")));
@@ -529,10 +480,6 @@ test("a closeout rerun that throws is recorded as not passed, never left rerunni
   }
 });
 
-// ---------------------------------------------------------------------------
-// `afk status`
-// ---------------------------------------------------------------------------
-
 test("afk status shows each gate rerun with its classification and evidence (#179)", () => {
   const lines = gateRerunLines({
     gateReruns: [
@@ -546,17 +493,12 @@ test("afk status shows each gate rerun with its classification and evidence (#17
   assert.deepEqual(gateRerunLines({}), []);
 });
 
-// ---------------------------------------------------------------------------
-// A refused push at closeout
-// ---------------------------------------------------------------------------
-
 test("a push refused by the pre-push hook at closeout lands in state and in afk status, not as finished (#179)", async () => {
   const fx = repoWith({ failRuns: 0, failOutput: "" });
   const remote = realpathSync(mkdtempSync(join(tmpdir(), "afk-gate-rerun-remote-")));
   try {
     spawnSync("git", ["init", "--bare", "-b", "main", remote]);
     fx.git("remote", "add", "origin", remote);
-    // The epic's base sits one commit behind, so the branch has work to push.
     fx.git("branch", "epic-base");
     writeFileSync(join(fx.repo, "work.txt"), "the epic's work\n");
     fx.git("add", ".");
@@ -584,7 +526,6 @@ test("a push refused by the pre-push hook at closeout lands in state and in afk 
 test("a mid-run PR failure is its own line in afk status until a delivery clears it (#179)", () => {
   const failed = { prDelivery: { status: "failed", step: "create", at: "t", message: "HTTP 422" } };
   assert.equal(deliveryLine(failed), "PR not delivered · PR create failed at t: HTTP 422");
-  // One wording with the epic summary's: only a push is refused; a thrown step is not "error refused".
   const push = { prDelivery: { status: "failed", step: "push", at: "t", message: "pre-push: lint failed" } };
   assert.equal(deliveryLine(push), "PR not delivered · push refused at t: pre-push: lint failed");
   const thrown = { prDelivery: { status: "failed", step: "error", at: "t", message: "spawn gh ENOENT" } };
@@ -639,10 +580,6 @@ test("an epic that ended undelivered is read as partial and wakes a human (#179)
     rmSync(root, { recursive: true, force: true });
   }
 });
-
-// ---------------------------------------------------------------------------
-// The end-of-epic text cannot outlive the failure it describes
-// ---------------------------------------------------------------------------
 
 test("an end-of-epic note expires once a task it saw has moved (#179)", () => {
   const decision = {

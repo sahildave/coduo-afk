@@ -1,7 +1,3 @@
-// scripts/permission-broker.test.mjs — the runner-owned permission endpoint
-// (incident #53). No test here spawns a real agent, opens a socket, or reaches a
-// human surface: the ruling is a pure function, the timeout is driven by an
-// injected answer channel, and the argv is asserted as data.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -23,8 +19,6 @@ import {
 } from "./permission-broker.mjs";
 import { laneAgentStartArgs } from "./runtime-herdr.mjs";
 
-// The incident's own example, rendered the way a lane prompt would carry it:
-// the ticket REQUIRES a fail-first demonstration that reverts a manifest.
 const SANCTIONING_TICKET = [
   "## Acceptance criteria",
   "Every fix must fail first. To demonstrate it, revert package.json to its",
@@ -40,7 +34,6 @@ test("a broker request the ticket sanctions is APPROVED", () => {
 });
 
 test("a broker request with NO sanction is REFUSED", () => {
-  // Same ticket, a different action the ticket never blesses.
   const request = { tool_name: "Bash", input: { command: "rm -rf ~/Library/Application/Secrets.plist" } };
   const ruling = brokerRuling({ request, ticketText: SANCTIONING_TICKET });
   assert.equal(ruling.behavior, "deny", "an unsanctioned action must not be approved");
@@ -48,8 +41,6 @@ test("a broker request with NO sanction is REFUSED", () => {
 });
 
 test("a prohibition in the ticket vetoes a sanction on the same subject", () => {
-  // The ticket names package-lock.json only to forbid it; "revert" elsewhere
-  // must not reach across to bless it.
   const ticket = "Revert your change to show it red. Do not modify package-lock.json under any circumstance.";
   const request = { tool_name: "Bash", input: { command: "git checkout -- package-lock.json" } };
   assert.equal(brokerRuling({ request, ticketText: ticket }).behavior, "deny");
@@ -70,11 +61,7 @@ test("actionSubjects extracts path-like tokens from the tool input", () => {
 
 test("an unanswered escalation resolves as a plain denial within the timeout, not a hang", async () => {
   const request = { tool_name: "Bash", input: { command: "rm -rf /Users/x/Data" } };
-  // An answer channel that NEVER answers — the human is asleep. The broker must
-  // still return, on its own timeout, as a denial.
   const neverAnswers = () => new Promise(() => {});
-  // Test-side watchdog: if the broker fails to time out, this fires first and
-  // fails the test loudly rather than letting it hang the suite.
   const watchdog = new Promise((_, reject) =>
     setTimeout(() => reject(new Error("broker HUNG: it never resolved the escalation")), 2_000).unref(),
   );
@@ -84,8 +71,6 @@ test("an unanswered escalation resolves as a plain denial within the timeout, no
   ]);
   assert.equal(decision.behavior, "deny");
   assert.equal(decision.resolution, "timeout");
-  // Nothing reads a failed-attempt flag, and telling the lane its attempt
-  // failed invites it to report failure over one refused tool call (#53).
   assert.equal("failedAttempt" in decision, false);
   assert.doesNotMatch(decision.message, /failed attempt/i);
   assert.match(decision.message, /proceed another way/i);
@@ -97,7 +82,7 @@ test("a sanctioned action is decided immediately, without parking", async () => 
   const decision = await brokerDecide({
     request,
     ticketText: SANCTIONING_TICKET,
-    timeoutMs: 10_000, // long park; a ruled action must not wait on it
+    timeoutMs: 10_000,
   });
   assert.equal(decision.behavior, "allow");
   assert.equal(decision.resolution, "ruled");
@@ -129,28 +114,18 @@ test("the constructed lane argv includes the --permission-prompt-tool wiring", (
     broker,
     launchDir: mkdtempSync(join(tmpdir(), "afk-broker-argv-")),
   });
-  // The lane runs at the role's effort, as the direct runtime's `--effort` does.
-  // Without it a herdr lane silently ran at the CLI default.
   assert.equal(argv[argv.indexOf("--effort") + 1], "high");
   const i = argv.indexOf("--permission-prompt-tool");
   assert.ok(i !== -1, "lane argv must carry --permission-prompt-tool");
   assert.equal(argv[i + 1], PERMISSION_BROKER_TOOL);
-  // The broker is additive, not a replacement: the deny-rule settings survive.
   assert.ok(argv.includes("--settings"));
   assert.ok(argv.includes("--dangerously-skip-permissions"));
-  // --strict-mcp-config: the broker is the lane's ONLY MCP server. The
-  // operator's own servers cost every lane tool definitions and no lane used
-  // them; the broker survives because it is named by --mcp-config.
   assert.ok(argv.includes("--strict-mcp-config"));
-  // The mcp-config points the server at the broker script with context on env.
-  // It rides a file, not the typed line (#161).
   const mcp = JSON.parse(readFileSync(argv[argv.indexOf("--mcp-config") + 1], "utf8"));
   const server = mcp.mcpServers[PERMISSION_BROKER_SERVER];
   assert.match(server.args[0], /permission-broker\.mjs$/);
   assert.equal(server.env.AFK_BROKER_TICKET, "/w/lane/.afk-prompt.md");
   assert.equal(server.env.AFK_BROKER_TASK, "61");
-  // The decision log sits beside the prompt, in the attempt's run directory,
-  // where worker.mjs reads it into verification.json.
   assert.equal(server.env.AFK_BROKER_LOG, "/w/lane/broker.jsonl");
 });
 
@@ -190,13 +165,9 @@ test("the MCP server adapter answers tools/call from the ticket text", async () 
   const payload = JSON.parse(call.result.content[0].text);
   assert.equal(payload.behavior, "allow");
 
-  // A notification (no id) gets no response.
   assert.equal(await handleRpc({ jsonrpc: "2.0", method: "notifications/initialized" }), null);
 });
 
-// The real server process, driven over stdio with its env set the way
-// `permissionBrokerArgs` sets it: one JSON line per tools/call must land in
-// AFK_BROKER_LOG, or no denial can ever be observed after the run.
 test("the served broker appends one decision line per tools/call to AFK_BROKER_LOG", async () => {
   const dir = mkdtempSync(join(tmpdir(), "afk-broker-log-"));
   const ticket = join(dir, "prompt.md");

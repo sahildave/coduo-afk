@@ -1,19 +1,3 @@
-// scripts/integration-merge.test.mjs — the two ways a finished lane failed to
-// reach a human, from the six-epic overnight run.
-//
-// Both findings are about the same seam — what the runner does once a lane's
-// work is good — so they are tested together:
-//
-//   1. `runIntegration` refused the FIRST merge of every epic, because a branch
-//      still at its own base can only fast-forward. Epic #4 lost four of five
-//      tasks to it; epic #5 lost its fastest root task.
-//   2. `ensureDraftPr` rendered a PR body describing commits it had not pushed.
-//      Epic #4's PR #43 claimed tasks #27 and #28 passed while its diff
-//      contained neither.
-//
-// Nothing here touches the network. The merge tests run real `git` in a
-// throwaway repo and spawn no agent at all — which is itself the point of §1.
-// The PR tests drive `ensureDraftPr` entirely through its injected `exec`.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -27,24 +11,14 @@ import { postMergeChecks, runIntegration } from "./integrate.mjs";
 import { gitMetadataDirs } from "./worktree.mjs";
 import { ensureDraftPr, renderPrBody } from "./pr.mjs";
 
-// ---------------------------------------------------------------------------
-// 1. The first merge onto a fresh epic branch
-// ---------------------------------------------------------------------------
-
 const CONFIG = { maxParallel: 1, defaultChecks: ["true"] };
 
-/**
- * A repo whose `main` is exactly where the task branch forked from — the state
- * of every epic branch before its first lane integrates, and the state in which
- * `git merge` can only fast-forward.
- */
 const repoWithFirstLane = () => {
   const root = mkdtempSync(join(tmpdir(), "afk-first-merge-"));
   const git = (...args) => spawnSync("git", args, { cwd: root, encoding: "utf8" });
   git("init", "-b", "main");
   git("config", "user.email", "runner@example.test");
   git("config", "user.name", "Runner Test");
-  // `.afk/` is the runner's own scratch space; untracked, it would read as dirt.
   writeFileSync(join(root, ".gitignore"), ".afk/\n");
   writeConfig(root, CONFIG);
   git("add", ".");
@@ -85,9 +59,6 @@ test("the first merge onto an untouched epic branch is a real merge, not integra
       taskVerification: {},
     });
 
-    // The regression, in one line. This returned "integration_failed" with
-    // `merge commit is a fast-forward, not a real merge`, twice per task,
-    // and took the failed root's whole blast radius with it.
     assert.equal(
       result.outcome,
       "passed",
@@ -96,8 +67,6 @@ test("the first merge onto an untouched epic branch is a real merge, not integra
     assert.equal(result.verification.failureReason, null);
     assert.equal(result.verification.fastForward, true, "and it says so on the record");
 
-    // A REAL merge commit, because that is the runner's rollback anchor: HEAD
-    // plus two parents is three tokens from `rev-list --parents -n 1`.
     const parents = git("rev-list", "--parents", "-n", "1", "HEAD")
       .stdout.trim().split(/\s+/);
     assert.equal(parents.length, 3, `expected a two-parent merge, got ${parents.join(" ")}`);
@@ -131,10 +100,6 @@ test("a fast-forward merge spends no agent session, so there is nothing to retry
     });
     assert.equal(result.outcome, "passed");
 
-    // No prompt was written and no stream came back, which is the proof no
-    // merger was invoked: there is no conflict for one to resolve. This also
-    // retires the retry that epic #5 paid for — a deterministic condition
-    // re-run 60 seconds later, unchanged, failing identically.
     const runDir = join(root, ".afk", "runs", "300", "integration-1");
     assert.equal(existsSync(join(runDir, "prompt.md")), false, "no merger prompt");
     assert.equal(existsSync(join(runDir, "stream.jsonl")), false, "no merger session");
@@ -150,12 +115,6 @@ test("a fast-forward merge spends no agent session, so there is nothing to retry
 });
 
 test("a lane whose base has advanced still goes to the merger, untouched", async () => {
-  // The guard on the fix: `--no-ff` is only reached when there is genuinely
-  // nothing to reconcile. Once the epic branch carries a commit the lane lacks,
-  // a real merge is required and the merger owns it as before. Here that means
-  // the agent path — which this fixture has no agent for, so the integration
-  // fails. Failing for "the merger did not run" rather than merging in-process
-  // is exactly the behaviour under test.
   const { root, git, base } = repoWithFirstLane();
   try {
     writeFileSync(join(root, "unrelated.txt"), "another lane landed first\n");
@@ -187,10 +146,6 @@ test("a lane whose base has advanced still goes to the merger, untouched", async
   }
 });
 
-// ---------------------------------------------------------------------------
-// 2. The PR body is never rendered ahead of the push
-// ---------------------------------------------------------------------------
-
 const EPIC = { id: "4", title: "Daily challenge roulette" };
 const DAG = {
   epic: EPIC,
@@ -206,8 +161,6 @@ const AT = "2026-08-20T02:00:00.000Z";
 const ok = (stdout = "") => ({ status: 0, stdout, stderr: "" });
 const fail = (stderr) => ({ status: 1, stdout: "", stderr });
 
-// Records commands in order and answers from [matcher, result] pairs; anything
-// unmatched succeeds silently.
 const fakeExec = (answers = []) => {
   const calls = [];
   const exec = (command) => {
@@ -243,11 +196,6 @@ const ensure = (answers, overrides = {}) => {
 };
 
 test("refreshing an existing PR pushes the branch first, in the same step", () => {
-  // Epic #4: `origin/feat/4-daily-challenge-roulette` was six commits behind at
-  // close — including the merge commits for tasks #27 and #28 — while the log
-  // said `EPIC: refreshed draft PR #43 from run state` and the body claimed both
-  // had passed. The old code pushed only when the remote branch was ABSENT, so
-  // every render after the first described commits GitHub had never seen.
   const { outcome, exec } = ensure([
     AHEAD,
     [/gh pr list/, ok(JSON.stringify([{ number: 43, state: "OPEN", isDraft: true }]))],
@@ -275,9 +223,6 @@ test("opening a PR pushes the branch first, in the same step", () => {
 });
 
 test("a failed push renders no body at all, rather than one the remote cannot back", () => {
-  // The load-bearing half. If the push cannot happen, the alternative to "no
-  // render" is a PR that actively lies about its own diff — so the render is
-  // abandoned, and the warning says which of the two happened.
   for (const [answers, where] of [
     [[/gh pr list/, ok(JSON.stringify([{ number: 43, state: "OPEN", isDraft: true }]))], "gh pr edit"],
     [[/gh pr list/, ok("[]")], "gh pr create"],
@@ -299,9 +244,6 @@ test("a failed push renders no body at all, rather than one the remote cannot ba
 });
 
 test("a branch with nothing to push is still not a failure", () => {
-  // The freshly-branched epic. Zero commits ahead: nothing to push, and GitHub
-  // cannot open a PR against a branch identical to its base. A note, not a
-  // warning — and unchanged by the push-first reordering.
   const { outcome, exec } = ensure([
     [/git rev-list --count/, ok("0\n")],
     [/gh pr list/, ok("[]")],
@@ -312,15 +254,7 @@ test("a branch with nothing to push is still not a failure", () => {
   assert.match(outcome.notes[0], /no commits on .* yet/);
 });
 
-// ---------------------------------------------------------------------------
-// 3. The body says what the epic itself is doing
-// ---------------------------------------------------------------------------
-
 test("an epic parked on a human gate says so, and names who it is waiting for", () => {
-  // Epic #2: PR #41 read "4 tasks — 4 pending" while all four had merged and
-  // three were long integrated, and the body had no vocabulary for the gate at
-  // all — `passed` on a device-acceptance ticket reads as though the device
-  // pass happened. The epic-level line makes the table safe to read alone.
   const text = renderPrBody({
     epic: EPIC,
     branch: DAG.branch,
@@ -335,8 +269,6 @@ test("an epic parked on a human gate says so, and names who it is waiting for", 
   assert.match(text, /\*\*Epic status:\*\* `awaiting_acceptance`/);
   assert.match(text, /task 32 needs a human/);
   assert.match(text, /--accept=32/);
-  // The task-level lifecycle the scheduler now writes renders as itself, and
-  // leads the summary because it is the only one this reader can clear.
   assert.match(text, /\| 32 \| Device acceptance \| awaiting_acceptance \| 28 \|/);
   assert.match(text, /\*\*3 tasks\*\* — 1 awaiting_acceptance, 2 passed\./);
 });
@@ -352,21 +284,6 @@ test("a run still going, and a closed one, each say which they are", () => {
     /closed `completed`/,
   );
 });
-
-// ---------------------------------------------------------------------------
-// 4. The Codex integrator, and the Git metadata directory it cannot merge without
-// ---------------------------------------------------------------------------
-//
-// Ported from the Codex fork, where it was found after the port rather than
-// before it: the merger edited files happily and then died on
-// `Unable to create '<gitdir>/index.lock': Operation not permitted`. Codex's
-// `workspace-write` sandbox grants the working tree; Git's index and refs live
-// in the metadata directory beside it, which the sandbox does not grant.
-//
-// The fake below enforces that boundary rather than assuming it: it refuses to
-// run `git merge` unless the metadata directory was passed as `--add-dir`. So
-// removing the grant from `runIntegration` turns this test red with the real
-// error, which is the only way a test of a permission fix has teeth.
 
 const FAKE_CODEX_MERGER = `#!/usr/bin/env node
 const fs = require('node:fs');
@@ -397,8 +314,6 @@ process.stdin.on('end', () => {
 });
 `;
 
-// A repo whose `main` has moved on, so the merge is a real one and the merger
-// actually runs — the fast-forward path spends no agent and would prove nothing.
 const codexMergeFixture = () => {
   const { root, git, base } = repoWithFirstLane();
   writeFileSync(join(root, "unrelated.txt"), "another lane landed first\n");
@@ -455,10 +370,6 @@ test("a Codex integrator merges and runs the post-merge checks, given the Git me
     );
     assert.deepEqual(result.verification.checks.map((c) => c.code), [0], "post-merge checks ran on the merged tree");
 
-    // Exactly one extra writable directory in a plain checkout, and it is the
-    // one git named — not an assumed `<root>/.git`. In a plain checkout the
-    // per-worktree gitdir and the common dir are the same path, so the deduped
-    // grant is a single entry; a linked worktree splits them (own test below).
     const args = argv();
     assert.deepEqual(args.filter((a) => a === "--add-dir").length, 1);
     assert.equal(args[args.indexOf("--add-dir") + 1], gitDir);
@@ -476,11 +387,6 @@ test("a Codex integrator merges and runs the post-merge checks, given the Git me
 });
 
 test("a merger that fast-forwards gets its merge redone with --no-ff and reaches its checks (#145)", async () => {
-  // Epic #841 task 849: the merger exited 0, the history held the task tip, the
-  // tree was clean, nothing conflicted, and the head had ONE parent. It was
-  // rejected as "a fast-forward, not a real merge" with `checks: []` and
-  // requeued for 27 minutes. Here the fake merger moves main onto the lane's
-  // tip, which is exactly that shape.
   const { root, git, base, restore } = codexMergeFixture();
   try {
     const bin = dirname(process.env.AFK_FAKE_ARGV);
@@ -512,10 +418,6 @@ test("a merger that fast-forwards gets its merge redone with --no-ff and reaches
 });
 
 test("a merger whose merge has the task tip as first parent is rolled back", async () => {
-  // `integrationChecks` reads the task's change set as `HEAD^1...HEAD`, and the
-  // rollback anchor is HEAD^1 too. A two-parent merge built from the task side
-  // has the task tip there, so that diff would be every OTHER lane's work and
-  // none of this task's: a gate that passes over the wrong files, silently.
   const { root, git, base, restore } = codexMergeFixture();
   try {
     const bin = dirname(process.env.AFK_FAKE_ARGV);
@@ -547,10 +449,6 @@ test("a merger whose merge has the task tip as first parent is rolled back", asy
 });
 
 test("a merger that linearised a conflicting merge is rolled back, and the reason says what it did (#145)", async () => {
-  // The redo can only succeed when the merge was clean. Here main and the lane
-  // both wrote roulette.js, the fake merger "resolved" it by moving main onto
-  // the lane's tip, and the --no-ff redo conflicts. Calling that a
-  // fast-forward would send a reader looking for the wrong thing.
   const { root, git, base, restore } = codexMergeFixture();
   try {
     writeFileSync(join(root, "roulette.js"), "export const spin = () => 7;\n");
@@ -582,15 +480,9 @@ test("a merger that linearised a conflicting merge is rolled back, and the reaso
 });
 
 test("a linked worktree grants the common git dir too, not just the per-worktree gitdir", () => {
-  // The integrator runs in an epic/lane worktree, which is a LINKED worktree:
-  // `--absolute-git-dir` is `.git/worktrees/<name>` (holds index.lock) but a real
-  // merge also writes objects to the common `.git`. Granting only the first — as
-  // the code did before this test — leaves a Codex merger failing one directory
-  // over on the object write, the same `Operation not permitted` the grant exists
-  // to prevent. Both must be granted.
   const { root } = repoWithFirstLane();
   const linked = mkdtempSync(join(tmpdir(), "afk-linked-wt-"));
-  rmSync(linked, { recursive: true, force: true }); // `git worktree add` wants a fresh path
+  rmSync(linked, { recursive: true, force: true });
   try {
     spawnSync("git", ["worktree", "add", "--detach", linked], { cwd: root, encoding: "utf8" });
     const perWorktree = resolve(linked, spawnSync("git", ["rev-parse", "--absolute-git-dir"],
@@ -611,15 +503,10 @@ test("a linked worktree grants the common git dir too, not just the per-worktree
 });
 
 test("the Claude integrator is unchanged, and its evidence names claude", async () => {
-  // The regression control for the merge half: same fixture, same real merge,
-  // the Claude executable — which takes its working directory from the shell
-  // and must be handed no Codex flag at all.
   const { root, git, base, argv, restore } = codexMergeFixture();
   try {
     process.env.AFK_BACKEND = "claude";
     const bin = dirname(process.env.AFK_FAKE_ARGV);
-    // Claude gets no `--cd` and no `--add-dir`, so the fake must merge from the
-    // shell's own cwd and must not demand the grant.
     writeFileSync(join(bin, "claude"), FAKE_CODEX_MERGER
       .replace("const dir = flag('--cd');", "const dir = flag('--cd') || process.cwd();")
       .replace("if (!addDirs.includes(gitDir)) {", "if (false) {"));
@@ -650,8 +537,6 @@ test("the Claude integrator is unchanged, and its evidence names claude", async 
 });
 
 test("a Claude integrator that merged on another model records the switch", async () => {
-  // The wiring into `runIntegration`'s verification record: same real merge as
-  // above, but the fake starts on one model and answers its one turn on another.
   const { root, base, restore } = codexMergeFixture();
   try {
     process.env.AFK_BACKEND = "claude";
@@ -678,7 +563,6 @@ test("a Claude integrator that merged on another model records the switch", asyn
     });
     assert.equal(result.outcome, "passed", `${result.failureReason}`);
     assert.equal(result.verification.fastForward, false, "fixture precondition: an agent ran");
-    // Not failed — recorded.
     assert.deepEqual(result.verification.modelCheck, {
       started: "claude-opus-5-5",
       observed: { "claude-opus-4-6": 1 },
@@ -690,34 +574,22 @@ test("a Claude integrator that merged on another model records the switch", asyn
 });
 
 test("role records never carry writable directories beyond their own", async () => {
-  // External grants are call-site supplied only where a role needs them. A
-  // default on the agent record would leak those paths into every invocation.
-  // Assert the unadorned command for every role stays free of add-dir flags.
   const paths = { nodeBin: "/runtime/bin", promptPath: "p.md", streamPath: "s.jsonl", cwd: "/wt/43" };
   for (const name of Object.keys(ROLES)) {
     const command = buildAgentCommand(roleAgent(roleFor(name), {}, "codex"), paths);
     assert.doesNotMatch(command, /--add-dir/, `${name} was granted an extra writable directory`);
-    // And the read/write split the Claude permission profile carried, rendered
-    // as the sandbox mode Codex enforces.
     const writer = ["implementer", "integrator", "fixer", "reflector"].includes(name);
     assert.match(command, new RegExp(`--sandbox '${writer ? "workspace-write" : "read-only"}'`), name);
   }
 });
 
-// ---------------------------------------------------------------------------
-// 3. Which chain the post-merge gate runs
-// ---------------------------------------------------------------------------
-
 test("`integrationChecks` replaces the baseline chain at integration, and is not added to it", () => {
   const task = { checks: ["tsc", "eslint"] };
   const config = { defaultChecks: ["tsc", "eslint"], baselineChecks: ["pnpm run check", "pnpm run test:e2e"] };
-  // Unset: the baseline chain rides along, as it always has.
   assert.deepEqual(postMergeChecks(task, config), ["tsc", "eslint", "pnpm run check", "pnpm run test:e2e"]);
-  // Set: the merged tree gets the task's checks plus the lighter list, never the baseline.
   assert.deepEqual(
     postMergeChecks(task, { ...config, integrationChecks: ["vitest run --changed HEAD^1", "tsc"] }),
     ["tsc", "eslint", "vitest run --changed HEAD^1"],
   );
-  // `[]` is honoured: only the task's own checks run on the merged tree.
   assert.deepEqual(postMergeChecks(task, { ...config, integrationChecks: [] }), ["tsc", "eslint"]);
 });

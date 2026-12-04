@@ -1,16 +1,3 @@
-// scripts/herdr-handshake.test.mjs — the order in which a lane is started and
-// then told what to do.
-//
-// `herdr agent start` returns when the agent PROCESS exists, not when claude can
-// read a prompt. Prompting on the next line dropped the keystrokes into a
-// booting CLI: the agent sat there having been told nothing, wrote no report and
-// was killed 90s later as "idle without a report" — with exit code 0, zero
-// tokens and an empty log, which is indistinguishable from success to anything
-// that only reads an exit code. Epic #7's lane 8 died exactly that way and took
-// both its dependants with it (docs/findings.md 3.13).
-//
-// No live herdr: a fake `herdr` on PATH records every invocation and answers
-// with the shapes runtime-herdr.mjs reads.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -19,16 +6,8 @@ import { join } from "node:path";
 import { recreateParent, runHerdrRole } from "./runtime-herdr.mjs";
 import { roleFor } from "./roles.mjs";
 
-// Lanes here write workspace trust into Claude Code's global config; keep it
-// out of the real ~/.claude.json.
 process.env.CLAUDE_CONFIG_DIR = mkdtempSync(join(tmpdir(), "afk-handshake-claude-"));
 
-// `status` is what `herdr agent get` reports after the first prompt: "working"
-// is an agent that heard us, "idle" is one that did not.
-// `reportOnPrompt` is the prompt (1-based) on which the fake agent writes its
-// done report; 0 means it never does, as an agent that ends on a text-only turn.
-// `workingFromPrompt` (1-based, 0 = never) makes `agent wait` report the agent
-// busy from that prompt on, as one that keeps working until its deadline.
 const fixture = ({ status = "working", busyPanes = [], liveBusy = false, unknownBusy = false, stopOnCtrlC = true, slowOpenMs = 0, reportOnPrompt = 1, reportStatus = "done", workingFromPrompt = 0 } = {}) => {
   const dir = mkdtempSync(join(tmpdir(), "afk-handshake-"));
   const worktree = join(dir, "lane");
@@ -138,11 +117,7 @@ process.exit(0);
   return { dir, worktree, bin, log };
 };
 
-// The real record, not a stub: it carries the permission profile the preflight
-// renders, and a stub that drifts from it would test nothing.
 const ROLE = roleFor("implementer");
-// A lane that is allowed to reach its report, so a recovery test can assert the
-// whole run survives rather than only that the calls were made.
 const DONE_AGENT = { model: "claude-opus-5", settings: null, timeoutMs: 30_000 };
 const CODEX_AGENT = {
   backend: "codex",
@@ -158,8 +133,6 @@ const trustedAtStart = (fx) => JSON.parse(readFileSync(join(fx.dir, "trusted-at-
 const calls = (fx) => readFileSync(fx.log, "utf8").trim().split("\n").filter(Boolean);
 const indexOf = (list, prefix) => list.findIndex((call) => call.startsWith(prefix));
 
-// `timeoutMs` is the completion deadline; the order-of-calls tests do not need
-// the poll loop to run at all, so they leave it unset.
 const runLane = async (fx, role = ROLE, agent = { model: "claude-opus-5", settings: null }, extra = {}) => {
   const previous = process.env.PATH;
   process.env.PATH = `${fx.bin}:${previous}`;
@@ -195,10 +168,6 @@ test("a lane waits until its agent can hear it before sending the prompt", async
   rmSync(fx.dir, { recursive: true, force: true });
 });
 
-// Every lane is a fresh worktree, and an interactive claude in an untrusted
-// folder stops at the trust dialog: `agent start` never saw it ready, and
-// gitsu-tools#1 filed every lane as an infra failure (2026-11-12). The worktree
-// must be trusted before the agent launches, and the rest of the config kept.
 test("a lane's worktree is trusted before its agent starts", async () => {
   const fx = fixture();
   const config = join(process.env.CLAUDE_CONFIG_DIR, ".claude.json");
@@ -285,10 +254,6 @@ test("a timed-out lane stops its agent before the result can be retried", async 
   rmSync(fx.dir, { recursive: true, force: true });
 });
 
-// #295 live run: a Claude agent still running a command when the lane ends
-// spends the first Ctrl-C interrupting that command and the second only arms
-// "press again to exit". It is still running after one pair, so one pair and a
-// 5 s wait halted the epic with "agent is still running" on a lane that was done.
 test("an agent that needs a second pair of interrupts is still proven stopped", async () => {
   const fx = fixture({ stopOnCtrlC: 3, reportOnPrompt: 1 });
   try {
@@ -320,9 +285,6 @@ test("an unproven stop leaves the live agent's pane unsafe to retry", async () =
   rmSync(fx.dir, { recursive: true, force: true });
 });
 
-// #292 closeout: the stop check came with the Codex port (#293). A Claude lane
-// whose report says done returned status 0 on main whatever its pane did next,
-// and still must; only a Codex lane halts on an unproven stop.
 test("a Claude lane that reports done stays done when its stop cannot be proven", async () => {
   const fx = fixture({ stopOnCtrlC: false, reportOnPrompt: 1 });
   try {
@@ -353,11 +315,6 @@ test("a failed report stays failed and is handed to worker verification", async 
   rmSync(fx.dir, { recursive: true, force: true });
 });
 
-// A pane held by an agent that outlived the orchestrator that started it never
-// frees itself, so the boot-race backoff just failed slower — four retries, ~30s,
-// then a zero-token lane failure that the supervisor reads as a shared infra
-// cause and trips the circuit breaker on. Both incidents in issue #18 killed an
-// epic that way, one of them with six tasks that had never started.
 test("a lane whose pane is held by a stale agent moves to a fresh one", async () => {
   const fx = fixture({ busyPanes: ["wT1:p1"] });
   const result = await runLane(fx, ROLE, DONE_AGENT);
@@ -374,9 +331,6 @@ test("a lane whose pane is held by a stale agent moves to a fresh one", async ()
   rmSync(fx.dir, { recursive: true, force: true });
 });
 
-// Trust is a convenience for the dialog, not a reason to lose the lane: if the
-// config cannot be written, the lane still launches and the log says why it may
-// stop at the dialog.
 test("a lane still starts, and says so, when trust cannot be written", async () => {
   const fx = fixture();
   const previous = process.env.CLAUDE_CONFIG_DIR;
@@ -392,8 +346,6 @@ test("a lane still starts, and says so, when trust cannot be written", async () 
   rmSync(fx.dir, { recursive: true, force: true });
 });
 
-// The integrator runs claude at the project root, which in a repo nobody has
-// opened Claude Code in is just as untrusted as a fresh lane worktree.
 test("the integrator's project root is trusted before its agent starts", async () => {
   const fx = fixture();
   await runLane(fx, roleFor("integrator"), DONE_AGENT);
@@ -401,9 +353,6 @@ test("the integrator's project root is trusted before its agent starts", async (
   rmSync(fx.dir, { recursive: true, force: true });
 });
 
-// The integrator's pane is pinned to the one main checkout, so it has no
-// alternate worktree to retry into: before this, a busy pane there took the
-// whole epic down (auto-closed incomplete) rather than one merge.
 test("the integrator rebuilds its parent workspace when that pane is held", async () => {
   const fx = fixture({ busyPanes: ["wP1:p1"] });
   const result = await runLane(fx, roleFor("integrator"), DONE_AGENT);
@@ -420,12 +369,6 @@ test("the integrator rebuilds its parent workspace when that pane is held", asyn
   rmSync(fx.dir, { recursive: true, force: true });
 });
 
-// Epic #27's lane 37: `parent workspace <id> rebuilt for the integrator` was
-// followed one line later by `lane 37 agent process died`. The lane workspaces
-// are grouped under the parent, so giving the parent up reaped a builder that
-// had already written its files and spent 12k output tokens — for a reason with
-// nothing to do with its ticket. Two such deaths tripped the circuit breaker on
-// a ticket that then passed in three minutes, untouched.
 const parentFixture = (options = {}) => {
   const fx = fixture(options);
   writeFileSync(
@@ -466,11 +409,7 @@ test("a parent rebuild does not reap a lane whose pane is live", async () => {
   rmSync(fx.dir, { recursive: true, force: true });
 });
 
-// The degradation is rebuild-and-re-adopt, never wait-forever: a wedged lane
-// plus a wedged parent must not deadlock integration, which is the worse error.
 test("a wedged lane does not deadlock the parent rebuild", { timeout: 8_000 }, async () => {
-  // Longer than this test can possibly take: a rebuild that waits on the lane
-  // fails on the test timeout, and only a bounded one gets to the assertions.
   const fx = parentFixture({ slowOpenMs: 120_000 });
   await rebuildParent(fx, { rescueMs: 200 });
   const list = calls(fx);
@@ -483,10 +422,6 @@ test("a wedged lane does not deadlock the parent rebuild", { timeout: 8_000 }, a
   rmSync(fx.dir, { recursive: true, force: true });
 });
 
-// Opus 5.5 ends some turns with a progress note and no tool call. The pane goes
-// idle, no report arrives, and the lane used to be handed to the verifier as
-// finished with half its checklist open. The checklist is the implementer's own
-// record of what is left, so the runner reads it and sends the agent back.
 const checklistLane = async ({ reportOnPrompt, checklist, workingFromPrompt = 0, agent = DONE_AGENT, idleUnreportedMs = 0 }) => {
   const fx = fixture({ reportOnPrompt, workingFromPrompt, stopOnCtrlC: true });
   const checklistPath = join(fx.dir, "checklist.md");
@@ -518,17 +453,12 @@ test("an idle lane whose checklist is all ticked is not continued", async () => 
   assert.equal(prompts.length, 1, prompts.join("\n"));
 });
 
-// The terminal phase is ticked by reporting, which is the text a healthy lane
-// ends on. An open `Report` alone is a finished lane, not an unfinished one.
 test("a lane whose only open item is the Report phase is not continued", async () => {
   const { prompts, result } = await checklistLane({ reportOnPrompt: 0, checklist: "- [x] Test\n- [x] Self-check\n- [ ] Report\n" });
   assert.equal(prompts.length, 1, prompts.join("\n"));
   assert.equal(result.status, 0);
 });
 
-// A continuation must never make the outcome worse than not sending it: the
-// old idle path handed the lane on as status 0, so running out the deadline
-// after a continuation does too.
 test("a continued lane that runs out its deadline is handed on as it was before", async () => {
   const { result, prompts } = await checklistLane({
     reportOnPrompt: 0, checklist: OPEN, workingFromPrompt: 2,
@@ -540,9 +470,6 @@ test("a continued lane that runs out its deadline is handed on as it was before"
 });
 
 test("a lane with too little budget left is not continued", async () => {
-  // Floor is min(5 min, a quarter of the budget) = 3s. Idle fires 9s into the
-  // poll loop, which starts a second or so after the clock: under 3s left, and
-  // still before the 12s deadline so the handoff path is the one exercised.
   const { result, prompts } = await checklistLane({
     reportOnPrompt: 0, checklist: OPEN, idleUnreportedMs: 9_000,
     agent: { ...DONE_AGENT, timeoutMs: 12_000 },

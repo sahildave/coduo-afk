@@ -1,10 +1,3 @@
-// The merge guardrails and delegated acceptance (#188).
-//
-// No test here calls GitHub: `gh` is `fakeGh`, which throws on any command the
-// test did not script. `git` is real, against throwaway repositories with a
-// local bare `origin`, so `trial-merge` merges for real but never anywhere that
-// matters.
-
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -29,9 +22,6 @@ import { runAuto } from "./auto.mjs";
 import { freePort } from "./free-port.mjs";
 import { readConfig, writeConfig } from "./test-helpers.mjs";
 
-// Run on its own (`node --test scripts/merge-guards.test.mjs`), the runs below
-// would put lanes and role checkouts under the real ~/code/worktrees (#235 S6).
-// `afk selftest` sets both roots; this does the same when they are unset.
 process.env.AFK_WORKTREE_ROOT ??= mkdtempSync(join(tmpdir(), "afk-guards-worktrees-"));
 process.env.AFK_EPIC_ROOT ??= join(process.env.AFK_WORKTREE_ROOT, "epics");
 
@@ -39,11 +29,6 @@ const EPIC = "186";
 const GATE = "999";
 const REPO = "acme/app";
 
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
-
-/** A PNG, filter 0, 8-bit RGBA. `pixel(x, y)` returns [r, g, b, a]. */
 const encodePng = (width, height, pixel = () => [255, 255, 255, 255]) => {
   const chunk = (type, body) => {
     const length = Buffer.alloc(4);
@@ -69,7 +54,6 @@ const encodePng = (width, height, pixel = () => [255, 255, 255, 255]) => {
     chunk("IEND", Buffer.alloc(0)),
   ]);
 };
-/** 20×20 white with the first `n` pixels black. */
 const changedPng = (n, size = 20) => encodePng(size, size, (x, y) => (y * size + x < n ? [0, 0, 0, 255] : [255, 255, 255, 255]));
 
 const git = (cwd, ...args) => {
@@ -90,11 +74,6 @@ const commit = (root, files, message) => {
   return git(root, "rev-parse", "HEAD");
 };
 
-/**
- * A checkout on branch `feat` with a bare `origin` holding `main`. `baseFiles`
- * land on main, `headFiles` on feat, `mainAfter` on origin's main after feat
- * branched (the trial merge's other side).
- */
 const makeRepo = ({ baseFiles = {}, headFiles = { "src/app.js": "export const app = 1;\n" }, mainAfter = null } = {}) => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "afk-merge-guards-")));
   const origin = join(dir, "origin.git");
@@ -122,7 +101,6 @@ const writeJson = (path, value) => {
   writeFileSync(path, typeof value === "string" ? value : JSON.stringify(value, null, 2));
 };
 
-/** The review, the fixer's report and its gate, all at `head`. */
 const writeCloseout = (root, head, { mustFix = ["src/app.js returns the wrong value"], fixed = null, left = [], gate = "no_commit" } = {}) => {
   writeJson(verifierReportPath(root, EPIC), {
     version: 1, status: "ok", head, ranAt: "2026-10-05T01:00:00.000Z", mustFix, findings: [], criteria: [],
@@ -146,7 +124,6 @@ const stateAt = (head, extra = {}) => ({
 
 const DOORS = { oneWayDoors: { migrations: ["migrations/**"] } };
 
-/** A `gh` that answers only what the test scripted, and throws on anything else. */
 const fakeGh = (script = []) => {
   const calls = [];
   const gh = (command) => {
@@ -176,10 +153,6 @@ const ctxFor = (fx, extra = {}) => ({
 const guard = (name, fx, extra) => evaluateGuard(name, ctxFor(fx, extra));
 const cleanup = (fx) => rmSync(fx.dir, { recursive: true, force: true });
 
-// ---------------------------------------------------------------------------
-// 1. review-at-head
-// ---------------------------------------------------------------------------
-
 test("review-at-head passes over the head or status commits, fails on a real commit or no review", () => {
   const fx = makeRepo();
   try {
@@ -200,10 +173,6 @@ test("review-at-head passes over the head or status commits, fails on a real com
     cleanup(fx);
   }
 });
-
-// ---------------------------------------------------------------------------
-// 2. must-fix-cleared
-// ---------------------------------------------------------------------------
 
 test("must-fix-cleared passes when the fixer left nothing and its gate is green at the head", () => {
   const fx = makeRepo();
@@ -227,8 +196,6 @@ test("must-fix-cleared passes when the fixer left nothing and its gate is green 
   }
 });
 
-// The four missing-input cases the ticket names: each fails the guardrail that
-// reads it, and none throws.
 test("a missing fixer report, an unparseable one, no review, and no door globs each fail without throwing", () => {
   const fx = makeRepo();
   try {
@@ -256,8 +223,6 @@ test("a missing fixer report, an unparseable one, no review, and no door globs e
       assert.equal(result.status, "fail", name);
       assert.match(result.evidence, /no one-way doors declared, cannot tell/, name);
     }
-    // And the whole evaluation, with every input missing, returns rather than
-    // throws. `trial-merge` reads only git, which is present, so it may pass.
     const all = evaluateMergeGuards({ root: fx.root, epicId: EPIC, state: {}, config: {}, gh: fakeGh() });
     assert.equal(all.length, 8);
     const readers = all.filter((result) => result.name !== "trial-merge");
@@ -267,10 +232,6 @@ test("a missing fixer report, an unparseable one, no review, and no door globs e
     cleanup(fx);
   }
 });
-
-// ---------------------------------------------------------------------------
-// 3. must-fix-count
-// ---------------------------------------------------------------------------
 
 test("must-fix-count passes at 4 and fails at 5 with the owner deciding", () => {
   const fx = makeRepo();
@@ -285,10 +246,6 @@ test("must-fix-count passes at 4 and fails at 5 with the owner deciding", () => 
     cleanup(fx);
   }
 });
-
-// ---------------------------------------------------------------------------
-// 4. must-fix-one-way
-// ---------------------------------------------------------------------------
 
 test("must-fix-one-way fails on a door named by the line or by the fixer's files", () => {
   const fx = makeRepo();
@@ -314,10 +271,6 @@ test("must-fix-one-way fails on a door named by the line or by the fixer's files
     cleanup(fx);
   }
 });
-
-// ---------------------------------------------------------------------------
-// 5. ci-green
-// ---------------------------------------------------------------------------
 
 test("ci-green: success passes, a running check waits, a failed one fails, zero checks fail", () => {
   const fx = makeRepo();
@@ -366,10 +319,6 @@ test("ci-green: zero checks with `merge.ci: none` passes on a green gate at the 
   }
 });
 
-// ---------------------------------------------------------------------------
-// 6. trial-merge
-// ---------------------------------------------------------------------------
-
 const worktrees = (root) => git(root, "worktree", "list", "--porcelain").split("\n").filter((line) => line.startsWith("worktree ")).length;
 
 test("trial-merge passes a clean merge, fails a conflict by path, and leaves no worktree either way", () => {
@@ -385,7 +334,6 @@ test("trial-merge passes a clean merge, fails a conflict by path, and leaves no 
     assert.equal(conflict.status, "fail");
     assert.match(conflict.evidence, /conflict in shared\.txt/);
     assert.equal(worktrees(clash.root), 1, "the trial worktree was left behind after a conflict");
-    // The checkout itself was never touched.
     assert.equal(readFileSync(join(clash.root, "shared.txt"), "utf8"), "feature side\n");
     assert.equal(git(clash.root, "status", "--porcelain"), "");
   } finally {
@@ -393,10 +341,6 @@ test("trial-merge passes a clean merge, fails a conflict by path, and leaves no 
     cleanup(clash);
   }
 });
-
-// ---------------------------------------------------------------------------
-// 7. one-way-door-paths
-// ---------------------------------------------------------------------------
 
 test("one-way-door-paths fails on a changed path behind a door, naming it", () => {
   const safe = makeRepo();
@@ -413,10 +357,6 @@ test("one-way-door-paths fails on a changed path behind a door, naming it", () =
     cleanup(door);
   }
 });
-
-// ---------------------------------------------------------------------------
-// 8. launch-status and the user-facing rule
-// ---------------------------------------------------------------------------
 
 const launched = (merge = {}) => ({
   ...DOORS,
@@ -484,7 +424,6 @@ test("the user-facing rule: (a) nothing user-facing, (b) baselines within 1%, (c
 });
 
 test("the user-facing rule measures a baseline larger than spawnSync's 1 MB default buffer", () => {
-  // 700×700 of noise deflates to about 2 MB; one pixel moves in the head.
   const noise = (moved) => encodePng(700, 700, (x, y) => {
     if (moved && x === 0 && y === 0) return [1, 2, 3, 255];
     let v = (y * 700 + x + 1) * 2654435761;
@@ -505,18 +444,14 @@ test("the user-facing rule measures a baseline larger than spawnSync's 1 MB defa
 });
 
 test("the PNG decoder reads RGB and every filter type, and refuses what it does not support", () => {
-  // RGB (colour type 2) with a Paeth-filtered row, written by hand.
   const rgb = encodePng(2, 2, (x) => (x ? [10, 20, 30, 255] : [40, 50, 60, 255]));
   assert.equal(decodePng(rgb).rgba.readUInt32BE(4), (10 << 24 | 20 << 16 | 30 << 8 | 255) >>> 0);
   assert.equal(pngDifference(Buffer.from("not a png"), rgb).share, Infinity);
   const sixteen = Buffer.from(rgb);
-  sixteen[24] = 16; // IHDR bit depth
+  const IHDR_BIT_DEPTH_OFFSET = 24;
+  sixteen[IHDR_BIT_DEPTH_OFFSET] = 16;
   assert.match(pngDifference(rgb, sixteen).reason, /unsupported PNG \(bit depth 16/);
 });
-
-// ---------------------------------------------------------------------------
-// 9. walkthrough
-// ---------------------------------------------------------------------------
 
 const ISSUE_BODY = "## What to check\n\n- [ ] Open the app\n- [ ]   Tap Save  \n- [x] already done\n\nNotes.";
 
@@ -547,7 +482,6 @@ test("walkthrough passes a complete record and fails each way the ticket names",
     assert.equal(ok.status, "pass", ok.evidence);
     assert.equal(ok.evidence, `${dir}: 2 step(s), 2 checklist item(s)`);
 
-    // A status commit does not stale the record.
     commit(fx.root, { "docs/progress.md": "# progress\n" }, "afk: update task status");
     assert.equal(run().status, "pass");
 
@@ -573,14 +507,12 @@ test("walkthrough passes a complete record and fails each way the ticket names",
       assert.match(result.evidence, cause);
     }
 
-    // The head moved past more than status commits since the record.
     writeWalkthrough(acceptRoot, fx.head);
     commit(fx.root, { "src/app.js": "export const app = 3;\n" }, "a real change");
     const moved = run();
     assert.equal(moved.status, "fail");
     assert.match(moved.evidence, /has moved past it/);
 
-    // A gate issue with no unticked checklist line fails, even with no steps.
     writeWalkthrough(acceptRoot, git(fx.root, "rev-parse", "HEAD"), { steps: [] });
     for (const body of ["No checklist here.", "- [x] open the app"]) {
       const empty = guard("walkthrough", fx, {
@@ -592,7 +524,6 @@ test("walkthrough passes a complete record and fails each way the ticket names",
       assert.match(empty.evidence, /#999 has no `- \[ \]` checklist line/);
     }
 
-    // Evaluated only when the delegation asks for it.
     const names = (delegation) => evaluateMergeGuards({ ...ctxFor(fx), delegation, gh: fakeGh() }).map((result) => result.name);
     assert.equal(names({ condition: "x" }).includes("walkthrough"), false);
     assert.equal(names({ condition: "x", evidence: "walkthrough" }).includes("walkthrough"), true);
@@ -601,10 +532,6 @@ test("walkthrough passes a complete record and fails each way the ticket names",
     rmSync(acceptRoot, { recursive: true, force: true });
   }
 });
-
-// ---------------------------------------------------------------------------
-// Everything at once
-// ---------------------------------------------------------------------------
 
 test("every guardrail passes together on a clean, reviewed, green, pre-launch epic", () => {
   const fx = makeRepo({ mainAfter: { "README.md": "main moved on\n" } });
@@ -621,10 +548,6 @@ test("every guardrail passes together on a clean, reviewed, green, pre-launch ep
   }
 });
 
-// ---------------------------------------------------------------------------
-// The `merge:` config block
-// ---------------------------------------------------------------------------
-
 test("an unknown key under `merge:` is a validation error; the four known keys load", () => {
   const root = mkdtempSync(join(tmpdir(), "afk-merge-config-"));
   try {
@@ -638,10 +561,6 @@ test("an unknown key under `merge:` is a validation error; the four known keys l
     rmSync(root, { recursive: true, force: true });
   }
 });
-
-// ---------------------------------------------------------------------------
-// Delegation at launch
-// ---------------------------------------------------------------------------
 
 const gateDag = {
   epic: { id: EPIC, title: "Epic" },
@@ -674,8 +593,6 @@ test("a delegation of a task that is not `gate: after`, or with no condition, is
   assert.equal(parsed(["--accept=999", "--delegated"]).acceptDelegated, true);
 });
 
-// The wired half: runAuto against a real repository, every task pre-seeded so
-// no builder or merger runs. Same harness as epic-close.test.mjs.
 const fakeClaude = (() => {
   const bin = mkdtempSync(join(tmpdir(), "afk-guards-bin-"));
   writeFileSync(join(bin, "claude"), "#!/bin/sh\nexit 0\n");
@@ -737,7 +654,6 @@ const oneWaits = (ctx) => [
 
 test("a delegation given at launch is saved; a restart may add one and may not change one", async () => {
   const root = makeRunRepo({ 204: "running" });
-  // `running` with no worker keeps the run from parking, so only the launch is under test.
   try {
     const delegations = [{ id: GATE, condition: "CI green and no must-fix", evidence: null }];
     await launch(root, { delegations, userFacingWaiver: "copy only" });
@@ -813,19 +729,16 @@ test("--accept --delegated refuses an undelegated gate and --force, and accepts 
   const dag = { ...gateDag, tasks: gateDag.tasks.filter((task) => task.id !== "998") };
   const root = makeRunRepo({ 204: "passed", [GATE]: "passed" });
   try {
-    // The park: delegated, CI still running.
     await launch(root, { delegations: [{ id: GATE, condition: "CI green", evidence: null }], mergeGuards: oneWaits }, dag);
     assert.equal(readState(root).epicClose.lifecycle, "awaiting_acceptance");
 
     assert.equal(await launch(root, { accept: [GATE], acceptDelegated: true, acceptForce: true, mergeGuards: allPass() }, dag), 1);
     assert.match(logOf(root), /--delegated with --force is refused/);
 
-    // Still waiting: refused, stays parked.
     assert.equal(await launch(root, { accept: [GATE], acceptDelegated: true, mergeGuards: oneWaits }, dag), 1);
     assert.match(logOf(root), /cannot accept 999 on the delegate's behalf — delegated, waiting on ci-green/);
     assert.equal(readState(root).epicClose.acceptances?.[GATE], undefined);
 
-    // CI went green.
     assert.equal(await launch(root, { accept: [GATE], acceptDelegated: true, mergeGuards: allPass() }, dag), 0);
     const state = readState(root);
     assert.equal(state.epicClose.acceptances[GATE].by, "delegate");
@@ -878,13 +791,7 @@ test("a later must-fix review the delegate did not accept over sends the gate ba
   }
 });
 
-// ---------------------------------------------------------------------------
-// The fates ledger (#228): a decided finding stays decided
-// ---------------------------------------------------------------------------
-
 const afkCli = new URL("../afk.mjs", import.meta.url).pathname;
-// A fake `gh` that answers the one `gh api` call an owner fate makes: comment 7,
-// written by the owner, which the fate cites.
 const OWNER_SAID = "https://github.com/acme/app/pull/545#issuecomment-7";
 const ghBin = (() => {
   const dir = mkdtempSync(join(tmpdir(), "afk-fates-gh-"));
@@ -902,16 +809,12 @@ const idOf = (listing, title) => {
   return line?.match(/CF-[0-9a-f]{8}/)?.[0] ?? null;
 };
 
-// #545: nine reviews raised 17 must-fix items, about six of them already
-// decided. Replayed here: The owner accepts one finding, the next review raises
-// it again beside a new one, and only the new one blocks `afk merge`.
 test("a #545-shaped history: a finding fated accepted and raised again does not block; an unfated must-fix still does", () => {
   const fx = makeRepo();
   const ACCEPTED = "src/app.js keeps the legacy export";
   const NEW = "src/app.js drops the error from the parse";
   const COS = "README.md names a flag that does not exist";
   try {
-    // Review 1, and the fix pass that left the accepted finding open.
     writeCloseout(fx.root, fx.head, { mustFix: [ACCEPTED, COS], left: [ACCEPTED, COS] });
     writeJson(join(fx.root, ".afk", "state.json"), stateAt(fx.head));
     const listed = afkIn(fx.root, "fate", EPIC);
@@ -922,10 +825,8 @@ test("a #545-shaped history: a finding fated accepted and raised again does not 
     const fated = afkIn(fx.root, "fate", EPIC, acceptedId, "--accepted", `--reason=the export stays until v3, ${OWNER_SAID}`, "--by=owner");
     assert.equal(fated.status, 0, fated.stdout + fated.stderr);
     assert.match(fated.stdout, new RegExp(`${acceptedId}.*accepted by owner`));
-    // A fate the chief of staff records is kept, but it is not the owner's call.
     assert.equal(afkIn(fx.root, "fate", EPIC, cosId, "--dropped", "--reason=cosmetic", "--by=cos").status, 0);
 
-    // Review 2, at a later head: the accepted finding again, and a new one.
     const head2 = commit(fx.root, { "src/app.js": "export const app = 2;\n" }, "later work");
     writeCloseout(fx.root, head2, { mustFix: [ACCEPTED, NEW], left: [ACCEPTED, NEW] });
     const blocked = guard("must-fix-cleared", fx, { state: stateAt(head2) });
@@ -934,22 +835,18 @@ test("a #545-shaped history: a finding fated accepted and raised again does not 
     assert.doesNotMatch(blocked.evidence, /still open — .*keeps the legacy export/);
     assert.match(blocked.evidence, /1 accepted or dropped by the owner/);
 
-    // Review 3: only the accepted finding comes back. Nothing blocks.
     writeCloseout(fx.root, head2, { mustFix: [ACCEPTED], left: [ACCEPTED] });
     const cleared = guard("must-fix-cleared", fx, { state: stateAt(head2) });
     assert.equal(cleared.status, "pass", cleared.evidence);
-    // S3 (#235): every waiver is named, with who decided and where they said it.
     assert.match(cleared.evidence, new RegExp(`waived ${acceptedId} accepted by owner owner \\(${OWNER_SAID.replace(/[.?]/g, "\\$&")}\\)`));
     const counted = guard("must-fix-count", fx, { state: stateAt(head2) });
     assert.match(counted.evidence, new RegExp(`waived ${acceptedId}`));
 
-    // A finding the chief of staff dropped still blocks: only the owner's fate counts.
     writeCloseout(fx.root, head2, { mustFix: [COS], left: [COS] });
     const cos = guard("must-fix-cleared", fx, { state: stateAt(head2) });
     assert.equal(cos.status, "fail", cos.evidence);
     assert.match(cos.evidence, /README\.md names a flag/);
 
-    // The count guard skips owner-fated lines too: five raised, one accepted.
     writeCloseout(fx.root, head2, { mustFix: [ACCEPTED, "b", "c", "d", "e"] });
     assert.equal(guard("must-fix-count", fx, { state: stateAt(head2) }).status, "pass");
   } finally {
@@ -970,10 +867,6 @@ test("a hand-edited fates ledger fails must-fix-cleared closed, naming the line"
     cleanup(fx);
   }
 });
-
-// ---------------------------------------------------------------------------
-// Fix pass (#235 review S3, S7)
-// ---------------------------------------------------------------------------
 
 test("S3: an owner fate with no cited comment, appended by hand, does not unblock", () => {
   const fx = makeRepo();
@@ -1002,8 +895,6 @@ test("S7: a re-review after the one fix pass is judged on its own must-fix lines
     writeJson(join(fx.root, ".afk", "state.json"), stateAt(fx.head));
     const id = idOf(afkIn(fx.root, "fate", EPIC).stdout, ACCEPTED);
     assert.equal(afkIn(fx.root, "fate", EPIC, id, "--accepted", `--reason=stays, ${OWNER_SAID}`, "--by=owner").status, 0);
-    // The re-review `afk close --redo` runs after the pass: a new head, a new
-    // review, and the fixer's report still answering the first review.
     const head2 = commit(fx.root, { "src/app.js": "export const app = 3;\n" }, "later work");
     const rereview = (mustFix) => {
       writeJson(verifierReportPath(fx.root, EPIC), { version: 1, status: "ok", head: head2, ranAt: "2026-10-05T03:00:00.000Z", mustFix, findings: [], criteria: [] });
@@ -1016,7 +907,6 @@ test("S7: a re-review after the one fix pass is judged on its own must-fix lines
     assert.equal(open.status, "fail", open.evidence);
     assert.match(open.evidence, /drops the error from the parse/);
     assert.match(open.evidence, /afk fate/);
-    // Without the re-review mark, a stale fixer still answers nothing.
     const stale = guard("must-fix-cleared", fx, { state: stateAt(head2) });
     assert.equal(stale.status, "fail");
     assert.match(stale.evidence, /the fixer answered the review of/);

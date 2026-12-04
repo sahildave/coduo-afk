@@ -1,17 +1,4 @@
 #!/usr/bin/env node
-// scripts/jev-calibrate.mjs — calibrate the tier router (#294) against tickets
-// whose outcome is already known.
-//
-//   node scripts/jev-calibrate.mjs --issues <file> [--out <file>]
-//
-// `<file>` is a JSON list of `{repo, number, outcome}`, outcome one of
-// `first_try`, `retried`, `needed_human`. Each issue body is fetched with `gh`,
-// asked the router's own questions (scripts/tier-router.mjs), and written as a
-// markdown table: ticket, answers, tier, outcome. Then the same run again with
-// every Score's levels presented in reverse, and the tickets whose tier
-// changed: an answer that follows the position of a level rather than its
-// meaning shows up there. Needs TYPESAFE_API_KEY and the network, so it runs
-// at the acceptance gate, never in a lane.
 import { readFileSync, writeFileSync } from "node:fs";
 import { askTier, JEV_CONCURRENCY, JEV_MODEL, mapLimit } from "./tier-router.mjs";
 import { isMainModule, run, shellQuote } from "./lib.mjs";
@@ -20,7 +7,6 @@ export const OUTCOMES = ["first_try", "retried", "needed_human"];
 
 const round = (value) => (Math.round(value * 100) / 100).toFixed(2);
 
-/** Every answer, not only the deciding ones: calibration reads them all. */
 export const allAnswers = (answers) => {
   if (!answers) return "-";
   return Object.entries(answers)
@@ -49,7 +35,6 @@ const fetchIssue = (exec, { repo, number }) => {
   return { id: `${repo}#${number}`, title: issue.title ?? "", body: issue.body ?? "" };
 };
 
-/** A skipped ask defaults to `critical` at runtime; in calibration it is no verdict. */
 const tierCell = (decision) => (decision.routerSkipped ? "skipped" : decision.tier);
 
 const table = (rows) => [
@@ -58,10 +43,6 @@ const table = (rows) => [
   ...rows.map((row) => `| ${row.ticket} | ${row.decision.jev ? allAnswers(row.decision.jev.answers) : row.decision.reason} | ${tierCell(row.decision)} | ${row.outcome} |`),
 ];
 
-/**
- * The calibration report as markdown. Pure apart from its two seams: `exec`
- * for `gh`, `fetchImpl` for Jev.
- */
 export const calibrate = async ({ issues, key, exec = run, fetchImpl = fetch }) => {
   const tickets = issues.map((entry) => ({ entry, task: fetchIssue(exec, entry) }));
   const ask = (reverseScores) => mapLimit(tickets, JEV_CONCURRENCY, ({ task }) =>

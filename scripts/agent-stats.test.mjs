@@ -1,7 +1,3 @@
-// scripts/agent-stats.test.mjs — `afk stats --efficiency` against a real
-// session transcript excerpt. Expected values come from the reference
-// implementation (/tmp/impl-eff/analyze.py) run on the same file, so the
-// numbers below were not computed by the code under test.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -14,15 +10,11 @@ import { efficiency, formatEfficiency, formatLane, laneMetrics } from "./agent-s
 const fixture = fileURLToPath(new URL("./fixtures/claude/session-excerpt.jsonl", import.meta.url));
 const afk = fileURLToPath(new URL("../afk.mjs", import.meta.url));
 const transcript = readFileSync(fixture, "utf8");
-// A lane's stream.jsonl (claude -p --output-format stream-json), excerpted.
 const streamFixture = fileURLToPath(new URL("./fixtures/claude/stream-excerpt.jsonl", import.meta.url));
 const stream = readFileSync(streamFixture, "utf8");
-// Two assistant lines and the first two result events of a resumed verifier run.
 const multiResult = readFileSync(fileURLToPath(new URL("./fixtures/claude/stream-multi-result.jsonl", import.meta.url)), "utf8");
 
 test("efficiency: usage counts once per message id, not once per line", () => {
-  // 11 lines, 5 messages: stream-json writes one line per content block and
-  // repeats the message's usage on each. Summing lines double-counts.
   const e = efficiency(transcript);
   assert.equal(e.turns, 5);
   assert.equal(e.tokens.output, 1390);
@@ -36,12 +28,8 @@ test("efficiency: derived measures", () => {
   const e = efficiency(transcript);
   assert.equal(e.costUnits, Math.round(10 + 1.25 * 55653 + 0.1 * 260766 + 5 * 1390));
   assert.equal(e.firstContext, 48624);
-  // The first turn creates that context rather than re-reading it.
   assert.equal(e.firstContextShare, (48624 * 4) / 260766);
   assert.equal(e.cacheReadPerTurn, Math.round(260766 / 5));
-  // text 138 chars, tool input 717 chars (compact JSON of each unique
-  // tool_use input, counted by a separate Python pass); thinking is the
-  // remainder, since a transcript reports no thinking count.
   assert.equal(e.tokens.outputEstimate.text, Math.round(138 / 4));
   assert.equal(e.tokens.outputEstimate.toolInput, Math.round(717 / 4));
   assert.equal(e.tokens.thinkingSource, "estimate");
@@ -60,7 +48,6 @@ test("afk stats --efficiency / --json read a transcript path", () => {
   assert.equal(text.status, 0, text.stderr);
   assert.match(text.stdout, /cost units +102\.6k \(input x1 \+ cache write x1\.25 \+ cache read x0\.1 \+ output x5\)/);
   assert.match(text.stdout, /estimate/);
-  // Only the efficiency block: the legacy one-line summary disagreed with it.
   assert.equal(text.stdout.split("\n")[0], `${fixture} efficiency`);
   const json = spawnSync(process.execPath, [afk, "stats", "--json", fixture], { encoding: "utf8" });
   assert.equal(json.status, 0, json.stderr);
@@ -70,9 +57,6 @@ test("afk stats --efficiency / --json read a transcript path", () => {
 });
 
 test("efficiency: on a stream log, output comes from the result event, not the per-message stubs", () => {
-  // Each assistant line in stream-json carries a stub output_tokens (1-3
-  // here); only the closing `result` event has the final count. Figures
-  // below are that event's usage, read off the fixture's last line.
   const result = JSON.parse(stream.trim().split("\n").at(-1));
   assert.equal(result.type, "result");
   assert.equal(result.usage.output_tokens, 11928);
@@ -111,8 +95,6 @@ test("formatEfficiency: with reported thinking, the unattributed remainder is pr
 });
 
 test("efficiency: sub-agent turns on a stream log are not this lane's turns", () => {
-  // Two main-thread messages (one tool call each) and one sub-agent message
-  // (two tool calls) that stream-json marks with parent_tool_use_id.
   const e = efficiency(stream);
   assert.equal(e.turns, 2);
   assert.equal(e.toolCalls, 2);
@@ -145,16 +127,12 @@ test("afk stats --efficiency names an archived stream log when one exists", () =
   assert.match(text.stdout, /^9: no stream log;.*\.afk\/archive\/epic-9\/verifier\/9\/stream\.jsonl/);
 });
 
-// Lane exploration metrics: did the lane read docs/CODE-MAP.md, and what did it
-// spend finding its way around before its first edit.
-
 const usage = (input, output, read = 0, write = 0) =>
   ({ input_tokens: input, output_tokens: output, cache_read_input_tokens: read, cache_creation_input_tokens: write });
 const assistant = (id, blocks, u) =>
   JSON.stringify({ type: "assistant", message: { id, usage: u, content: blocks } });
 const tool = (name, input) => ({ type: "tool_use", id: `${name}-${JSON.stringify(input)}`, name, input });
 
-// A stream-json lane: reads the code map, explores, asks graphify, then edits.
 const LANE = [
   JSON.stringify({ type: "system", subtype: "init" }),
   assistant("m1", [tool("Read", { file_path: "/wt/docs/CODE-MAP.md" })], usage(100, 10, 1000, 500)),
@@ -195,8 +173,6 @@ test("a lane that only mentions the code map, or greps for it, did not read it",
   assert.match(formatLane(m), /code map not read \| before first edit \(no edit\)/);
 });
 
-// A session transcript writes one line per content block, each repeating the
-// message's usage: counted once, and charged to the message's tool call.
 test("a message split over transcript lines is counted once and charged to its tool", () => {
   const u = usage(100, 10);
   const m = laneMetrics([
@@ -209,7 +185,6 @@ test("a message split over transcript lines is counted once and charged to its t
   assert.equal(m.inputTokens, 200);
 });
 
-// Codex: commands arrive wrapped in a login shell, edits as `file_change`.
 test("a Codex lane's wrapped commands are classified and its file_change is the first edit", () => {
   const item = (id, type, extra) => JSON.stringify({ type: "item.started", item: { id, type, ...extra } });
   const m = laneMetrics([

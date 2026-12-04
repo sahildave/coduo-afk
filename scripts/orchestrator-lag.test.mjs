@@ -1,4 +1,3 @@
-// scripts/orchestrator-lag.test.mjs — lane events against Orchestrator mentions.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -39,7 +38,6 @@ const fixture = (t) => {
     say("2026-11-12T14:40:00.000Z", [{ type: "text", text: "Integration 636 failed after a retry." }]),
     say("2026-11-12T14:41:00.000Z", [{ type: "text", text: "639 merged." }]),
   ].join("\n"));
-  // Not an Orchestrator: a session in the same folder that names every lane.
   writeFileSync(join(folder, "other.jsonl"), [
     JSON.stringify({ type: "user", timestamp: "2026-11-12T12:00:00.000Z", message: { role: "user", content: "fix the docs" } }),
     say("2026-11-12T14:15:00.000Z", [{ type: "text", text: "637 and 638 are stuck." }]),
@@ -65,14 +63,11 @@ test("lag: in time, late, never, a mention before the event and a tool call do n
   const { repo, root } = fixture(t);
   const [run] = lagReport({ repo, root, project: null });
   const byTask = Object.fromEntries(run.rows.map((r) => [r.task, r]));
-  // In time: 4 minutes after the commit. The 12:50 mention predates it.
   assert.equal(byTask["635"].mentionedAt, "2026-11-12T13:24:00.000Z");
   assert.equal(byTask["635"].lagMin, 4);
   assert.equal(byTask["635"].missed, false);
-  // Late: the 14:05 tool call and thinking name 636 but do not count; text at 14:40 is 40 min on.
   assert.equal(byTask["636"].lagMin, 40);
   assert.equal(byTask["636"].missed, true);
-  // Never: only the non-Orchestrator session named 637 and 638.
   assert.equal(byTask["637"].mentionedAt, null);
   assert.equal(byTask["637"].missed, true);
   assert.equal(byTask["638"].missed, true);

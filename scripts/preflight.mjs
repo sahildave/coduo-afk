@@ -1,19 +1,3 @@
-// `afk preflight`: the run's preflight, on demand (#180).
-//
-// The same probes `runAuto` runs before it spawns a lane — the agent login,
-// `requiredEnv`, the project's `preflight.probes`, the herdr server under the
-// herdr runtime, the ports the checkout's gates bind, and the disk floor — so
-// an Orchestrator can run it before a launch and before a relaunch. Exits 1 on
-// any blocker. It reports and stops: nothing is fixed, nothing is killed.
-//
-// Unlike `afk validate`, this is not offline: it runs project commands and one
-// trivial agent prompt, and writes the auth probe's files under .afk/preflight/.
-//
-// `--baseline` adds the Runner's baseline gate, run ahead of the launch: every
-// `baselineChecks` command on the base branch, in a throwaway worktree. Before
-// harbour#583 the base was checked by hand with `test:e2e` alone, green, while
-// `test:db` was red on `main` too; the gate ran all of them and the epic
-// launched five times. A hand-picked subset proves less than it seems.
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import {
@@ -27,17 +11,14 @@ import {
   runAuthProbe,
   withRuntime,
 } from "./auto.mjs";
-import { configPath, currentRepo, isMainModule, loadConfig, parseArgv, root as cwdRoot, run } from "./lib.mjs";
+import { baselineCommands, configPath, currentRepo, isMainModule, loadConfig, parseArgv, root as cwdRoot, run } from "./lib.mjs";
 import { preflightBlockers, preflightWarnings } from "./scheduler.mjs";
 import { permissionsProbe, renderPermissions } from "./cos/permissions.mjs";
 import { quietHostLoad, waitForQuietHost, withGateLock } from "./gate-lock.mjs";
 import { infisicalBlocker } from "./infisical.mjs";
 import { createRoleCwd, removeRoleCwd } from "./worktree.mjs";
 
-/**
- * Every preflight line for `root`, and whether any of them blocks. Seams are
- * the ones `runAuto` takes, so a test can drive this without a login.
- */
+
 export const runPreflight = ({
   root,
   config,
@@ -74,30 +55,9 @@ export const renderPreflight = ({ ok, blockers, warnings }) => [
   ok ? "PREFLIGHT: ok — every probe passed." : `PREFLIGHT: ${blockers.length} blocker(s); a run would spawn nothing. Fix the above, then rerun.`,
 ].join("\n");
 
-// The commands the baseline gate runs: the same read as `runAuto`'s gate
-// (auto.mjs, `config.baselineChecks ?? config.defaultChecks ?? []`) and the
-// closeout fix gate's (fixer.mjs). Neither exports it, so it is repeated here
-// verbatim, and a test pins the fallback.
-export const baselineCommands = (config) => config?.baselineChecks ?? config?.defaultChecks ?? [];
-
 const TAIL_LINES = 20;
 const tailOf = (output) => String(output ?? "").split("\n").map((line) => line.trimEnd()).filter(Boolean).slice(-TAIL_LINES);
 
-/**
- * Run every baseline command on `base` in a throwaway detached worktree, the
- * way the Runner's baseline gate runs them: the same command list, the same
- * `runBaselineChecks` (bounded by `baselineTimeoutMs`, process-group kill), the
- * same Infisical session probe first, under the machine-wide gate lock and
- * after a quiet host. Two deliberate differences, both toward reporting more:
- * it does not stop at the first red (each command runs on its own, so a red
- * `test:db` cannot hide behind a red `test:e2e`), and it skips nothing (the
- * gate's Rust skip and green-head reuse key on a run's own history).
- *
- * The worktree is the one a read-only role gets (`createRoleCwd`), with the
- * project's `worktreeSetup` applied, so `node_modules` links in as in a lane.
- * It is removed however the run ends; a SIGKILL leaves a `role-cwd-*` that the
- * next run's `pruneRoleCwds` sweeps.
- */
 export const runBaselinePreflight = async ({
   root,
   config,
@@ -114,8 +74,6 @@ export const runBaselinePreflight = async ({
   const commands = baselineCommands(config);
   const report = { ok: true, base, sha: null, commands, results: [], blocker: null };
   if (!commands.length) return report;
-  // Fail CLOSED, as the gate does: an `infisical run` check without a session
-  // can sit on an interactive login prompt.
   const infisical = infisicalBlocker({ config, env, cwd: root, ...(infisicalProbe ? { probe: infisicalProbe } : {}) });
   if (infisical) return { ...report, ok: false, blocker: `${infisical} The baseline was not run.` };
   const key = `preflight-baseline-${process.pid}`;
@@ -123,8 +81,6 @@ export const runBaselinePreflight = async ({
     await quietHost({ threshold: quietHostLoad(config, env), kind: "preflight baseline", say });
     let makeError = null;
     try {
-      // Removed in `finally` even when this answers null: a worktreeSetup step
-      // that threw leaves the `git worktree add` behind (verifier's reachReportAt).
       const cwd = makeCwd({ root, key, ref: base, setup: config?.worktreeSetup ?? null, onError: (message) => { makeError = message; } });
       if (!cwd) {
         const why = makeError ? `\n${tailOf(makeError).map((line) => `    ${line}`).join("\n")}` : "";
@@ -170,10 +126,6 @@ export const renderBaselinePreflight = ({ ok, base, sha, commands, results, bloc
   const failed = results.filter((entry) => !entry.ok).length;
   lines.push(ok
     ? `PREFLIGHT: baseline ok — all ${results.length} baselineChecks command(s) passed on a clean worktree of ${at}.`
-    // What was proven, and no more: the Runner's gate runs in the epic's own
-    // checkout, whose gitignored files (.env, generated code, caches) a fresh
-    // worktree lacks unless worktreeSetup brings them in. A red here can be
-    // that gap, so it does not claim the gate would halt.
     : `PREFLIGHT: baseline red — ${failed} of ${results.length} baselineChecks command(s) failed on a clean worktree of ${at} (gitignored files not listed in worktreeSetup.copy are absent).`);
   return lines.join("\n");
 };
@@ -190,9 +142,6 @@ if (isMainModule(import.meta.url)) {
     console.log("PREFLIGHT: --base= picks the branch `--baseline` runs on; add --baseline.");
     process.exit(1);
   }
-  // `--cos`: the verbs a chief-of-staff run plans must have standing allow
-  // lines (#227). Checked first, and alone outside a configured checkout: the
-  // chief of staff runs from no particular repo.
   const permissions = flags.cos ? permissionsProbe() : null;
   if (permissions) console.log(renderPermissions(permissions));
   if (permissions && !existsSync(configPath(cwdRoot))) process.exit(permissions.ok ? 0 : 1);
@@ -200,7 +149,6 @@ if (isMainModule(import.meta.url)) {
     console.log(`PREFLIGHT: no .afk-setup/config.yaml at ${configPath(cwdRoot)} — nothing to probe against.`);
     process.exit(1);
   }
-  // `--epic=<n>` reads the child tickets, which the UI checks key on (#210).
   let tasks = [];
   if (flags.epic) {
     const { fetchEpic } = await import("./epic.mjs");
@@ -214,10 +162,7 @@ if (isMainModule(import.meta.url)) {
     }
   }
   const report = runPreflight({ root: cwdRoot, config: loadConfig(cwdRoot), runtime: flags.runtime ?? null, tasks });
-  // STDOUT for everything, blockers included: an Orchestrator reads stdout.
   console.log(renderPreflight(report));
-  // `--baseline`: run whatever the probes above said, so one call reports
-  // every fault there is.
   let baseline = null;
   if (flags.baseline) {
     const config = loadConfig(cwdRoot);

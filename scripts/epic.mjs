@@ -1,18 +1,3 @@
-// scripts/epic.mjs — the bridge from a GitHub epic to a running DAG.
-//
-//   afk validate <id>   fetch, parse, validate, print. Creates NOTHING.
-//   afk epic <id>       the same, then branch, draft PR, state, and runAuto.
-//   afk epic <id> --task=<t>   the same, releasing one human gate and running
-//                              only that task. See cliEpic for why it re-validates.
-//
-// scripts/epic-spec.mjs is pure and offline: it parses the `afk:` block, checks
-// the schema, and does the graph math. This file owns everything that needs a
-// process — `gh` for the epic and its sub-issues, `git` for the branch — plus
-// the map→array translation into the DAG shape declared in scripts/lib.mjs.
-//
-// docs/epic-schema.md, "No local copy of the spec": the DAG is fetched at start
-// and held in memory. Nothing here writes a spec file, and `afk validate` writes
-// nothing at all — it is the acceptance path and must stay side-effect-free.
 import { infisicalBlocker } from "./infisical.mjs";
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, readdirSync } from "node:fs";
@@ -49,8 +34,6 @@ export class EpicBridgeError extends Error {
   }
 }
 
-// Issue numbers sort numerically; anything else falls back to string order so a
-// non-numeric id can never crash the sort.
 const byIssueNumber = (a, b) => {
   const left = Number(a);
   const right = Number(b);
@@ -58,32 +41,6 @@ const byIssueNumber = (a, b) => {
   return a < b ? -1 : a > b ? 1 : 0;
 };
 
-// ---------------------------------------------------------------------------
-// Seam 1: the parser → DAG bridge
-// ---------------------------------------------------------------------------
-
-/**
- * Turn a parsed `afk:` block plus its child issues into the in-memory DAG that
- * `runAuto` takes.
- *
- * The block is a mapping keyed by issue number and carries dependencies only;
- * `title` and `body` come from the child issues, because docs/epic-schema.md
- * keeps the specification text on the issue and out of the block.
- *
- *   tasks: { "204": {...} }  →  tasks: [{ id: "204", ... }]
- *   depends_on               →  dependsOn
- *   gate: before             →  humanGated: true
- *
- * `checks` falls back to `config.defaultChecks`; `allowedPaths` is repo-wide
- * advisory scope until derivation at admission lands (docs/deferred.md).
- *
- * @param {object} spec parseEpicBlock output
- * @param {{number: number|string, title: string, state: string, body: string}[]} issues child issues
- * @param {object|null} config .afk-setup/config.yaml, or null when the project has none
- * @param {{number: number|string, title: string}} epic
- * @returns {{epic: object, branch: string, tasks: object[]}}
- * @throws {EpicBridgeError} carrying every problem at once, each naming a task id
- */
 export const epicToDag = (spec, issues, config, epic = {}) => {
   const byNumber = new Map(
     (issues ?? []).map((issue) => [normalizeId(issue.number), issue]),
@@ -91,14 +48,6 @@ export const epicToDag = (spec, issues, config, epic = {}) => {
   const ids = Object.keys(spec.tasks ?? {}).sort(byIssueNumber);
   const errors = [];
   const fail = (code, taskId, message) => errors.push({ code, taskId, message });
-
-  // A task whose resolved `checks` list is empty reaches integration and merges
-  // having run nothing. Whether the list is empty because .afk-setup/config.yaml has no
-  // `defaultChecks` key or because it sets an empty one is not a distinction
-  // worth drawing — the lane is ungated either way. Same rule as `normalizeDag`
-  // in scripts/auto.mjs, so the epic path and the `--dag=` path admit exactly
-  // the same tasks. `config === null` means no .afk-setup/config.yaml was found at all,
-  // which `afk validate` tolerates so it stays useful in an unconfigured repo.
 
   const tasks = ids.map((id) => {
     const entry = spec.tasks[id] ?? {};
@@ -110,9 +59,6 @@ export const epicToDag = (spec, issues, config, epic = {}) => {
         `task ${id}: no child issue #${id} was fetched for this epic — the block names a task the epic does not own`,
       );
     }
-    // Copied, not aliased: without the spread every defaulted task shares ONE
-    // array with .afk-setup/config.yaml, so one downstream mutation would rewrite the
-    // stack config and every other task's gate at once.
     const checks = [
       ...(Array.isArray(entry.checks) ? entry.checks : (config?.defaultChecks ?? [])),
     ];
@@ -129,12 +75,8 @@ export const epicToDag = (spec, issues, config, epic = {}) => {
       body: issue?.body ?? "",
       dependsOn: (entry.depends_on ?? []).map(normalizeId),
       checks,
-      // v1 ships repo-wide advisory scope; derivation at admission is deferred.
       allowedPaths: ["**"],
       ...(entry.gate === "before" ? { humanGated: true } : {}),
-      // `gate: after` — the task runs and integrates unattended, and the EPIC
-      // then waits for a human to accept it. Lane L owns everything downstream;
-      // this line is the whole of the epic path's part in it.
       ...(entry.gate === "after" ? { gateAfter: true } : {}),
     };
   });
@@ -147,23 +89,9 @@ export const epicToDag = (spec, issues, config, epic = {}) => {
   };
 };
 
-/** Tasks with no dependencies — the widest the run can ever be at tick one. */
 export const rootWidth = (dag) =>
   (dag?.tasks ?? []).filter((task) => (task.dependsOn ?? []).length === 0).length;
 
-/**
- * The epic's `max_parallel` caps `.afk-setup/config.yaml`'s `maxParallel`; it never
- * raises it (docs/epic-schema.md:53).
- *
- * With a DAG, the CONFIG value is also raised toward the root width. That value is
- * a project-wide default, and a default below the number of tasks that are ready
- * at tick one just makes a root task queue behind a slot it never needed: one run
- * idled a root for 34 minutes, another took 1,292s against a ~712s critical path.
- * The raise is bounded by this machine's cores — the same ceiling `over_subscribed`
- * warns about below — and never lowers a config the operator set high. An epic's
- * own `max_parallel` is a deliberate per-epic lever and is still the last word.
- * @returns {number|null} null when there is no config to cap
- */
 export const effectiveMaxParallel = (config, spec, dag) => {
   if (!config) return null;
   const configured = Number(config.maxParallel) || 1;
@@ -173,40 +101,19 @@ export const effectiveMaxParallel = (config, spec, dag) => {
   return Math.max(configured, Math.min(rootWidth(dag), cores));
 };
 
-// ---------------------------------------------------------------------------
-// Seam 2: the restart shape guard (docs/epic-schema.md failure mode 4)
-// ---------------------------------------------------------------------------
-
-// Shape is ids, edges and gates. Deliberately NOT titles or bodies: a retitled
-// issue must not halt a six-hour run, and the spec text is not graph shape.
-// Reads a live DAG and the `dagShape` persisted in .afk/state.json identically.
 const shapeOf = (dag) =>
   (dag?.tasks ?? [])
     .map((task) => ({
       id: normalizeId(task.id),
       dependsOn: [...(task.dependsOn ?? [])].map(normalizeId).sort(byIssueNumber),
       humanGated: Boolean(task.humanGated),
-      // Key-only-when-true, deliberately: the hash of every graph without a
-      // `gate: after` is byte-identical to what it was before this field
-      // existed, so the upgrade itself refuses no in-flight run. Present so
-      // that *removing* a gate mid-run is refused like any other shape change.
       ...(task.gateAfter ? { gateAfter: true } : {}),
     }))
     .sort((a, b) => byIssueNumber(a.id, b.id));
 
-/**
- * A stable fingerprint of the graph's shape, recorded in `.afk/state.json` at
- * run start and recomputed from the re-fetched epic on every restart.
- * @returns {string} sha256 hex
- */
 export const graphShapeHash = (dag) =>
   createHash("sha256").update(JSON.stringify(shapeOf(dag))).digest("hex");
 
-/**
- * Say what changed, in the terms a human debugs in. "task 207 is no longer in
- * the epic" beats "graph shape changed".
- * @returns {string[]} one line per structural change; empty when unchanged
- */
 export const describeShapeChange = (before, after) => {
   const left = new Map(shapeOf(before).map((task) => [task.id, task]));
   const right = new Map(shapeOf(after).map((task) => [task.id, task]));
@@ -242,17 +149,9 @@ export const describeShapeChange = (before, after) => {
   return lines;
 };
 
-// ---------------------------------------------------------------------------
-// GitHub and git
-// ---------------------------------------------------------------------------
-
 const GRAPHQL = (owner, name, number) =>
   `{repository(owner:"${owner}",name:"${name}"){issue(number:${number}){number title state body subIssues(first:50){totalCount nodes{number title state body}}}}}`;
 
-/**
- * Fetch the epic and its sub-issues in one `gh` call. Read-only by construction:
- * a GraphQL query, never a mutation.
- */
 export const fetchEpic = ({ repo, number, exec = run }) => {
   const [owner, name] = String(repo).split("/");
   if (!owner || !name) throw new Error(`--repo must be <owner>/<name>, got "${repo}"`);
@@ -281,11 +180,6 @@ export const fetchEpic = ({ repo, number, exec = run }) => {
   };
 };
 
-/**
- * Whether the feature branch already exists, and whether its history has
- * diverged from the base. A branch that is a descendant of the base is a
- * resumable run; one that is not is somebody else's work under the same name.
- */
 export const branchStatusOf = ({ root, branch, baseBranch = "main", exec = run }) => {
   const ref = `refs/heads/${branch}`;
   const head = exec(`git rev-parse --verify --quiet ${shellQuote(ref)}`, { cwd: root });
@@ -298,20 +192,11 @@ export const branchStatusOf = ({ root, branch, baseBranch = "main", exec = run }
   return { exists: true, divergent: merged.status !== 0, sha };
 };
 
-// ---------------------------------------------------------------------------
-// Validation, both tiers of the deterministic layer
-// ---------------------------------------------------------------------------
-
 const quotePaths = (paths) => paths.map((path) => `\`${path}\``).join(", ");
 
-// A ticket's acceptance criteria, as text, or null when it states none.
-//
-// Both headings real tickets use: `## Acceptance criteria` from the
-// ticket-writing skill, and the `**Done when**` line the same skill ends its
-// phases with. Null rather than '' when neither is there, because "named in the
-// criteria" and "we cannot see any criteria" carry different weight — only the
-// first is worth refusing a whole epic over.
 const CRITERIA_HEADING = /^[ \t]*(?:#{1,6}[ \t]*|\*\*)(?:acceptance criteria|done when)\b/im;
+const DANGLING_BOLD_CLOSER = /^\*+/;
+
 export const criteriaSection = (body) => {
   const text = String(body ?? "");
   const start = text.match(CRITERIA_HEADING);
@@ -319,37 +204,14 @@ export const criteriaSection = (body) => {
   const rest = text.slice(start.index + start[0].length);
   const next = rest.match(/^[ \t]*#{1,6}[ \t]/m);
   const section = next ? rest.slice(0, next.index) : rest;
-  // A heading with nothing under it states no criteria as surely as a missing
-  // one — the #29 guard keys on `=== null`, so a whitespace-only section has to
-  // resolve to null or it slips straight through. The `**Done when**` form only
-  // matches its opening `**`, so strip the dangling closing marker before asking
-  // whether anything real is left.
-  return section.replace(/^\*+/, "").trim() ? section : null;
+  return section.replace(DANGLING_BOLD_CLOSER, "").trim() ? section : null;
 };
 
-/**
- * The protected paths a piece of ticket text names, and no builder may edit.
- *
- * Epic #3's #18 required a new test script "added to the `test` script in
- * `package.json`". The builder did exactly that; the runner reverted it as a
- * manifest edit; the old chain ran green and the task was marked `passed` over a
- * file that had never executed. `revertedProtected` recorded the fact and
- * nothing read it — so the criterion was unsatisfiable, silently, at the one
- * moment fixing it was still free.
- *
- * A path is only unsatisfiable when `protectedEdits` grants the builder NO keys
- * on it. `package.json` now carries `[scripts]`, so the ticket that started this
- * validates clean; a lockfile, `AGENTS.md` or anything under `.afk-setup/` still
- * cannot be done by a lane at all.
- */
 export const protectedPathsNamed = (text, protectedEdits = DEFAULT_PROTECTED_EDITS) => {
   const named = new Set();
   for (const token of String(text ?? "").match(/[\w.][\w./-]*/g) ?? []) {
     const path = token.replace(/[.,;:)]+$/, "");
     if (!isProtectedPath(path)) continue;
-    // A file the project lets builders edit is ordinary work, whatever the
-    // revert list says. Same test as `allowedProtectedEdit`: an entry with no
-    // keys grants nothing.
     const keys = protectedEdits?.[path];
     if (Array.isArray(keys) && keys.length) continue;
     named.add(path);
@@ -357,21 +219,6 @@ export const protectedPathsNamed = (text, protectedEdits = DEFAULT_PROTECTED_EDI
   return [...named].sort();
 };
 
-/**
- * The criteria bullets that hand a builder a choice of what to do.
- *
- * #169's criterion said duplication must be "accepted with a stated reason **or**
- * avoided by design". The lane took the second branch, shipped a comment-only
- * diff plus a test pinning the bug as correct, and passed every gate honestly.
- * An `or` at the top level of a bullet is an escape hatch and a well-behaved
- * agent will use it.
- *
- * Narrow on purpose. Only top-level bullets — an `or` in an indented sub-bullet
- * is elaborating a parent that already said what to do — and inline code is
- * stripped first, so a bullet about `a or b` as a token is not a finding. The
- * result can only ever be a warning: "returns 404 or 410" is a legitimate
- * criterion and no epic should be stranded over one.
- */
 export const escapeHatchBullets = (criteria) =>
   String(criteria ?? "")
     .split("\n")
@@ -379,38 +226,15 @@ export const escapeHatchBullets = (criteria) =>
     .filter((line) => /(?:^|[^\w`])or(?:$|[^\w`])/i.test(line.replace(/`[^`]*`/g, " ")))
     .map((line) => line.trim());
 
-// ---------------------------------------------------------------------------
-// The gate that measured a file no lane touched
-// ---------------------------------------------------------------------------
-//
-// Epic 56 on gitproj-demo ran four lanes. Every lane gate and every integration
-// gate — eight of them — was `node src/greet.js`, the project's `defaultChecks`.
-// No ticket in the epic touched `src/greet.js`. The board went green, over a
-// false README and a test asserting the wrong invariant, because the gate had no
-// relationship to the change. `defaultChecks` is a project-wide constant written
-// once and nothing has ever read it against what an epic actually modifies.
-
-// A token is a path when it says so itself: it carries a `/`, or it ends in an
-// extension source files actually use. Nothing else — `npm`, `test`, `--fix` and
-// `1.0.0` are words, and treating a word as a filename would put a false "your
-// gate is broken" on every project that runs `npm test`.
 const SOURCE_EXTENSION =
   /\.(?:js|mjs|cjs|jsx|ts|tsx|json|md|ya?ml|toml|rs|py|go|rb|sh|css|scss|html|sql)$/i;
 
 const normalizePath = (token) => token.replace(/^\.\//, "").replace(/\/+$/, "");
 
-// A git ref, not a file: `feat/merge-search-into-palette`, `origin/feat/…`,
-// `salvage/664-c39db3bd`, `afk/task-12`. Branch names reach ticket prose
-// constantly, and every one used to become a claimed path.
 const BRANCH_SHAPED = /^(?:origin|upstream|refs|feat|feature|fix|hotfix|chore|salvage|afk)\//;
 
-// `401/403`, `Close/Reopen`, `Preview/Production`: a slash meaning "or" between
-// numbers or between capitalised words.
 const WORD_SEGMENTS = /^(?:\d+|[A-Z][a-z]+)(?:\/(?:\d+|[A-Z][a-z]+))+$/;
 
-// The same "or" between lowercase words, which cannot be told from `src/lib` by
-// shape: `null/empty`, `local/staging/prod`, `read/write`. A token counts as one
-// only when EVERY segment is on this list, so `src/lib` and `tests/unit` pass.
 const ALTERNATIVE_WORDS = new Set([
   "null", "empty", "undefined", "none", "true", "false", "yes", "no", "on", "off",
   "and", "or", "local", "dev", "development", "staging", "stage", "prod",
@@ -419,38 +243,10 @@ const ALTERNATIVE_WORDS = new Set([
 ]);
 const isAlternatives = (path) => path.split("/").every((segment) => ALTERNATIVE_WORDS.has(segment));
 
-// A self-closing HTML tag's name: `<br/>` written without its `<`, in backticks.
 const SELF_CLOSING_TAGS = new Set(["br", "hr", "img", "input", "meta", "link", "wbr", "col", "area", "base", "embed", "source", "track", "param"]);
 
-// Lowercase only, so `projectId/board` is not a path and `src-tauri`,
-// `tests/unit` and `src/features/settings` are.
 const LOWERCASE_PATH = /^[a-z0-9._-]+(?:\/[a-z0-9._-]+)*$/;
 
-/**
- * The paths a check command names, as far as they can be known from its text.
- *
- * A shell command's real read set is undecidable from here — `npm test` names
- * nothing at all — so this returns [] rather than guessing, and every caller
- * treats [] as "no evidence" rather than "covers nothing".
- *
- * Prose goes through here too (`epicModifiedPaths`), and prose uses `/` for
- * "or" as often as for a directory. Every path this keeps can clash with
- * another epic's in `epicScopeClashes`, where `p` overlaps any `p/…`, so a
- * token without a source extension is kept only when its shape says directory:
- *
- *  - `./x`, always;
- *  - a single segment written `x/` and followed by a glob or a closing
- *    backtick (`src-tauri/**`, `locales/*.json`, `` `scripts/` ``), and not
- *    preceded by `<` — so `<br/>` gives no `br` and `/p/$projectId` no `p`;
- *  - two or more lowercase segments (`src/lib`, `tests/unit`) that are not all
- *    "or" words (`null/empty`, `local/staging/prod`).
- *
- * Branch-shaped refs, all-number or all-capitalised segments and a bare `.ts`
- * never count. What still slips through is a mixed-case directory named
- * without a slash; that fails toward silence, which the callers read as "no
- * evidence" (#145).
- * @returns {string[]} sorted, deduplicated
- */
 export const checkPaths = (command) => {
   const text = String(command ?? "");
   const found = new Set();
@@ -459,14 +255,10 @@ export const checkPaths = (command) => {
     const before = text[match.index - 1] ?? "";
     const after = text[match.index + token.length] ?? "";
     const path = normalizePath(token);
-    // `${path}/`, so a bare `origin/` or `feat/` is a branch prefix too, not a
-    // directory. After `@` it is a scoped package (`@tauri-apps/*`, `pnpm
-    // --filter @app/web`); after `\` it is the inside of a regex (`\bcargo\b`).
     if (!path || BRANCH_SHAPED.test(`${path}/`) || WORD_SEGMENTS.test(path)) continue;
     if (before === "@" || before === "\\") continue;
     const base = path.split("/").at(-1);
     if (SOURCE_EXTENSION.test(base)) {
-      // `.ts` on its own is an extension someone mentioned, not a file.
       if (!base.startsWith(".") || base.slice(1).includes(".")) found.add(path);
       continue;
     }
@@ -475,8 +267,6 @@ export const checkPaths = (command) => {
       continue;
     }
     if (!path.includes("/")) {
-      // Not after `/` either: then it is the tail of something longer, like
-      // `/p/$projectId` or the regex `/^src\/lib/`.
       if (token.endsWith("/") && before !== "<" && before !== "/" && !SELF_CLOSING_TAGS.has(path)
         && (after === "*" || after === "`")) found.add(path);
       continue;
@@ -486,37 +276,11 @@ export const checkPaths = (command) => {
   return [...found].sort();
 };
 
-// `a` and `b` name the same work when they are the same path or one contains the
-// other — `test/` gates `test/smoke.test.mjs`.
 const pathsOverlap = (a, b) =>
   a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
 
-// A claim that covers the whole repository. `**` is the runner's own repo-wide
-// advisory scope (scripts/auto.mjs `allowedPaths` defaults to it), and it is the
-// OPPOSITE of `[]`: empty means "no evidence", `**` means "everything". Reading
-// a glob as "claims nothing" is exactly how one lane silently swallows another's
-// files, so it gets its own branch below rather than falling through the
-// path-by-path comparison, where `**` matches no literal path at all.
 const REPO_WIDE = new Set(["**", ".", "./", "/", "*"]);
 
-/**
- * Files this epic and a concurrently-running epic on the same clone both claim.
- *
- * `afk epic --worktree` lets two epics run at once against one clone and nothing
- * reconciles their scopes. The runner enforces scope per FILE and never per
- * region inside it, so two epics that both name `locales/en.json` — #388 owning
- * `agents.*` and #389 owning `compose.*`, disjoint on paper — put two lanes on
- * two branches editing one file, and the first thing that notices is the merge.
- *
- * Empty on either side is silent: prose is a heuristic and an epic whose tickets
- * simply do not name their files must not be nagged, the same rule
- * `unrelatedChecks` follows. A repo-wide claim is not empty and clashes with
- * everything.
- *
- * @param {string[]} mine this epic's claimed paths
- * @param {{id: string, branch?: string, root?: string, paths: string[]}[]} others
- * @returns {{id, branch, root, paths: string[], repoWide: boolean}[]}
- */
 export const epicScopeClashes = (mine, others) => {
   const ours = (mine ?? []).filter(Boolean);
   if (ours.length === 0) return [];
@@ -526,8 +290,6 @@ export const epicScopeClashes = (mine, others) => {
     const theirs = (other?.paths ?? []).filter(Boolean);
     if (theirs.length === 0) continue;
     const repoWide = oursWide || theirs.some((path) => REPO_WIDE.has(path));
-    // Under a repo-wide claim every path is shared, so the evidence worth
-    // printing is what the other epic said it owns, not an intersection.
     const shared = repoWide
       ? [...theirs].sort()
       : ours.filter((path) => theirs.some((owned) => pathsOverlap(path, owned))).sort();
@@ -543,23 +305,6 @@ export const epicScopeClashes = (mine, others) => {
   return clashes;
 };
 
-/**
- * The paths this epic says it will modify, in the only form available at
- * validate time: prose.
- *
- * `allowed_paths` is derived at ADMISSION against the live tree
- * (docs/epic-schema.md:109) and does not exist yet here, so the signal is the
- * union of path tokens named in the epic body and in every child issue body —
- * the same token scan `protectedPathsNamed` already trusts for a hard error.
- * The epic's own `afk:` block is cut out first: a task's `checks:` command lives
- * there, and counting the file it gates as a file the epic modifies would
- * silence exactly the case this exists for.
- *
- * Prose over-names as often as it under-names. For `unrelatedChecks` an extra
- * path only makes the check quieter; for `epicScopeClashes` it is a false
- * clash, which is why `checkPaths` drops tokens that do not say they are paths.
- * @returns {string[]} sorted, deduplicated; empty means "no evidence"
- */
 export const epicModifiedPaths = (epic) => {
   const body = String(epic?.body ?? "");
   const prose = findEpicBlocks(body).reduce(
@@ -573,16 +318,6 @@ export const epicModifiedPaths = (epic) => {
   return [...paths].sort();
 };
 
-/**
- * The resolved check commands that name paths and reach none of the epic's work.
- *
- * Judged per task over its WHOLE `checks` list — a task's own `checks:` override
- * `defaultChecks`, and a lane with a second gate that does reach the change is
- * not blind. Silent whenever there is nothing to go on: a command naming no
- * path, an epic naming no paths. A warning without evidence is worse than the
- * bug. Grouped by command, not by lane: eight identical gates are one fact.
- * @returns {{command: string, paths: string[], taskIds: string[]}[]}
- */
 export const unrelatedChecks = (dag, modifiedPaths) => {
   const modified = modifiedPaths ?? [];
   if (modified.length === 0) return [];
@@ -603,18 +338,6 @@ export const unrelatedChecks = (dag, modifiedPaths) => {
   return [...byCommand.values()];
 };
 
-/**
- * The whole of `afk validate`, as a pure function of a fetched epic.
- *
- * Runs `validateEpicSpec` (Lane B's offline tier) and then the two checks it
- * deliberately could not make — every task key is a real OPEN sub-issue of this
- * epic, and `branch` does not already exist with divergent history.
- *
- * @param {{number, title, body, children}} epic
- * @param {object|null} config .afk-setup/config.yaml, or null when absent
- * @param {(branch: string) => {exists: boolean, divergent?: boolean, sha?: string}} branchStatus
- * @returns {object} a report; `ok` is the exit decision
- */
 export const validateEpic = ({ epic, config, branchStatus, liveEpics = [], hasFeatureMap = true }) => {
   const errors = [];
   const warnings = [];
@@ -640,18 +363,6 @@ export const validateEpic = ({ epic, config, branchStatus, liveEpics = [], hasFe
         "no .afk-setup/config.yaml in this project — validating the epic only. `afk epic` needs one to know how this stack is verified.",
     });
   } else if (!config.roles || Object.keys(config.roles).length === 0) {
-    // The run-time half of a check whose setup-time half is prose. `roles:` is
-    // written once, by hand, at setup — and setup can skip that step silently:
-    // the step fires on the repo already having `.afk-setup/` or `.afk/`, which
-    // a repo being set up for the first time does not, by definition. Nothing
-    // downstream then complains, because a lane with no skill grounding runs
-    // perfectly well and merely invents plausible skill names that fail as "no
-    // such skill".
-    //
-    // A WARNING, never a refusal. Four repos in this estate run today with a
-    // config and no `roles:` key — NoteBoard1, quillnote, riverbend,
-    // trip-journal-demo — and refusing would break four working repos to
-    // enforce a preference.
     warnings.push({
       code: "no_roles",
       taskId: null,
@@ -662,8 +373,6 @@ export const validateEpic = ({ epic, config, branchStatus, liveEpics = [], hasFe
     });
   }
 
-  // Verifier Step 1d reads the feature map and skips without one, so no lane's
-  // journeys get checked. A WARNING: most repos in this estate have none yet.
   if (!hasFeatureMap) {
     warnings.push({
       code: "no_feature_map",
@@ -674,8 +383,6 @@ export const validateEpic = ({ epic, config, branchStatus, liveEpics = [], hasFe
     });
   }
 
-  // `preflight:` is a closed block (#180): an unknown key is a typo that would
-  // otherwise run no probe. Checked here, offline — validate runs no probe.
   for (const message of preflightConfigErrors(config))
     errors.push({ code: "preflight_config", taskId: null, message });
 
@@ -694,11 +401,8 @@ export const validateEpic = ({ epic, config, branchStatus, liveEpics = [], hasFe
   errors.push(...schema.errors);
   warnings.push(...schema.warnings);
 
-  // Everything below reads the graph, which only holds together once the schema
-  // does. Bailing here keeps a dangling reference from surfacing as a crash.
   if (errors.length > 0) return report;
 
-  // The two checks scripts/epic-spec.mjs is explicit about leaving to this layer.
   const children = new Map(
     (epic.children ?? []).map((child) => [normalizeId(child.number), child]),
   );
@@ -717,12 +421,6 @@ export const validateEpic = ({ epic, config, branchStatus, liveEpics = [], hasFe
         message: `task ${id}: #${id} is ${String(child.state).toLowerCase()}, not open — a closed issue is not runnable work`,
       });
     }
-    // Two severities for one scan, and the split is the whole usability of it.
-    // A protected path in the ACCEPTANCE CRITERIA is work no lane can do, so it
-    // is a refusal while the fix is still a ticket edit. The same path in the
-    // surrounding prose — "follow the conventions in AGENTS.md" — is an ordinary
-    // thing for a ticket to say, and hard-failing an epic over a pointer is how
-    // a validator becomes something people work around.
     const criteria = child ? criteriaSection(child.body) : null;
     const edits = config?.protectedEdits;
     const required = criteria ? protectedPathsNamed(criteria, edits) : [];
@@ -734,11 +432,6 @@ export const validateEpic = ({ epic, config, branchStatus, liveEpics = [], hasFe
         message: `task ${id}: #${id}'s acceptance criteria name ${quotePaths(required)}, which the runner reverts under every lane — a builder cannot satisfy that, and the revert is recorded rather than raised. ${remedy}`,
       });
     }
-    // A child with NO criteria section is the other half of the same problem.
-    // #169 passed every gate over a comment-only diff because its ticket named
-    // nothing to check: with no criteria the closeout verifier is diff-only and
-    // says so itself, reviewing the change against itself. Refusing here costs a
-    // ticket edit; the alternative costs a full billed run.
     if (child && criteria === null) {
       errors.push({
         code: "no_acceptance_criteria",
@@ -746,11 +439,6 @@ export const validateEpic = ({ epic, config, branchStatus, liveEpics = [], hasFe
         message: `task ${id}: #${id} states no acceptance criteria — the closeout verifier has nothing to check the diff against and reviews it against itself. Give #${id} an \`## Acceptance criteria\` section, or a \`**Done when**\` line.`,
       });
     }
-    // The other half of #169, and the half that costs a whole billed run: a
-    // criterion the lane can satisfy by choosing the cheap branch. A warning,
-    // never an error — "returns 404 or 410" is a legitimate bullet, and the
-    // check exists to put the pattern in front of the human who is standing
-    // here now, not to arbitrate it.
     const hatches = criteria ? escapeHatchBullets(criteria) : [];
     if (hatches.length) {
       warnings.push({
@@ -767,8 +455,6 @@ export const validateEpic = ({ epic, config, branchStatus, liveEpics = [], hasFe
         message: `#${id} mentions ${quotePaths(mentioned)}, which a builder may not edit. Harmless if the ticket only points at it; if the work needs that edit, no lane can do it. ${remedy}`,
       });
     }
-    // A person asked for inside a lane, a whole suite named as a lane gate
-    // (scripts/criteria-lints.mjs). Same error/warning split as above.
     if (child) {
       const lints = childLints({ id, body: child.body, task: spec.tasks[id], config });
       errors.push(...lints.errors);
@@ -784,7 +470,6 @@ export const validateEpic = ({ epic, config, branchStatus, liveEpics = [], hasFe
       });
     }
   }
-  // User stories no child carries, and one-way doors crossed without a gate.
   const lints = epicLints({ epic, spec, config });
   errors.push(...lints.errors);
   warnings.push(...lints.warnings);
@@ -815,9 +500,6 @@ export const validateEpic = ({ epic, config, branchStatus, liveEpics = [], hasFe
     return report;
   }
 
-  // The stop forecast (scripts/forecast.mjs): pure, offline, from the spec and
-  // the config. `launchStatus` is read off the loaded config here, so the config
-  // loader stays as it is.
   report.forecast = buildForecast({ spec, config });
   const launch = report.forecast.launchStatus;
   if (!launch.declared) {
@@ -839,7 +521,6 @@ export const validateEpic = ({ epic, config, branchStatus, liveEpics = [], hasFe
     report.graphShapeHash = graphShapeHash(report.dag);
   } catch (error) {
     if (!(error instanceof EpicBridgeError)) throw error;
-    // The membership errors above already named these; keep the bridge's own.
     for (const entry of error.errors) {
       if (!errors.some((seen) => seen.code === entry.code && seen.taskId === entry.taskId)) {
         errors.push(entry);
@@ -847,10 +528,6 @@ export const validateEpic = ({ epic, config, branchStatus, liveEpics = [], hasFe
     }
   }
 
-  // Needs the DAG, because `checks` is only resolved against `defaultChecks`
-  // there. A warning, never an error: the path scan is a heuristic over prose,
-  // and an epic whose tickets simply do not name their files should not be
-  // refused over it.
   const modified = epicModifiedPaths(epic);
   for (const gate of unrelatedChecks(report.dag, modified)) {
     const shown = modified.slice(0, 6);
@@ -862,12 +539,6 @@ export const validateEpic = ({ epic, config, branchStatus, liveEpics = [], hasFe
     });
   }
 
-  // Warn, at the one moment a human is present. Not a refusal: the path scan is
-  // prose, two epics may legitimately share a file, and there is no override to
-  // offer. Not a hold either — see the note above `epicScopeClashes` and
-  // docs/failure-modes.md R17. `report.modifiedPaths` is published for the same
-  // reason the other epic's paths were: the next epic to start reads it back out
-  // of `.afk/state.json`.
   report.modifiedPaths = modified;
   for (const clash of epicScopeClashes(modified, liveEpics)) {
     const where = clash.branch ? ` on \`${clash.branch}\`` : "";
@@ -882,11 +553,6 @@ export const validateEpic = ({ epic, config, branchStatus, liveEpics = [], hasFe
     });
   }
 
-  // The machine-derived half of the parallelism story, and it needs the DAG, so
-  // it sits below the bridge. `MAX_PARALLEL_CEILING` in scripts/epic-spec.mjs is
-  // a portable typo guard and deliberately knows nothing about this host; this is
-  // the place that does. Warnings, never errors: over-subscribing is slow, not
-  // wrong, and the operator may know something `cpus().length` does not.
   const effective = effectiveMaxParallel(config, spec, report.dag);
   const cores = cpus().length;
   const configured = config ? Number(config.maxParallel) || 1 : null;
@@ -910,9 +576,6 @@ export const validateEpic = ({ epic, config, branchStatus, liveEpics = [], hasFe
   return report;
 };
 
-/**
- * The human rendering of a validation report. `--json` prints the report itself.
- */
 export const renderValidation = (report, { unattended = false } = {}) => {
   const lines = [
     `Epic #${report.epic.id}${report.epic.title ? ` — ${report.epic.title}` : ""}`,
@@ -947,10 +610,6 @@ export const renderValidation = (report, { unattended = false } = {}) => {
   return lines.join("\n");
 };
 
-// ---------------------------------------------------------------------------
-// CLI
-// ---------------------------------------------------------------------------
-
 const usage = `Usage:
   node scripts/epic.mjs validate <issue> [--repo=<owner/name>] [--json] [--plan-review] [--unattended]
   node scripts/epic.mjs epic <issue> [--repo=<owner/name>] [--base=<branch>]
@@ -974,14 +633,6 @@ const usage = `Usage:
                  --delegate-condition. Recorded at launch; a restart may add one,
                  never change one.`;
 
-/**
- * The delegation flags (#188), parsed. Pure, so the CLI and its test read the
- * same thing. Shape checks only: whether each id is a \`gate: after\` task is
- * \`mergeDelegations\`' question, asked once the DAG is known.
- *
- * @param {(name: string) => string|null} flag
- * @param {string[]} args
- */
 export const parseDelegateFlags = (flag, args) => {
   const ids = (flag("delegate") ?? "").split(",").map((id) => id.trim()).filter(Boolean);
   const condition = flag("delegate-condition");
@@ -998,8 +649,6 @@ export const parseDelegateFlags = (flag, args) => {
   };
 };
 
-// The map lives at docs/feature-map.md, or one per package one level down
-// (coduo-games: game-blocks/docs/feature-map.md).
 export const featureMapExists = (root) => {
   if (existsSync(resolve(root, "docs", "feature-map.md"))) return true;
   return readdirSync(root, { withFileTypes: true }).some(
@@ -1012,10 +661,6 @@ const readConfig = (root) => {
   return loadConfig(root);
 };
 
-// `--epic-body=<path>` substitutes a local file for the epic's body while still
-// fetching the real epic and its real sub-issues. It exists so `coduo-tickets`
-// (and this build's acceptance evidence) can check a block against live issue
-// numbers *before* writing it back to the epic. It never writes anything.
 export const loadReport = ({ root, repo, number, baseBranch, bodyPath }) => {
   const fetched = fetchEpic({ repo, number });
   const epic = bodyPath
@@ -1029,32 +674,12 @@ export const loadReport = ({ root, repo, number, baseBranch, bodyPath }) => {
       epic,
       config,
       branchStatus: (branch) => branchStatusOf({ root, branch, baseBranch }),
-      // Every OTHER epic running against this clone right now. Read here rather
-      // than inside `validateEpic` so that function stays a pure function of a
-      // fetched epic; this is the only caller that has a checkout to look at.
       liveEpics: liveEpics({ root, exclude: number }),
       hasFeatureMap: featureMapExists(root),
     }),
   };
 };
 
-// The semantic tier (docs/epic-schema.md, "Validation"). One read-only agent
-// session, and the last thing that can refuse a run for free.
-//
-// It runs only when the deterministic tier passed — a report whose graph did not
-// even resolve gives a reviewer nothing to be semantic about, and paying tokens
-// to be told again about a cycle is the definition of an expensive "no".
-//
-// `runDir` is where the prompt and the transcript land. `afk epic` owns `.afk/`
-// so it puts them there; `afk validate --plan-review` must leave the repository
-// untouched, so it uses a directory outside it.
-//
-// `started` is the one thing the reviewer's verdict needs that the DAG does not
-// carry: an `unsatisfied_criterion` blocks while the repair is still free, and
-// the repair — putting the criterion back on the task — stops being available
-// once that task has run. The DAG holds shape only, so the lifecycles come from
-// `.afk/state.json`, the same split the rest of the runner uses. A fresh epic has
-// no state file and every task is pending, which is exactly right.
 const startedTasks = (root) => {
   try {
     const state = JSON.parse(readFileSync(resolve(root, ".afk", "state.json"), "utf8"));
@@ -1068,10 +693,6 @@ const startedTasks = (root) => {
   }
 };
 
-// `repo` names the carry-forward store (scripts/plan-review.mjs), which lives
-// outside the repository. A kept `needs_human` finding joins the stop forecast
-// here, after the review and before anything reads the forecast: the
-// `--unattended` check, the launch row and the hand-over to the Runner.
 export const planReview = async ({ root, config, epic, report, instructions, runDir, quiet, repo }) => {
   const { planReviewStorePath, renderPlanReview, runPlanReview } = await import("./plan-review.mjs");
   const outcome = await runPlanReview({
@@ -1104,14 +725,6 @@ export const planReview = async ({ root, config, epic, report, instructions, run
 const cliValidate = async ({ root, repo, number, baseBranch, json, bodyPath, review, unattended = false }) => {
   const { epic, config, report } = loadReport({ root, repo, number, baseBranch, bodyPath });
   if (!json) console.log(renderValidation(report, { unattended }));
-  // `--plan-review` is opt-in and nothing else turns it on, because plain
-  // `afk validate` is the offline, token-free, auth-free acceptance path: it
-  // must stay usable with no LLM at all, and must keep creating nothing inside
-  // the repository. With the flag it starts one read-only agent and writes its
-  // transcript to a throwaway directory outside the working tree.
-  // `--unattended` does not turn it on: `afk epic` reviews at launch and refuses
-  // there, and paying here as well ran the review twice per launch.
-  // The carry-forward store it reads and writes is outside the repository too.
   const outcome =
     review && report.ok
       ? await planReview({
@@ -1135,36 +748,6 @@ const cliValidate = async ({ root, repo, number, baseBranch, json, bodyPath, rev
   return report.ok && (!outcome || outcome.ok) ? 0 : 1;
 };
 
-/**
- * `afk epic <id>` — and, with `--task=<id>`, the release of one human gate.
- *
- * **Releasing a gate re-validates the epic. Deliberately, and by taking exactly
- * the same path as a plain restart.** The reasoning, since it is the one design
- * call here:
- *
- *   1. There is no choice about re-*fetching*. docs/epic-schema.md, "No local
- *      copy of the spec": the DAG lives in memory for the life of a process and
- *      is never written to disk. A release is a new process, so the only place
- *      it can get a DAG to hand `runAuto` is GitHub. That is precisely why
- *      releasing a gate needed the `afk validate --json` → temp file → `afk run
- *      --dag=` workaround this flag removes.
- *   2. Given the fetch, validating it is free — scripts/epic-spec.mjs is pure
- *      and offline — and it buys the failure-mode-4 guard: `runAuto` compares
- *      `graphShapeHash` against `.afk/state.json` and refuses when the graph
- *      moved. So a child issue closed while the human was deciding stops the
- *      release instead of resuming into a stale shape. The workaround this
- *      replaces had that property too, by accident; this has it by construction.
- *   3. Everything else below — plan review, branch, draft PR — runs unchanged,
- *      because a release IS a restart with one task released, and a second path
- *      with weaker guarantees is how the two drift apart. The cost is one short
- *      read-only plan-review session per release, which is a human-paced action.
- *      Recorded so it is a known price and not a surprise: a plan review that
- *      refuses will refuse the release too.
- *
- * The gate itself is released inside the scheduler, not here: `explicitTaskId`
- * is the only thing that makes `runnableTasks` ignore `humanGated`
- * (scripts/scheduler.mjs), and it also narrows the run to that one task.
- */
 const cliEpic = async ({
   root,
   repo,
@@ -1180,7 +763,6 @@ const cliEpic = async ({
   delegations = [],
   userFacingWaiver = null,
   useWorktree = false,
-  // `{ attempt, … }` on a process an auto-restart started (#146), else null.
   restart = null,
   unattended = false,
 }) => {
@@ -1197,14 +779,7 @@ const cliEpic = async ({
     return 1;
   }
 
-  // A `--task=<id>` naming a task this epic does not have is a typo, and the
-  // cheapest possible place to say so is here — before the plan review spends a
-  // session and before anything is created. `runAuto` refuses it too, but only
-  // after all of that has already happened.
   const explicit = explicitTaskId ? normalizeId(explicitTaskId) : null;
-  // A delegation of a task that is not \`gate: after\`, or with no condition, is
-  // refused here, before anything is created. \`runAuto\` asks again against
-  // the delegations already in state, which only it can read.
   {
     const checked = mergeDelegations({
       dag: report.dag,
@@ -1224,19 +799,6 @@ const cliEpic = async ({
     return 1;
   }
 
-  // ---------------------------------------------------------------------
-  // Preflight. Everything here is free, offline and deterministic, and none of
-  // it can be influenced by the plan review or the branch below — so it runs
-  // FIRST. `runAuto` repeats both of these checks, but it is the last thing
-  // this command reaches: three failed starts in one live epic meant three paid
-  // plan-review sessions billed for a run that never scheduled a task, and a
-  // dirty tree refused a run only after the feature branch had been created.
-  // ---------------------------------------------------------------------
-
-  // The FIRST thing in the preflight, because it is the cheapest refusal this
-  // command has: Codex on the herdr runtime cannot work at all, and every line
-  // below spends something — a paid plan-review session, a branch, a draft PR.
-  // `runAuto` repeats it for the operator who ran `afk auto` directly.
   {
     const { herdrRefusal } = await import("./auto.mjs");
     const refusal = herdrRefusal({ runtime, config });
@@ -1246,8 +808,6 @@ const cliEpic = async ({
     }
   }
 
-  // `autoRestart` is read now, so a typo refuses before anything is spent
-  // rather than at the first fatal hours in (#146).
   const { exitAfterFatal, restartAfterFatal, restartBudget } = await import("./restart.mjs");
   try {
     restartBudget(config);
@@ -1256,11 +816,6 @@ const cliEpic = async ({
     return 1;
   }
 
-  // With `--worktree` the run does not touch this checkout, so its state is the
-  // operator's business and not this command's — that separation is the whole
-  // point of the flag. What must be clean is the tree the integrator commits
-  // into, which is the epic's own worktree: absent on a first run, and worth
-  // checking on a restart into one left mid-edit.
   const runRoot = useWorktree ? epicWorktree(root, report.epic.id) : root;
   if (!useWorktree || existsSync(runRoot)) {
     const dirty = parseStatusPaths(run("git status --porcelain", { cwd: runRoot }).stdout);
@@ -1271,10 +826,6 @@ const cliEpic = async ({
     }
   }
 
-  // A warning, never a refusal: a fixed build directory is legitimate for a
-  // project that never runs two lanes, and this runner cannot tell. Every
-  // worktree gets a private parent, so a one-level escape is already per-lane;
-  // what is reported here is the remainder that still reaches shared ground.
   for (const found of sharedBuildPaths(root)) {
     console.error(
       `EPIC: warning — ${found.file} sets ${found.key} = "${found.value}", which resolves to ${found.resolved},`
@@ -1283,13 +834,6 @@ const cliEpic = async ({
     );
   }
 
-  // The dashboard port, checked here rather than inside `runAuto`. The default
-  // is derived from this checkout's path, so two checkouts of one project cannot
-  // collide; a port held by another project is skipped rather than fatal. This
-  // only proves a port is available — `runAuto` does the binding, deterministic
-  // from the same root — but it makes the collision free instead of costing a
-  // plan review, and it names the remedy on STDOUT rather than in a background
-  // log nobody has opened yet.
   {
     const { probeDashboardPort, resolveDashboardPort } = await import("./dashboard-process.mjs");
     const { port, explicit } = resolveDashboardPort({ root: runRoot });
@@ -1308,12 +852,6 @@ const cliEpic = async ({
     }
   }
 
-  // The semantic tier, and the last line before this command starts creating
-  // things. Everything below it — the branch, the draft PR, `.afk/state.json`,
-  // every worktree — is downstream, so a contradiction here costs one short
-  // read-only session and leaves the repository exactly as it was. It re-runs on
-  // restart for the same reason the DAG is re-fetched on restart: there is no
-  // local copy of the spec, so there is nothing to trust a cached verdict about.
   {
     const outcome = await planReview({
       root,
@@ -1330,8 +868,6 @@ const cliEpic = async ({
       );
       return 1;
     }
-    // `--unattended`: every stop needs a recorded answer before anything is
-    // created. Without the flag the forecast is printed and never refuses.
     if (unattended) {
       const verdict = unattendedVerdict({
         report, review: outcome, nothing: "No branch, worktree or pull request was created.",
@@ -1342,8 +878,6 @@ const cliEpic = async ({
     }
   }
 
-  // Create the feature branch. `afk validate` already refused a divergent one,
-  // so this either creates it or checks out a descendant of the base.
   const branch = report.branch;
   const status = branchStatusOf({ root, branch, baseBranch });
   if (!status.exists) {
@@ -1357,9 +891,6 @@ const cliEpic = async ({
     }
     console.log(`EPIC: created ${branch} from ${baseBranch}.`);
   }
-  // Where the branch actually gets checked out. `--worktree` puts it in a
-  // worktree of its own so this checkout keeps whatever you had open; without
-  // the flag the run takes the checkout over, as it always has.
   if (useWorktree) {
     try {
       const made = createEpicWorktree({
@@ -1381,16 +912,6 @@ const cliEpic = async ({
     }
   }
 
-  // The epic's draft PR, opened here and nowhere else — feature-branch creation
-  // is the only moment this runner is allowed to create something on GitHub, and
-  // `afk validate` above returns long before this line. Create-or-update: on a
-  // restart the PR already exists, and GitHub is asked for its number rather than
-  // `.afk/state.json` remembering one. The body is rendered from state and the
-  // DAG, one direction only; nothing ever reads it back. A failure here is a
-  // warning, never a halt — see the header of scripts/pr.mjs.
-  //
-  // Gated by `pr:` config — only `each` pushes at start. `once` defers to
-  // epic close; `off` never pushes.
   const { prMode, PR_EACH, ensureDraftPr, persistPrDelivery, readRunState, renderPrOutcome } = await import("./pr.mjs");
   let pr;
   try {
@@ -1414,7 +935,6 @@ const cliEpic = async ({
     persistPrDelivery(runRoot, prOutcome);
   }
 
-  // The DAG is handed over in memory. No spec file is written, ever.
   const { runAuto } = await import("./auto.mjs");
   try {
     return await runAuto({
@@ -1425,35 +945,19 @@ const cliEpic = async ({
       runtime,
       epic: { id: report.epic.id, title: report.epic.title },
       graphShapeHash: report.graphShapeHash,
-      // The stop forecast, with the epic's `stops:` answers, for the launch row.
       forecast: report.forecast,
       customInstructions: instructions,
       explicitTaskId: explicit,
-      // Persisted into `.afk/state.json` so the NEXT epic started against this
-      // clone can see what this one claims. Nothing else reads it back.
       claimedPaths: report.modifiedPaths ?? [],
       accept,
       acceptForce,
       acceptDelegated,
       delegations,
       userFacingWaiver,
-      // The epic's own base, not `main`. Without it the closeout review diffs the
-      // feature branch against `main` by default rather than against the base the
-      // epic actually stated, and every commit already on that base reads as new.
       epicBase: baseBranch,
       autoRestarted: Boolean(restart),
     });
   } catch (error) {
-    // Only a scheduler fatal is restarted (#146). Every refusal — preflight,
-    // disk floor, dirty tree, auth — returns 1 above and never reaches here,
-    // and a throw before the scheduler started carries no `fatal`.
-    // After ANY scheduler fatal, restart or not, this process exits within a
-    // bounded grace rather than lingering as #136's did — by `process.exit()`,
-    // against the rule at the bottom of this file. `exitAfterFatal` says why
-    // that is safe here: the log is appended synchronously, and a successor
-    // writes to its own file, not to this process's pipe.
-    // The original fatal stays the error this process reports, whatever the
-    // restart does, and the bounded exit is armed even if it throws.
     if (error?.fatal) {
       try {
         restartAfterFatal({ root: runRoot, config, fatal: error.fatal, attempt: restart?.attempt ?? 0 });
@@ -1467,31 +971,13 @@ const cliEpic = async ({
   }
 };
 
-// Deliberately an async function called without `await`, not a top-level await.
-//
-// scripts/auto.mjs imports `describeShapeChange` and `graphShapeHash` from this
-// file, so `epic.mjs → (dynamic) auto.mjs → epic.mjs` is an import cycle. A
-// top-level `await` here leaves this module's evaluation *pending* for as long
-// as the CLI is running, and ES module evaluation of auto.mjs then waits on it
-// forever: `afk epic <id>` printed its validation, created the branch, and died
-// with ERR_UNSETTLED_TOP_LEVEL_AWAIT (exit 13) without runAuto ever executing a
-// line. Returning from module evaluation immediately breaks the deadlock: by the
-// time the dynamic import runs, this module is fully evaluated and the cycle is
-// already satisfied.
-//
-// Found by Lane K while proving the draft-PR hook runs before the handover; the
-// hook was the first thing to observe anything downstream of it.
+const ISSUE_NUMBER_ARG = /^#?\d+$/;
+
 const main = async () => {
   const args = process.argv.slice(2);
   const positional = args.filter((arg) => !arg.startsWith("--"));
   const [mode] = positional;
-  // The issue number is the one positional that looks like an issue number, so a
-  // space-form flag value (`--repo owner/name`) cannot be mistaken for it.
-  const rawNumber = positional.slice(1).find((arg) => /^#?\d+$/.test(arg));
-  // Both `--repo=o/n` and `--repo o/n`. The rest of the runner only accepts the
-  // first, but a human (and the coduo-afk skill) types the second at least as
-  // often, and silently falling back to the wrong repository is a nasty way to
-  // learn the difference.
+  const rawNumber = positional.slice(1).find((arg) => ISSUE_NUMBER_ARG.test(arg));
   const flag = (name) => {
     const hit = args.find((arg) => arg.startsWith(`--${name}=`));
     if (hit !== undefined) return hit.slice(name.length + 3);
@@ -1513,10 +999,6 @@ const main = async () => {
     process.exit(1);
   }
   const baseBranch = flag("base") || "main";
-  // A restarted run (#146) takes its restart variables out of the environment
-  // first, so nothing it spawns inherits them, and starts only once the
-  // process it replaces is gone. `AFK_RESTART_WAIT_MS` is a test seam for the
-  // 60-second wait.
   const restartModule = mode === "epic" ? await import("./restart.mjs") : null;
   const restart = restartModule?.takeRestartEnv() ?? null;
   if (restart) {
@@ -1577,10 +1059,6 @@ const main = async () => {
     console.error(`${mode === "validate" ? "VALIDATE" : "EPIC"}: ${error.message}`);
     process.exitCode = 1;
   }
-  // A restarted run that stopped without reaching its scheduler — any refusal,
-  // here or in `runAuto` — still carries its predecessor's fatal. Say so where
-  // `afk status` and a human will see it, or status goes on reading
-  // "restarted after fatal (1 of 2)" over a run that is not running.
   if (restart && process.exitCode && !fatal) {
     let refused = true;
     try {
@@ -1596,8 +1074,6 @@ const main = async () => {
 };
 
 if (isMainModule(import.meta.url)) {
-  // `process.exitCode`, never `process.exit()`, for the reason scripts/auto.mjs
-  // gives: this process has written a run's worth of lines to a pipe.
   main().catch((error) => {
     console.error(`EPIC: ${error.message}`);
     process.exitCode = 1;

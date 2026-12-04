@@ -1,28 +1,3 @@
-/**
- * `afk stack detect` — what this project is built with, and the `roles:` block
- * that follows from it.
- *
- * This command is DETERMINISTIC and READ-ONLY. It runs no agent, needs no
- * login, and costs nothing, which is the same discipline `afk validate` keeps.
- * It writes nothing: it prints a proposal, and a human (or step 7 of
- * `setup-coduo-agents`) decides whether it lands in `.afk-setup/config.yaml`.
- *
- * ## Why it reads `.claude/settings.json` rather than detecting from scratch
- *
- * `setup-coduo-agents` already classifies a repo and records the answer as the
- * plugins it enables. That file is a FACT on disk. A second detector would be a
- * second opinion, and the two would drift — so the enabled plugins are the
- * input here, and `stack-markers.yaml` exists only to catch the gap in the
- * other direction: a stack that is plainly in `package.json` with no plugin
- * enabled for it.
- *
- * ## Nothing is dropped silently
- *
- * An enabled plugin with no entry in `plugin-roles.yaml` is REPORTED, in
- * `unmapped`. The alternative — passing over it — reads as "this plugin
- * contributes nothing", which is indistinguishable from "nobody has written
- * its entry yet". Most plugins are currently the second.
- */
 import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
@@ -39,11 +14,6 @@ const readJsonOr = (path, fallback) => {
 export const loadPluginRoles = () => readYaml(join(runnerRoot, "plugin-roles.yaml"));
 export const loadStackMarkers = () => readYaml(join(runnerRoot, "stack-markers.yaml"));
 
-/**
- * The plugin names a repo has enabled. Keys are `"<plugin>@<marketplace>"`, and
- * only the plugin half is meaningful here: the same plugin from two
- * marketplaces is the same capability.
- */
 export const enabledPlugins = (projectRoot) => {
   const settings = readJsonOr(join(projectRoot, ".claude", "settings.json"), {});
   return [
@@ -55,53 +25,12 @@ export const enabledPlugins = (projectRoot) => {
   ].sort();
 };
 
-/**
- * ## Why marker files are matched against `git ls-files`, one level deep
- *
- * The first version asked `existsSync(root/<file>)`, which sees a marker only at
- * the repo root. That misses the common layout: Lumina's Xcode project is
- * `prototype/`, atlas-workspace' and brightpath's crates are `src-tauri/`, an
- * Expo app's Xcode project is `ios/`. All three reported `stacks: none` or
- * close to it, for repos that plainly are what they are.
- *
- * A recursive scan fixes that and buys a worse problem. Measured on
- * atlas-workspace: an unpruned `find` at depth 3 returns **669** `package.json`.
- * Even the tracked set lies — coduo-swiftui-factory carries five `Package.swift`
- * of which four are recipe templates, and Lumina's `web/package.json` would flip
- * `needsNodeModules` true for a repo whose root has no `node_modules` at all.
- * That last one is not cosmetic: `bootstrapWorktree` THROWS by name when a
- * `link:` source is missing (`scripts/worktree.mjs:207`), so the false positive
- * fails every lane in the repo at bootstrap.
- *
- * So: `git ls-files`, which is gitignore-aware and ~14ms, and **one extra level,
- * no more**. One level reaches every real case above and excludes the false ones
- * by construction — `src-tauri/vendor/sacp-tokio/Cargo.toml` and
- * `ios/Pods/Pods.xcodeproj` are both deeper. `needsNodeModules` stays keyed on
- * the ROOT manifest alone, and a manifest found in a subdirectory gets a
- * report line rather than a stack tag.
- */
 const trackedPaths = (projectRoot) => {
-  // `--others --exclude-standard` as well as `--cached`, because the moment
-  // this command is most useful is a repo nobody has committed yet: `git init`
-  // plus a Package.swift and nothing staged reported `stacks: none`, which is
-  // precisely the setup-at-project-start case. Still gitignore-aware — that is
-  // what `--exclude-standard` preserves, and it is what keeps `ios/Pods` out.
   const listed = run("git ls-files -z --cached --others --exclude-standard", { cwd: projectRoot });
   if (listed.status !== 0) return null;
   return listed.stdout.split("\0").filter(Boolean);
 };
 
-/**
- * The paths a marker may name: every tracked file at the root, and every
- * depth-2 prefix. The prefix is what makes `*.xcodeproj` work at all — it is a
- * DIRECTORY, so what git lists is `prototype/Lumina.xcodeproj/project.pbxproj`
- * and the marker has to match the bundle, not a file inside it.
- *
- * The depth cap bounds the SIZE of this set on a large repo. It is not what
- * excludes a crate vendored under `src-tauri/vendor/` — the pattern does that,
- * because `*` does not cross a `/` — and removing the cap changes no result
- * against any marker shipped today. Demonstrated: the suite stays green.
- */
 export const markerCandidates = (paths) => {
   const candidates = new Set();
   for (const path of paths) {
@@ -112,7 +41,6 @@ export const markerCandidates = (paths) => {
   return candidates;
 };
 
-/** A marker pattern, where `*` matches within one path segment and nothing else. */
 const markerMatches = (pattern, candidates) => {
   if (!pattern.includes("*")) return candidates.has(pattern);
   const source = `^${pattern.split("*").map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("[^/]*")}$`;
@@ -120,22 +48,18 @@ const markerMatches = (pattern, candidates) => {
   return [...candidates].some((candidate) => re.test(candidate));
 };
 
-/** Subdirectory `package.json` — reported, never a stack tag. See the note above. */
 export const alsoSeenUnder = (paths) => [
   ...new Set(paths
     .filter((path) => path.split("/").length === 2 && path.endsWith("/package.json"))
     .map((path) => path.split("/")[0])),
 ].sort();
 
-/** Stacks visible in the repo itself, whatever the plugins say. */
 export const detectStacks = (projectRoot, markers = loadStackMarkers(), paths = trackedPaths(projectRoot)) => {
   const pkg = readJsonOr(join(projectRoot, "package.json"), {});
   const deps = new Set([
     ...Object.keys(pkg.dependencies ?? {}),
     ...Object.keys(pkg.devDependencies ?? {}),
   ]);
-  // A repo git cannot list — no checkout, a fresh `git init` — falls back to the
-  // root-only test rather than reporting nothing. Advisory either way.
   const candidates = paths === null ? null : markerCandidates(paths);
   const fileSeen = (file) => (candidates
     ? markerMatches(file, candidates)
@@ -145,21 +69,10 @@ export const detectStacks = (projectRoot, markers = loadStackMarkers(), paths = 
       (marker.deps ?? []).some((dep) => deps.has(dep))
       || (marker.files ?? []).some(fileSeen))
     .map(([name]) => name);
-  // An Expo or React Native app ships an Xcode project under `ios/`, which is
-  // the same shape as a native Swift app one level down. The root manifest
-  // settles it. No repo in this estate triggers the rule today — both RN repos
-  // gitignore `ios/` entirely — so it is insurance against the next one, not a
-  // fix for a case anybody has.
   const reactNative = deps.has("react-native") || deps.has("expo");
   return seen.filter((name) => !(reactNative && name === "swift")).sort();
 };
 
-/**
- * Merge the baseline and every enabled plugin's bindings into one `roles:`
- * block. Lists union and de-duplicate; `notes` concatenate in plugin order.
- * Nothing here resolves a conflict, because there is none to resolve: two
- * plugins asking for the same skill is one skill.
- */
 export const mergeRoles = (plugins, pluginRoles = loadPluginRoles()) => {
   const roles = {};
   const add = (entry) => {
@@ -170,7 +83,6 @@ export const mergeRoles = (plugins, pluginRoles = loadPluginRoles()) => {
         target[field] = [...new Set([...(target[field] ?? []), ...binding[field]])];
       }
       if (binding.notes?.length) {
-        // A list of lines only because the parser has no block scalar.
         const text = [binding.notes].flat().join(" ");
         target.notes = target.notes ? `${target.notes}\n\n${text}` : text;
       }
@@ -181,44 +93,13 @@ export const mergeRoles = (plugins, pluginRoles = loadPluginRoles()) => {
   return roles;
 };
 
-/**
- * ## The `worktreeSetup` proposal, and why `link: [node_modules]` is not universal
- *
- * Symlinking the main checkout's `node_modules` into each lane is right for
- * most node repos: `git worktree add` copies tracked files only, the verifier
- * runs with the npm registry network-denied, and without deps every JS gate
- * reports "did not run".
- *
- * Next 16 makes Turbopack the `next build` default, and Turbopack refuses a
- * symlinked `node_modules` outright. harbour hit this and its committed config
- * records the answer — `link: []` plus `pnpm install --frozen-lockfile`, a
- * measured 4.1s per lane. voice-studio-website still carries the link and
- * passes only because its checks never run `next build`: a masked case, not a
- * counterexample.
- *
- * The predicate reads the ROOT manifest and nothing else. atlas-workspace is
- * the shape that makes this matter: no `next` at the root, `next@^16` in
- * `landing/package.json`, and a Tauri lane that needs the symlink. Reading any
- * deeper flips it to `link: []` and takes the deps away from lanes that depend
- * on them.
- *
- * The install command is NOT uniform across package managers. `npm install
- * --frozen-lockfile` is not a thing — npm accepts unknown flags as config and a
- * plain `npm install` can rewrite `package-lock.json`, which is on
- * `CHECK_INPUT_FILES`. After Step 6 that is a bootstrap hook dirtying a
- * protected file by construction. npm gets `npm ci`.
- */
 const INSTALL_COMMAND = {
-  // yarn 1's flag. Berry wants `--immutable`; no repo in this estate is on
-  // yarn at all, so this stays one line until one is.
   yarn: "yarn install --frozen-lockfile",
   pnpm: "pnpm install --frozen-lockfile",
   bun: "bun install --frozen-lockfile",
   npm: "npm ci",
 };
 
-// Checked in this order, so a repo that has accidentally collected two
-// lockfiles resolves the same way every time rather than by directory order.
 const LOCKFILES = [
   ["pnpm-lock.yaml", "pnpm"],
   ["bun.lock", "bun"],
@@ -227,24 +108,15 @@ const LOCKFILES = [
   ["package-lock.json", "npm"],
 ];
 
-/** Which package manager this repo uses, and what said so. */
 export const packageManagerFor = (projectRoot) => {
   const declared = readJsonOr(join(projectRoot, "package.json"), {}).packageManager;
   const named = typeof declared === "string" ? declared.split("@")[0] : null;
   if (named && INSTALL_COMMAND[named]) return { name: named, from: "the packageManager field" };
   const lockfile = LOCKFILES.find(([file]) => existsSync(join(projectRoot, file)));
-  // voice-studio-website has no `packageManager` field, so this fallback is
-  // load-bearing rather than a nicety.
   if (lockfile) return { name: lockfile[1], from: lockfile[0] };
   return { name: "npm", from: "nothing — no packageManager field and no lockfile" };
 };
 
-/**
- * The `worktreeSetup` block to propose, or null for a repo with no root
- * manifest. `link: []` is emitted EXPLICITLY alongside the run line: an absent
- * `worktreeSetup` key makes `bootstrapWorktree` return immediately
- * (`scripts/worktree.mjs:203`), so the install would never run.
- */
 export const worktreeSetupFor = (projectRoot) => {
   const pkg = readJsonOr(join(projectRoot, "package.json"), null);
   if (!pkg) return null;
@@ -252,9 +124,6 @@ export const worktreeSetupFor = (projectRoot) => {
     ...Object.keys(pkg.dependencies ?? {}),
     ...Object.keys(pkg.devDependencies ?? {}),
   ]);
-  // pnpm's pre-run check reinstalls over a symlinked node_modules, so the
-  // warning belongs with the LINK, never with the install branch — harbour has
-  // no symlink left to warn about.
   if (!deps.has("next")) {
     return { setup: { link: ["node_modules"] }, pnpmRelinks: existsSync(join(projectRoot, "pnpm-lock.yaml")) };
   }
@@ -262,27 +131,9 @@ export const worktreeSetupFor = (projectRoot) => {
   return { setup: { link: [], run: [INSTALL_COMMAND[pm.name]] }, pm };
 };
 
-/**
- * The whole report. `unmapped` and `missingPlugins` are the two honest halves:
- * a plugin this runner has no bindings for, and a stack in the repo with no
- * plugin enabled to cover it.
- */
 export const detect = (projectRoot = root) => {
   const pluginRoles = loadPluginRoles();
   const markers = loadStackMarkers();
-  // The repo's declared plugins, MINUS anything a later scope switches off.
-  //
-  // Two readings of "enabled" used to meet in this one report and disagree.
-  // `enabledPlugins` reads the committed `.claude/settings.json` alone, which is
-  // right for a PROPOSAL — a user-scope plugin is not this repo's declaration
-  // and dragging every one of them in would make the block noise. But
-  // `settings.local.json` is machine-private and it DISABLES: coduo-swiftui-factory
-  // and quillnote each switch `pstack` off there and nowhere else, and detect
-  // proposed six `pstack:*` skills and then flagged all six of them dead, in the
-  // same report, four lines apart.
-  //
-  // So: declared here, and not refused anywhere. Intersecting is what keeps the
-  // proposal the repo's own without proposing names that cannot load.
   const loadable = new Set(enabledPluginKeys(projectRoot).map((key) => key.split("@")[0]));
   const plugins = enabledPlugins(projectRoot).filter((plugin) => loadable.has(plugin));
   const paths = trackedPaths(projectRoot);
@@ -298,73 +149,18 @@ export const detect = (projectRoot = root) => {
       .filter((plugin) => plugin && !plugins.includes(plugin))
       .filter((plugin, index, all) => all.indexOf(plugin) === index)
       .sort(),
-    // A stack that reaches the roles block through nothing at all: it names no
-    // plugin, or it names one that ships no bindings. `missingPlugins` misses
-    // these by construction — it can only report a stack that HAS a plugin to
-    // be missing — and they are most of the list: react, react-native, vitest,
-    // jest, swift, python. Left unreported, a Python repo would read the
-    // baseline-only proposal as "correctly, nothing to add".
     uncovered: stacks.filter((stack) => {
       const plugin = markers[stack]?.plugin;
       return !plugin || !pluginRoles[plugin];
     }),
-    // A node project runs its gates against installed dependencies, and the
-    // verifier runs those gates in a disposable checkout with the npm registry
-    // network-denied — so unless `node_modules` is linked in, every JS gate
-    // reports "did not run" and the closeout rests on structural guesswork.
-    // `git worktree add` copies tracked files only, and `node_modules` is
-    // gitignored, so the link is the one thing that carries deps into both the
-    // lanes and the verifier. Presence of package.json is the signal.
     needsNodeModules: existsSync(join(projectRoot, "package.json")),
     worktreeSetup: worktreeSetupFor(projectRoot),
-    // Subdirectories with their own manifest. REPORTED, never a stack tag and
-    // never an input to `needsNodeModules`: Lumina's `web/package.json` would
-    // otherwise propose `link: [node_modules]` for a repo whose root has none,
-    // and `bootstrapWorktree` throws by name on a missing link source
-    // (`scripts/worktree.mjs:207`) — every lane dead at bootstrap.
     alsoSeenUnder: alsoSeenUnder(paths ?? []),
   };
-  // The proposal is a list of names about to be pasted into a committed file,
-  // so it is checked against this host before it is printed. A name that does
-  // not resolve fails silently in a lane as "no such skill", and the catalogue
-  // this proposal comes from has been wrong before — `nextjs` mapped to a
-  // plugin nobody enables, `vitest` listed in a marketplace that ships no
-  // skills/ directory at all. The COMMITTED block is `afk stack lint`'s job.
   report.deadNames = deadNames(skillNamesIn(report.roles), projectRoot);
   return report;
 };
 
-/**
- * ## Name resolution — `afk stack lint`
- *
- * A `roles:` block is a list of skill NAMES handed to an agent, and a name that
- * does not resolve fails silently as "no such skill". Four repos in this estate
- * name ten skills that cannot load on this host, and nothing said so: the
- * config is committed, hand-edited, and never checked against a disk.
- *
- * The two mistakes a hand-rolled resolver makes, both made here before this was
- * written:
- *
- * - **Installed is not enabled.** `vercel@claude-plugins-official` sits in the
- *   plugin cache, so "is it installed" says yes everywhere. It is installed
- *   `scope: project` against ONE repo, and three others switch it off in their
- *   own settings. Enablement comes from settings; visibility comes from the
- *   install scope; a name needs both.
- * - **The cache path carries a version segment.** `.../coduo-agents/superwall/0.1.0/skills`.
- *   Reading the plugin name off the path gets `0.1.0`. `installed_plugins.json`
- *   already records `installPath` exactly, so nothing has to be parsed out of it.
- * - **A plugin skill is not always `skills/<name>/SKILL.md`.** `claude-reflect`
- *   ships a ROOT `SKILL.md` and no `skills/` directory at all; `codex` ships
- *   both `skills/` and `commands/`, and `codex:rescue` is a command. All three
- *   are invocable in a real session, so a resolver that knows only the one
- *   layout calls working names dead — and a false dead is the damaging
- *   direction, because it makes a human delete an entry that worked.
- *
- * Accepting a `commands/<name>.md` widens what a `roles:` block means: the
- * prompt paragraph says "apply these skills" and a slash command is not quite
- * that. Taken deliberately, on the same reasoning — if the Skill tool can
- * invoke the name, this must not call it dead.
- */
 const readInstalledPlugins = () =>
   readJsonOr(join(homedir(), ".claude", "plugins", "installed_plugins.json"), {}).plugins ?? {};
 
@@ -374,24 +170,8 @@ const samePath = (a, b) => {
   return real(a) === real(b);
 };
 
-// `enabledPluginKeys` and `skillStores` live in lane-context.mjs, which the
-// runner reads at launch to trim a lane's skills; re-exported here unchanged.
 export { enabledPluginKeys, skillStores };
 
-/**
- * What this repo can do with each plugin: `{ root }` — the install directory —
- * when it is reachable, `{ reason }` when it is not. The reasons are different
- * FIXES — switch it on, install it, or install it at a scope this repo can see
- * — and collapsing them into "not available" sends the reader back to the
- * plugin cache to work out which.
- *
- * This keeps the INSTALL root rather than its `skills/` subdirectory, because
- * `skills/` is only one of the three places a plugin puts an invocable name and
- * a plugin with no `skills/` at all (claude-reflect) is perfectly healthy.
- *
- * Keyed by the plugin half of the settings key, because that is how a skill
- * name qualifies itself: the same plugin from two marketplaces is one plugin.
- */
 export const pluginSkillDirs = (projectRoot, installs = readInstalledPlugins()) => {
   const state = {};
   const enabled = new Set(enabledPluginKeys(projectRoot).map((key) => key.split("@")[0]));
@@ -416,22 +196,6 @@ export const pluginSkillDirs = (projectRoot, installs = readInstalledPlugins()) 
   return state;
 };
 
-/**
- * Whether a skill file is one an AGENT can reach. `disable-model-invocation:
- * true` in the frontmatter means a human types it and no model can call it, so
- * naming it in a `roles:` block hands a builder a name that fails exactly the
- * way an unresolvable one does.
- *
- * This matters most for `commands/`, which the resolver started accepting in
- * 3b88a86: `codex` ships eight, of which six carry the flag. Existence was the
- * wrong test — `codex:cancel` and `codex:transfer` exist, resolve, and cannot
- * be invoked. It applies to `skills/` and the local store too;
- * `setup-coduo-agents` carries the flag today, which is the whole subject of
- * §16 Step 5.
- *
- * Reads the leading `---` block when there is one, so a body that merely
- * mentions the flag is not mistaken for a file that sets it.
- */
 const HUMAN_ONLY =
   "exists, but is user-invocable only (disable-model-invocation) — no agent can reach it";
 
@@ -445,12 +209,6 @@ export const modelInvocable = (path) => {
   return !front.some((line) => /^\s*disable-model-invocation:\s*true\s*$/.test(line));
 };
 
-/**
- * Resolve one name. `<plugin>:<skill>` goes to the plugin's skills dir;
- * anything else to the local stores. Returns `{ ok }` or `{ ok: false, reason }`
- * — the reason names WHICH half failed, because "not installed" and "installed
- * but not enabled here" need different fixes.
- */
 export const resolveSkill = (name, { pluginDirs, stores }) => {
   if (name.includes(":")) {
     const [plugin, skill] = name.split(":");
@@ -470,13 +228,11 @@ export const resolveSkill = (name, { pluginDirs, stores }) => {
   return modelInvocable(found) ? { ok: true } : { ok: false, reason: HUMAN_ONLY };
 };
 
-/** Every skill name a `roles:` block hands to an agent, with where it came from. */
 export const skillNamesIn = (roles = {}) =>
   Object.entries(roles ?? {}).flatMap(([roleName, binding]) =>
     ["always", "offer"].flatMap((field) =>
       (binding?.[field] ?? []).map((name) => ({ name, where: `roles.${roleName}.${field}` }))));
 
-/** The names that do not resolve, de-duplicated by name, each with every site. */
 export const deadNames = (named, projectRoot = root) => {
   const context = { pluginDirs: pluginSkillDirs(projectRoot), stores: skillStores(projectRoot) };
   const dead = new Map();
@@ -489,39 +245,10 @@ export const deadNames = (named, projectRoot = root) => {
   return [...dead.values()].sort((a, b) => a.name.localeCompare(b.name));
 };
 
-/**
- * ## The skill manifest — `afk stack manifest`
- *
- * `plugin-roles.yaml` names skills the runner ships to every project, and it has
- * shipped a name nothing could load. Checking it against THIS host is the wrong
- * test twice over: a valid binding fails on a machine that has not installed the
- * plugin, and a wrong one passes on a machine holding a stale copy.
- *
- * So the check runs against `plugin-skills.json`, a committed record of the
- * invocable names each referenced plugin ships. Three rules keep it from
- * becoming a second catalogue to maintain:
- *
- * - **It is GENERATED, never hand-edited.** `afk stack manifest --write` reads
- *   this host's install cache, falling back to the marketplace checkout. Drift
- *   is then a one-command fix rather than an editing chore.
- * - **It covers only plugins the catalogue names a SKILL from** — three today,
- *   because most entries are `notes:` only. Adding a binding for a new plugin
- *   fails the unit test by name until the manifest is regenerated in the same
- *   commit.
- * - **One flat list of invocable names per plugin**, produced by the same
- *   three-layout walk and `disable-model-invocation` filter `resolveSkill` uses,
- *   so the manifest and the resolver cannot disagree about what counts.
- *
- * A plugin that is neither installed here nor in the marketplace checkout —
- * `react-doctor` — keeps a hand-written entry carrying its own provenance, and
- * the generator preserves it verbatim while saying it could not re-verify. That
- * is the whole hand-maintained residue: one entry, with an evidence trail.
- */
 const MANIFEST_PATH = join(runnerRoot, "plugin-skills.json");
 
 export const loadSkillManifest = () => readJsonOr(MANIFEST_PATH, { plugins: {} });
 
-/** The plugins whose SKILLS the catalogue names. `notes:`-only entries have none. */
 export const pluginsNamedByCatalogue = (pluginRoles = loadPluginRoles()) => [
   ...new Set(
     Object.values(pluginRoles).flatMap((entry) =>
@@ -532,7 +259,6 @@ export const pluginsNamedByCatalogue = (pluginRoles = loadPluginRoles()) => [
   ),
 ].sort();
 
-/** Every invocable name a plugin directory ships, by the resolver's own rules. */
 export const invocableNamesIn = (pluginRoot, plugin) => {
   const listed = (dir, strip) => {
     const path = join(pluginRoot, dir);
@@ -541,10 +267,6 @@ export const invocableNamesIn = (pluginRoot, plugin) => {
       .filter((entry) => !strip || entry.endsWith(strip))
       .map((entry) => (strip ? entry.slice(0, -strip.length) : entry));
   };
-  // Enumerate the NAMES a plugin could offer, then ask `resolveSkill`'s own
-  // candidate list where each one would live. That is what makes the sentence
-  // above true rather than aspirational: one encoding of the three layouts,
-  // used by the generator and the resolver alike.
   const candidates = [...listed("skills", null), ...listed("commands", ".md"), plugin];
   const names = [...new Set(candidates)].filter((name) =>
     pluginSkillCandidates(pluginRoot, plugin, name).some(
@@ -552,11 +274,6 @@ export const invocableNamesIn = (pluginRoot, plugin) => {
   return names.sort();
 };
 
-/**
- * Where a plugin's source lives on this machine: the install cache first,
- * because it reaches seven of the nine catalogue plugins and the marketplace
- * checkout reaches one.
- */
 const pluginSourceDir = (plugin, { marketplace, installs }) => {
   for (const [key, entries] of Object.entries(installs)) {
     if (key.split("@")[0] !== plugin) continue;
@@ -567,11 +284,6 @@ const pluginSourceDir = (plugin, { marketplace, installs }) => {
   return existsSync(local) ? { dir: local, source: "marketplace checkout" } : null;
 };
 
-/**
- * Regenerate the manifest. Entries for plugins with no source here are carried
- * over verbatim — that is the external-source case, and dropping them would make
- * a partner's regeneration delete evidence they cannot reproduce.
- */
 export const buildSkillManifest = ({
   marketplace = join(runnerRoot, "..", "coduo-agents-marketplace"),
   installs = readInstalledPlugins(),
@@ -594,12 +306,8 @@ export const buildSkillManifest = ({
   return { manifest: { _generated: "by `afk stack manifest --write` — do not hand-edit", plugins }, unverified };
 };
 
-/** Catalogue names the manifest says cannot exist. Deterministic on every host. */
 export const catalogueGaps = (pluginRoles = loadPluginRoles(), manifest = loadSkillManifest()) => {
   const gaps = [];
-  // Walked directly rather than through `skillNamesIn`: that helper labels a
-  // site `roles.<role>.<field>`, which would name a file these entries are not
-  // in. This one is `plugin-roles.yaml: <plugin>.<role>.<field>`.
   const named = Object.entries(pluginRoles).flatMap(([plugin, entry]) =>
     Object.entries(entry ?? {}).flatMap(([role, binding]) =>
       ["always", "offer"].flatMap((field) =>
@@ -617,26 +325,6 @@ export const catalogueGaps = (pluginRoles = loadPluginRoles(), manifest = loadSk
   return gaps;
 };
 
-/**
- * `afk stack lint` — the committed config, checked against this host. This is
- * the verb that finds the rot nobody sees, and it is the whole hand-off to a
- * second machine: a partner runs it and gets "named, not installed on this
- * host" for exactly the names only the owner has.
- */
-/**
- * Enabled in `.claude/settings.json` and unable to load a single skill here.
- * `pluginSkillDirs` already computes this — an entry with a `reason` and no
- * `root` is one — and until now only a name that happened to reference such a
- * plugin surfaced it. harbour enables `vercel-react` and `vitest`, neither
- * installed on this host, so both contributed nothing and nothing said so.
- *
- * FAIL DIRECTION: reported and non-zero, like a dead name. Both are the same
- * failure — a declaration that looks live and does nothing — and the whole
- * command exists to end the silent half of it. The cost of being wrong is a
- * red lint on a machine that has not installed a plugin yet, which is a true
- * statement about that machine; `lint` is host-dependent by design and the
- * help already says never to put it in `defaultChecks`.
- */
 export const unloadablePlugins = (projectRoot = root) =>
   Object.entries(pluginSkillDirs(projectRoot))
     .filter(([, state]) => !state.root)
@@ -673,9 +361,6 @@ const renderUnloadable = (unloadable) => unloadable.length
 export const renderLint = (report) => {
   const plugins = renderUnloadable(report.unloadable ?? []);
   if (!report.named) {
-    // The plugin half still reports. A repo with no `roles:` block can still
-    // enable a plugin that loads nothing, and exiting non-zero while printing
-    // "nothing to check" is the command contradicting itself.
     return ["No `roles:` block in .afk-setup/config.yaml — no skill names to check.\n"
       + "  Run `afk stack detect` for a proposal.", plugins].filter((line) => line !== null).join("\n");
   }
@@ -694,57 +379,6 @@ export const renderLint = (report) => {
   ].filter((line) => line !== null).join("\n");
 };
 
-/**
- * ## `afk stack suggest` — the wide proposal, and why it needs a model
- *
- * `detect` proposes from ENABLED PLUGINS. `suggest` proposes from INSTALLED
- * SKILLS. Different sources, so both survive: `plugin-roles.yaml` maps a
- * handful of plugins, and the ~150 `SKILL.md` files a lane can actually reach
- * stay invisible to `detect` forever.
- *
- * It exists because re-seeding is forbidden — `roles:` merges field-level or
- * refuses — so on a repo with a hand-written block this is the only sanctioned
- * way to widen an `offer` list. Without it the path to a new skill is somebody
- * remembering it exists.
- *
- * ## Resolve first, score second
- *
- * The hard-won ordering. Jev scores a skill's FIT and says nothing whatever
- * about whether an agent can reach it. Run by hand on 2026-09-21 against
- * Lumina, harbour and atlas-workspace, the design proposed eight
- * `disable-model-invocation: true` names — `fixing-accessibility`,
- * `userinterface-wiki`, `frontend-design`, `stripe-best-practices`,
- * `stripe-recurring-subscriptions`, `review-animations` among them. Every one
- * scored well on fit and reaches a lane as "no such skill". `afk stack lint`
- * caught them afterwards, which is the gate working and the wrong place to
- * catch them: a proposal a human pastes should never contain a name that
- * cannot load. So `suggestCandidates` runs the SAME `resolveSkill` the lint
- * runs, before a single question is written, and only survivors are scored.
- *
- * ## What it will not do
- *
- * - `offer` only. Never `always` — 5 of 116 skills crossed the bucket boundary
- *   when the Choice options were reversed, so the bucket is not stable enough
- *   to put a skill in a lane's context unasked.
- * - Never `notes`. Jev returns probabilities, never text.
- * - Writes nothing. It prints a block; a human pastes it.
- * - No fallback to `detect` when Jev is unreachable. A network blip must not
- *   silently swap a wide proposal for a narrow one — it exits non-zero.
- */
-
-/**
- * The roles a proposal may name: every role the runner has except `supervisor`,
- * which is the one role that keeps `herdr` (`denySkills: []`) and is not a
- * builder anyone widens an `offer` list for.
- *
- * Derived from `ROLES` rather than written out, and the derivation is the
- * guard. FAIL DIRECTION: a hand-written list drifts silently against
- * `roles.mjs`, and a name that no longer matches makes
- * `ROLES[name]?.permissions?.denySkills ?? []` yield `[]` — the deny gate
- * failing OPEN, which is how `herdr` would reach a proposal. So this fails
- * CLOSED instead: an unknown role name throws at load rather than quietly
- * denying nothing.
- */
 export const SUGGEST_ROLES = Object.keys(ROLES).filter((name) => name !== "supervisor");
 
 const ROLE_JOB = {
@@ -756,21 +390,6 @@ const ROLE_JOB = {
   "plan-reviewer": "Reads the tickets before any code exists and judges whether they are coherent and correctly ordered.",
 };
 
-/**
- * Names already decided against, one per line, `#` for a comment.
- *
- * Everything mechanical is filtered before this: bound, unreachable, denied,
- * duplicate, and the three gates. What reaches here resolves, is on-stack and
- * is not redundant — and is still not wanted. That is a JUDGEMENT, and this
- * file is the only place one can be recorded, so without it the same reject is
- * proposed every run and the command trains its reader to skim.
- *
- * Written by whoever trims the proposal, which in this estate is usually an
- * agent rather than a person: the same five names were rejected across three
- * repos in one session and none was recorded. Append the name AND the reason —
- * a bare name is re-litigated, a reason is not. Nothing here writes this file;
- * `suggest` only reads it.
- */
 for (const name of SUGGEST_ROLES) {
   if (!ROLE_JOB[name]) throw new Error(`No ROLE_JOB description for role "${name}" — Jev would be asked about an empty job.`);
 }
@@ -782,8 +401,6 @@ export const loadSuggestIgnore = (projectRoot = root) => {
   try { text = readFileSync(join(projectRoot, IGNORE_FILE), "utf8"); } catch { return new Set(); }
   const lines = text.split("\n").map((line, at) => ({ at: at + 1, raw: line }))
     .filter(({ raw }) => raw.trim() && !raw.trim().startsWith("#"));
-  // A bare name gets re-litigated — the doc says so, and then the next agent
-  // re-derives the reasoning or pastes the skill back. The reason is the entry.
   const bare = lines.filter(({ raw }) => !raw.includes("#"));
   if (bare.length) {
     throw new Error(
@@ -794,15 +411,9 @@ export const loadSuggestIgnore = (projectRoot = root) => {
     );
   }
   const named = lines.map(({ raw }) => raw.replace(/#.*/, "").trim()).filter(Boolean);
-  // Normalised BOTH ways, like `bound`. Writing `pstack:blast-radius` in the
-  // file used to suppress only that spelling — and because the collapse runs
-  // afterwards, the bare `blast-radius` twin was promoted into its place, so
-  // the skill a human had just rejected came back in the very next proposal.
-  // An ignore entry names a SKILL, not one of its two spellings.
   return new Set(named.flatMap((name) => [name, name.split(":").pop()]));
 };
 
-/** Every `<name>` with a `SKILL.md`, across the plugin dirs and the four stores. */
 export const installedSkillNames = (projectRoot = root) => {
   const names = new Set();
   const note = (name) => names.add(name);
@@ -828,26 +439,11 @@ export const installedSkillNames = (projectRoot = root) => {
   return names;
 };
 
-/**
- * The roster Jev is allowed to see: installed, resolvable, model-invocable, not
- * already bound anywhere in this repo's `roles:`, denied to NO role (the union
- * of every role's `denySkills`, so one role's deny is enough), not on the
- * ignore list. Each exclusion is COUNTED and returned, because a
- * candidate silently missing from a proposal is indistinguishable from one the
- * model rejected.
- */
 export const suggestCandidates = (
   projectRoot = root,
   config = loadConfig(projectRoot),
-  // Injectable so a test can hand in a store/plugin name pair without building
-  // a plugin install cache in a tmpdir. Nothing else passes it.
   { installed = installedSkillNames(projectRoot), describe = skillDescription, resolve = resolveSkill } = {},
 ) => {
-  // Normalised on BOTH sides. A repo binding `pstack:blast-radius` already has
-  // that skill, so the bare `blast-radius` in the store is not a candidate —
-  // stripping the prefix off the candidate alone let it through to be scored
-  // and caught by the `marginal` gate, which is a model call standing in for a
-  // string comparison. Measured on Lumina: four names reached Jev this way.
   const bound = new Set(skillNamesIn(config?.roles)
     .flatMap(({ name }) => [name, name.split(":").pop()]));
   const ignored = loadSuggestIgnore(projectRoot);
@@ -873,24 +469,6 @@ export const suggestCandidates = (
   return { candidates: collapsed.candidates, dropped: { ...dropped, duplicate: collapsed.duplicate } };
 };
 
-/**
- * One skill, one candidate. The store and an enabled plugin routinely carry the
- * same skill under `x` and `<plugin>:x` — the store is where the editor edits
- * it and the plugin is how it ships — and scoring both proposes a block that
- * loads it twice, the exact clash `setup-coduo-agents` warns about. Measured on
- * atlas-workspace: `typescript-best-practices` and
- * `principle-separate-before-serializing-shared-state` each came back under two
- * names in one proposal.
- *
- * The qualified name wins. A bare name resolves only through this machine's
- * store, so it is the one that vanishes on a partner's checkout; the plugin
- * form says where the skill comes from and travels.
- *
- * This runs AFTER resolution, never before. An unqualified name backed by the
- * store must not be shadowed by a `<plugin>:<name>` whose plugin this repo does
- * not enable — that would collapse a reachable candidate into an unreachable
- * one and propose nothing where something was available.
- */
 export const collapseDuplicates = (candidates) => {
   const kept = new Map();
   const duplicate = [];
@@ -905,7 +483,6 @@ export const collapseDuplicates = (candidates) => {
   return { candidates: [...kept.values()], duplicate };
 };
 
-/** A skill's own one-line `description:`, which is all Jev is shown of it. */
 export const skillDescription = (name, context) => {
   const paths = name.includes(":")
     ? (() => {
@@ -922,25 +499,12 @@ export const skillDescription = (name, context) => {
   return null;
 };
 
-/**
- * The `state` Jev is asked about, derived — never hand-written per repo. The
- * absent list is the marker vocabulary minus what this repo actually has, and
- * it is the field that does the most work: without it every iOS skill scores
- * well on a Next.js repo, because the question "would this help an
- * implementer" is true in the abstract for almost anything.
- */
 export const suggestState = (projectRoot = root, config = loadConfig(projectRoot)) => {
   const alreadyBound = [...new Set(skillNamesIn(config?.roles).map(({ name }) => name))].sort();
   const report = detect(projectRoot);
   const seen = new Set([...report.stacks, ...report.plugins]);
   const absent = Object.keys(loadStackMarkers()).filter((name) => !seen.has(name));
   const checks = [config?.defaultChecks, config?.baselineChecks].flat().filter(Boolean);
-  // The REAL allowlist, not the phrase "an allowlist". Every role that declares
-  // hosts declares them here, and a skill whose whole job is reading the open
-  // web — `research` is the recurring one — scores differently against three
-  // named hosts than against an abstraction. Derived, so no repo maintains it
-  // twice: this is the same list the runner renders as
-  // `sandbox.network.allowedDomains`.
   const hosts = [...new Set(Object.values(config?.roles ?? {}).flatMap((role) => role?.network ?? []))].sort();
   return {
     repo: `This repository is built with: ${report.stacks.join(", ") || "no stack this runner recognises"}.`,
@@ -948,10 +512,6 @@ export const suggestState = (projectRoot = root, config = loadConfig(projectRoot
       ? `None of these appear anywhere in this repository: ${absent.join(", ")}.`
       : "Every stack this runner recognises appears in this repository.",
     checks_a_lane_runs: checks.length ? checks.join(" ; ") : "no checks are configured",
-    // The `marginal` question quotes this key by name, so it is assembled HERE
-    // with the rest of the state. Appended by the caller it went missing for
-    // anyone calling `suggestState` directly, and Jev was asked to compare a
-    // skill against a field the state did not carry.
     skills_the_agent_already_has: alreadyBound.join(", ") || "none",
     what_an_afk_lane_is:
       "An unattended agent handed one ticket. It edits files in a git worktree, runs the checks above, and writes a report. No human is present at any point.",
@@ -966,21 +526,10 @@ export const suggestState = (projectRoot = root, config = loadConfig(projectRoot
 
 const questionId = (name) => name.replace(/[^a-z0-9]/gi, "_").toLowerCase();
 
-/** The one place an answer key for a role's score is spelled. */
 const roleKey = (role) => `role__${questionId(role)}`;
 
-/**
- * Eight questions per candidate, every one answerable by someone shown only the
- * state and that question. The wide question — "which role should get this?" —
- * is the one Jev is worst at, so it is never asked: code combines the
- * observations below into the verdict.
- */
 export const suggestQuestions = (candidate, index = 0) => {
   const base = { skill_name: candidate.name, what_the_skill_does: candidate.description.slice(0, 600) };
-  // The index, not the name alone, is what makes this injective. `questionId`
-  // folds `:` and `-` to `_`, so `pstack:blast-radius` and a hypothetical
-  // `pstack-blast-radius` produced ONE id and silently traded answers inside a
-  // chunk. Ids never reach the model, so the prefix costs nothing.
   const id = `q${index}_${questionId(candidate.name)}`;
   const questions = {
     [`${id}__offstack`]: { type: "noul", instructions: { ...base, question:
@@ -998,14 +547,8 @@ export const suggestQuestions = (candidate, index = 0) => {
   return questions;
 };
 
-/** Every gate a candidate must clear before any role score is read. */
 export const SUGGEST_THRESHOLDS = { offstack: 0.5, needs_human: 0.5, marginal: 0.5, role: 0.6 };
 
-/**
- * Observations in, `offer` lists out. Deliberately a plain AND over three gates
- * and one per-role score: the thresholds are the policy, they live here in code
- * where they can be read and changed, and no part of the verdict is the model's.
- */
 export const combineSuggestions = (scored, thresholds = SUGGEST_THRESHOLDS) => {
   const roles = Object.fromEntries(SUGGEST_ROLES.map((role) => [role, []]));
   const rejected = [];
@@ -1027,21 +570,6 @@ export const combineSuggestions = (scored, thresholds = SUGGEST_THRESHOLDS) => {
   return { roles, rejected: rejected.sort((a, b) => b.best - a.best) };
 };
 
-/**
- * The one network call. Isolated so every other export above is testable with
- * no key and no socket, and so the failure below has exactly one place to live.
- */
-/**
- * Retried only where retrying is honest. A 429 or a 5xx is the service asking
- * for a moment — the docs say rate limits move without notice and tell callers
- * to honour `retry-after` — and a 24-request run that throws away twenty good
- * answers over one blip helps nobody. Observed live on Lumina: one run exited
- * non-zero mid-sweep and the identical run straight after it succeeded.
- *
- * Everything else still fails on the first answer, and an exhausted retry still
- * exits non-zero. This narrows WHICH failures are transient; it does not soften
- * §18's rule that no Jev means no proposal.
- */
 const RETRYABLE = (status) => status === 429 || status >= 500;
 const ATTEMPTS = 3;
 
@@ -1078,12 +606,6 @@ export const askJev = async (state, questions, { key = process.env.TYPESAFE_API_
   throw last;
 };
 
-/**
- * Chunked by QUESTIONS, not by state: one request carries the state plus every
- * question inside one budget, and repeating the state across requests re-ingests
- * and re-charges it. 12 candidates is 108 questions, comfortably inside the 64k
- * budget for the descriptions this estate has.
- */
 const CHUNK = 12;
 
 export const scoreCandidates = async (state, candidates, options = {}) => {
@@ -1107,13 +629,6 @@ export const scoreCandidates = async (state, candidates, options = {}) => {
   return scored;
 };
 
-/**
- * Refuse to write into a working tree that already has changes under
- * `.afk-setup/`. Not a lock and not a substitute for one: it is the cheapest
- * check that makes the write attributable, which is the thing that failed when
- * two sessions shared a checkout and one session's config edits ended up inside
- * the other's commit.
- */
 export const afkSetupIsDirty = (projectRoot) => {
   const status = run("git status --porcelain -- .afk-setup", { cwd: projectRoot });
   return String(status?.stdout ?? "").trim();
@@ -1128,32 +643,6 @@ export const suggest = async (projectRoot = root, options = {}) => {
   return { ...combineSuggestions(scored), candidates, dropped, state, scored };
 };
 
-/**
- * ## `--write`, and why the merge is TEXTUAL
- *
- * §18 said "writes nothing. Prints candidates for a human to paste." That
- * constraint was never principled here and it cost real work: §16's "neither
- * machine's config is ever written by an agent" was broken the same day by
- * Step 5, which made `setup-coduo-agents` model-invocable with a merge-or-refuse
- * step 8 — so agents already write `roles:`. `suggest` only made them do it by
- * hand, unaudited, and on 2026-09-21 a hand-pasted block in atlas-workspace was
- * lost to another session's branch switch because it sat uncommitted.
- *
- * Parsing and re-emitting the file is not an option. `.afk-setup/config.yaml`
- * in this estate is two hundred lines of comments recording WHY each check and
- * host is there — measurements, incident numbers, rulings — and
- * `parseYamlSubset` → `toYamlSubset` would return a correct file with every one
- * of them gone. So the merge edits the `offer:` line in place and every other
- * byte is untouched.
- *
- * What it will not do, each one a refusal rather than a best effort:
- * - Touch `always`, `notes`, or any key but `offer`.
- * - Remove a name. It is a set union; a name already there is left alone.
- * - Create a role. An absent role is `detect`'s job, not this one.
- * - Write into a dirty `.afk-setup/`. Two agents in one checkout is how the
- *   last edits were lost, and a clean tree is the cheapest thing that makes
- *   the write attributable.
- */
 const OFFER_INLINE = (role) => new RegExp(`(^ {2}${role}:\\n(?: {4}[^\\n]*\\n| *#[^\\n]*\\n)*? {4}offer: \\[)([^\\]]*)(\\])`, "m");
 const OFFER_BLOCK = (role) => new RegExp(`(^ {2}${role}:\\n(?: {4}[^\\n]*\\n| *#[^\\n]*\\n)*? {4}offer:\\n(?: {4}- [^\\n]*\\n)*)`, "m");
 
@@ -1191,15 +680,10 @@ export const mergeOffers = (text, additions) => {
   return { text: merged, applied, refused };
 };
 
-/** A plugin-qualified name carries a colon, which bare YAML reads as a mapping. */
 const quoteIfNeeded = (name) => (name.includes(":") ? `"${name}"` : name);
 
 const CONFIG_PATH = join(".afk-setup", "config.yaml");
 
-/**
- * Merge the proposal into the repo's config and say what to do next. Returns
- * the report; the caller prints it. Refuses loudly rather than half-writing.
- */
 export const writeSuggest = (projectRoot, report) => {
   const dirty = afkSetupIsDirty(projectRoot);
   if (dirty) {
@@ -1276,11 +760,6 @@ export const renderSuggest = (report) => {
   ].filter((line) => line !== null).join("\n");
 };
 
-/**
- * The two rules a `.afk-setup/config.yaml` needs that nothing else states, as
- * comments that survive the paste. Both are about keys this proposal does NOT
- * write — which is the point: this is the moment a human has the file open.
- */
 const CONFIG_RULES = [
   "# Two rules for the keys you write by hand, which nothing else will tell you:",
   "#",
@@ -1345,15 +824,6 @@ export const renderDetect = (report) => [
       + "  block below, or install the plugin at a scope this repo can see."
     : null,
   "\nProposed block for .afk-setup/config.yaml:\n",
-  // These two rules ride INSIDE the block, because the block is pasted and a
-  // prose line above it is not. They are the only part of `coduo-afk` Phase
-  // S.3 that the runner does not already document at the code that implements
-  // it: `teardown`/`finish` and the 21-devices incident are in worktree.mjs's
-  // own comments, and the rest of S.3 is setup procedure rather than runner
-  // mechanics. "singleton" appears nowhere in scripts/, and the
-  // `baselineChecks ?? defaultChecks` reads (fixer.mjs:738, auto.mjs:1296)
-  // carry no explanation of the three-gate semantics — so these two rules are
-  // learnable today only by having been told.
   CONFIG_RULES,
   toYamlSubset(
     report.worktreeSetup
@@ -1365,9 +835,6 @@ export const renderDetect = (report) => [
 if (isMainModule(import.meta.url)) {
   const projectRoot = root;
   const json = process.argv.includes("--json");
-  // `stack` is a verb group: the sub-verb rides in as the first positional, the
-  // same shape `wave` uses. `detect` stays the default so the existing command
-  // is unchanged.
   const verb = process.argv.slice(2).find((arg) => !arg.startsWith("-")) ?? "detect";
   if (verb === "manifest") {
     const { manifest, unverified } = buildSkillManifest();
@@ -1387,13 +854,8 @@ if (isMainModule(import.meta.url)) {
     process.exit(0);
   }
   if (verb === "suggest") {
-    // Top-level await: this file is ESM and this branch only runs as a CLI.
-    // Any failure — no key, a 429, a socket — exits non-zero with the reason
-    // and prints NOTHING else. There is deliberately no `detect` fallback.
     try {
       const write = process.argv.includes("--write");
-      // Checked BEFORE the money is spent. Discovering a dirty tree after
-      // twenty-four requests is a bill for nothing.
       if (write) {
         const dirty = afkSetupIsDirty(projectRoot);
         if (dirty) throw new Error(`.afk-setup/ already has uncommitted changes:\n${dirty.split("\n").map((l) => `  ${l}`).join("\n")}\n  Refusing to write into it. Commit or stash those first.`);
@@ -1419,8 +881,6 @@ if (isMainModule(import.meta.url)) {
   if (verb === "lint") {
     const report = lint(projectRoot);
     console.log(json ? JSON.stringify(report, null, 2) : renderLint(report));
-    // Non-zero on a dead name OR an unloadable plugin: this is a lint, and a
-    // silent pass is what the command exists to end.
     process.exit(report.dead.length || report.unloadable.length ? 1 : 0);
   }
   const report = detect(projectRoot);

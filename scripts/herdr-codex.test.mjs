@@ -27,8 +27,6 @@ test("the Herdr Codex launch carries native model, effort, sandbox and worktree 
     assert.deepEqual(args.slice(0, 7), ["agent", "start", "afk-204-1", "--kind", "codex", "--pane", "w1:p1"]);
     assert.equal(args[args.indexOf("--model") + 1], "gpt-5.6-luna");
     assert.equal(args[args.indexOf("-c") + 1], "model_reasoning_effort=max");
-    // An unattended lane must never stop at Codex's "Update available" prompt:
-    // herdr reads it as blocked during startup and the attempt never runs (#295).
     const config = args.flatMap((arg, i) => (args[i - 1] === "-c" ? [arg] : []));
     assert.ok(config.includes("check_for_update_on_startup=false"), "the update prompt is off");
     assert.equal(args[args.indexOf("--sandbox") + 1], "workspace-write");
@@ -41,10 +39,6 @@ test("the Herdr Codex launch carries native model, effort, sandbox and worktree 
   }
 });
 
-// #292 defect 3: only a message that NAMES a quota or usage limit is
-// exhaustion. A bare 429 is a transient throttle ("rate-limit"), and quoted
-// historical error text is nothing. Both the captured `codex exec --json`
-// streams and interactive pane captures are read.
 for (const [fixture, expected] of [
   ["rate-limit.jsonl", "quota"],
   ["auth-failure.jsonl", "auth"],

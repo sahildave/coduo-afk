@@ -1,26 +1,9 @@
-/* scripts/hub/page.js — the afk hub page runtime (#229). scripts/hub/page.mjs inlines it.
-
-   Copied from visual-explainer's plan renderer, plan/plan.js, at
+/* Copied from visual-explainer's plan renderer, plan/plan.js, at
    https://github.com/owner/visual-explainer commit 9fa6a59 (branch
    feat/send-to-agent): `h`, the toast, queued text-selection comments (the
    selection button and the comment popover), the decision state, the Respond
    modal with its target pills, the verdict shown only while a decision is open,
-   and the response markdown. Changes from the fork, all for the hub:
-   - a comment is anchored on `{run, field}` from the nearest `data-run` and
-     `data-field`, never on DOM text; the selected words travel as `quote`;
-   - the popover can Queue (the fork's Save) or Send now (`POST /comment`);
-   - every POST carries the page's token header, and a 403 says to reload;
-   - a decision is open until one of its options is picked (the hub has no
-     defaults to keep), and comments sent with a response leave the queue;
-   - no Glimpse or clipboard path for the response: the hub page is always
-     served over http (the one clipboard write is a report card's Copy prompt);
-   - the last send's steps also show in `.ve-last`, until the page reloads
-     1.5 s after a send to show what the hub now holds.
-   - a target pill names its state in words (warm 2m, cold 121m, no session),
-     so the dot is never the only cue.
-   - a pre-checked recommendation is not an answer: an ask reads "answered"
-     only once the owner picks or types; an Orchestrator's ask is answered in
-     The owner's words (a textarea), sent to the chief of staff verbatim.
+   and the response markdown.
 
    MIT License
 
@@ -58,17 +41,15 @@
   const token = $('meta[name="afk-hub-token"]').content;
   const KEY = "afk-hub:comments";
   const S = { comments: [], note: "" };
-  try { S.comments = JSON.parse(localStorage.getItem(KEY) || "[]"); } catch { /* storage off: the queue lasts as long as the page */ }
-  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S.comments)); } catch { /* see above */ } };
+  try { S.comments = JSON.parse(localStorage.getItem(KEY) || "[]"); } catch {}
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S.comments)); } catch {} };
 
   const toast = (msg) => { const t = h("div", { class: "ve-toast", role: "status" }, msg); document.body.append(t); setTimeout(() => t.remove(), 1800); };
   const last = $(".ve-last");
 
-  /* HUB: the anchor is run id plus a stable field key, from the markup, not the words */
   const anchorOf = (node) => ({ run: node?.closest("[data-run]")?.dataset.run ?? null, field: node?.closest("[data-field]")?.dataset.field ?? "page" });
   const anchorText = (a) => (a.run ? `${a.run} · ${a.field}` : a.field);
 
-  /* every failure says what did not happen and what to do next; what was typed stays on the page */
   const post = async (path, body) => {
     let r;
     try { r = await fetch(hub + path, { method: "POST", headers: { "content-type": "application/json", "x-afk-hub-token": token }, body: JSON.stringify(body) }); } catch {
@@ -85,7 +66,6 @@
   };
   const fail = (error) => { toast(error.message); last.textContent = error.message; };
 
-  /* target picker: pills styled like the verdict, a dot per session state (warm / cold / none) */
   function targetPicker(name, prefer = null) {
     const pill = (t, i) => h("label", { class: `tgt ${t.state.split(" ")[0]}`, title: t.state }, h("input", { type: "radio", name, value: t.name, checked: i === 0 }), h("span", { class: "dot" }), t.name, h("small", {}, t.state));
     const pills = h("div", { class: "pills" }, ...[{ name: "cos", state: "no session" }].map(pill));
@@ -96,10 +76,6 @@
     return target;
   }
 
-  /* decisions: the needs-you items. Open until an option is picked or, for an
-     Orchestrator's ask (no options, a textarea), words are written. A pre-checked
-     recommendation is a value but not the owner's choice: `chosen` is set only by
-     The owner's own change, and only a chosen ask reads "answered". */
   const asks = $$("fieldset.ask");
   const free = (a) => $("textarea", a);
   const read = (a) => (free(a) ? free(a).value.trim() || null : $("input:checked", a)?.value ?? null);
@@ -108,12 +84,9 @@
   const queued = (a) => a.dataset.queued === "1";
   const question = (a) => $(".ask-q", a).textContent.trim();
   const labelOf = (a) => (free(a) ? read(a) ?? "no answer" : $("input:checked", a)?.closest("label").querySelector(".opt-label").textContent.trim() ?? "no answer");
-  /* an Orchestrator's ask whose answer is already queued, and nothing new written: not part of this response */
   const inResponse = (a) => !(queued(a) && !chosen(a));
-  /* what the response says for an ask the owner has not chosen: an untouched recommendation is not sent as his answer */
   const recNote = (a) => (!free(a) && !todo(a) ? ` (recommended: ${labelOf(a)})` : "");
 
-  /* comments: on any selected words */
   let pop = null, popReturn = null;
   const closePop = () => {
     if (!pop) return;
@@ -171,8 +144,6 @@
   });
   document.addEventListener("pointerdown", (e) => { if (pop && !pop.contains(e.target)) closePop(); }, true);
 
-  /* the response: one markdown block the agent can apply without guessing */
-  /* the Respond modal's own comment box: the keyboard path to a comment, anchored on the page */
   const allComments = () => (S.note.trim() ? [...S.comments, { anchor: { run: null, field: "page" }, quote: "", text: S.note.trim() }] : S.comments);
   function buildResponse(verdict) {
     const L = verdict ? ["# Re: afk hub", "", `Verdict: **${verdict}**`, ""] : ["# Re: afk hub", ""];
@@ -181,7 +152,6 @@
       L.push("## Decisions");
       sent.forEach((a, k) => {
         L.push(`${k + 1}. [ask:${a.dataset.ask}] ${question(a)}${chosen(a) ? "" : "  _(not answered)_"}`);
-        /* an Orchestrator's ask: The owner's words, verbatim, for the chief of staff to relay */
         if (!chosen(a)) L.push(`   → **no answer**${recNote(a)}`);
         else if (free(a)) {
           L.push(`   → the owner's words for ${a.dataset.from}, relay verbatim:`);
@@ -209,10 +179,8 @@
     const pending = asks.filter(inResponse);
     const left = pending.filter((a) => !chosen(a));
     const auto = S.comments.length ? "Request changes" : "Approve";
-    // verdict only while a decision is still unanswered; Send goes to the hub with a picked target
     const open = left.length > 0;
     let verdict = open ? (force || auto) : null;
-    // An answer to an Orchestrator's ask is for the chief of staff to record and relay.
     const target = targetPicker("ve-target", asks.some((a) => free(a) && chosen(a)) ? "cos" : null);
     const md = h("pre", { class: "r-md" });
     const warn = h("p", { class: "r-warn" });
@@ -237,7 +205,6 @@
         const j = await post("/respond", { target: target.value, verdict, markdown: buildResponse(verdict) });
         report(target.value, j);
         S.comments = []; S.note = ""; save(); dialog.close();
-        /* reload so the page shows what the hub now holds (a queued card, an answered ask gone) and a sent answer is never sent twice */
         setTimeout(() => location.reload(), 1500);
       } catch (error) { fail(error); }
     } }, "Send");
@@ -271,14 +238,10 @@
     respond.replaceChildren("Respond", edits ? h("span", { class: "n" }, String(edits)) : "");
     save();
   }
-  /* a screen reader hears the question when it enters the options, not only the legend */
   asks.forEach((a, k) => { const q = $(".ask-q", a); if (q) { q.id ||= `ask-q-${k}`; a.setAttribute("aria-describedby", q.id); } });
-  /* "click" too: a click on the pre-checked recommendation fires no change, and it is the owner choosing it */
   for (const a of asks) for (const kind of ["change", "input", "click"]) a.addEventListener(kind, (e) => { if (kind === "click" && !e.target.matches("input")) return; a.dataset.touched = "1"; refresh(); });
   refresh();
 
-  /* HUB: a morning-report card's Copy prompt; the button sits in a <summary>, so the click must not toggle the card */
-  /* a browser that denies the Clipboard API (an embedded pane, no permission) still copies a selected textarea on the click's gesture */
   const copyByCommand = (text) => {
     const ta = h("textarea", { readonly: true, style: "position:fixed;top:0;left:0;opacity:0" });
     ta.value = text;
@@ -296,7 +259,6 @@
       toast("Prompt copied");
       last.textContent = `Copied the prompt for ${epic}.`;
     } catch {
-      /* the prompt lives only in data-prompt: show it, selected, so it can be copied by hand */
       const shown = b.closest("details")?.querySelector("textarea.prompt-text") ?? h("textarea", { class: "prompt-text", readonly: true, rows: "8", "aria-label": `Prompt for ${epic}` });
       shown.value = b.dataset.prompt;
       if (!shown.isConnected) b.closest("p")?.after(shown);
@@ -305,9 +267,6 @@
     }
   });
 
-  /* HUB (#243): tabs. Overview is the hub page; a run's tab frames its dashboard,
-     loaded on first open. The open tab lives in the URL hash so the minute
-     reload, and a bookmark, come back to it. */
   const tabs = $$('.hub-tabs [role="tab"]');
   const loadedAt = Date.now();
   let current = "overview";
@@ -328,7 +287,6 @@
   };
   const pick = (key, focus) => {
     history.replaceState(null, "", key === "overview" ? location.pathname : `#${encodeURIComponent(key)}`);
-    // Back on an Overview older than its reload interval: fetch a fresh one.
     if (key === "overview" && current !== "overview" && Date.now() - loadedAt > 60_000) { location.reload(); return; }
     show(key, focus);
   };
@@ -343,20 +301,13 @@
   }
   try { show(decodeURIComponent(location.hash.slice(1)) || "overview"); } catch { show("overview"); }
 
-  /* HUB: the page is a snapshot; reload it once a minute while nobody is mid-comment.
-     Not while a run's tab is open: that would restart its dashboard frame. */
-  /* nor while a keyboard user is on the page (a reload drops their focus back to the top), nor over an unsent Respond comment */
   setInterval(() => { if (current === "overview" && !dialog.open && !pop && getSelection().isCollapsed && !asks.some(chosen) && !S.note.trim() && !document.activeElement?.matches(":focus-visible")) location.reload(); }, 60_000);
-  /* A run's dashboard can stop after the page loaded. While its tab is open, check
-     /runs.json each minute; once the run is gone or not answering, reload, and the
-     hash brings back its tab, now showing that state instead of a dead frame. */
   setInterval(async () => {
     const open = tabs.find((t) => t.dataset.tab === current);
-    /* the pinned spending and lanes tabs have no run behind them */
     if (current === "overview" || open.classList.contains("pin") || !$("iframe", document.getElementById(open.getAttribute("aria-controls")))) return;
     try {
       const run = (await (await fetch(`${hub}/runs.json`)).json()).find((r) => r.id === current);
       if (!run || run.status === "not answering") location.reload();
-    } catch { /* the hub itself is down: nothing better to show */ }
+    } catch {}
   }, 60_000);
 })();

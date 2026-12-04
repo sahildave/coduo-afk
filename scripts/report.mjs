@@ -1,8 +1,3 @@
-// scripts/report.mjs — a lane agent's explicit progress/completion signal.
-// Writes .afk-report.json in the current directory (the lane's worktree).
-// The herdr runtime polls this file; its mtime doubles as the freshness
-// signal, replacing stream.jsonl for stall detection.
-// Usage: node report.mjs --status working|done|failed [--phase <p>] [--reason <r>]
 import { spawnSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -27,8 +22,6 @@ if (flag('total')) report.total = Number(flag('total'));
 if (flag('reason')) report.reason = flag('reason');
 writeFileSync(resolve(process.cwd(), '.afk-report.json'), `${JSON.stringify(report, null, 2)}\n`);
 
-// Inside a herdr pane, mirror the phase into the sidebar as the pane title
-// (display-only; AFK reads the file above, never this).
 if (process.env.HERDR_PANE_ID) {
   const title = status === 'done' ? 'done · awaiting integration'
     : status === 'failed' ? 'failed'

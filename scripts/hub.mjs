@@ -1,26 +1,4 @@
 #!/usr/bin/env node
-// scripts/hub.mjs — `afk hub`, the one page per machine (#229).
-//
-//   afk hub [--port=<n>]           serve the hub on 127.0.0.1 (default 4099)
-//   afk hub install [--port=<n>]   install the launchd agent that keeps it up
-//   afk hub uninstall              unload and remove that agent
-//   afk hub queue <target>         print what was queued for a session
-//   afk hub ack <target> <id>...   mark those items read
-//   afk hub snapshot --out <file>  write one hub snapshot (scripts/hub/snapshot.mjs);
-//                                  prints its doc_id
-//   afk hub artifact --out <file>  write the hub artifact page source
-//   afk hub artifact --url <url>   save the published hub artifact's URL
-//   afk hub threads --in <threads.json> [--snapshot <file>]
-//                                  one action per comment thread (scripts/hub/threads.mjs)
-//
-// A new small entry point beside the dashboard server, not a refactor of it:
-// it lists every run (scripts/hub/runs.mjs), links each run's own dashboard,
-// reads the store, and stores-then-relays the owner's comments
-// (scripts/hub/send.mjs). It never writes `.afk/`.
-//
-// A session reads its queue when it starts (`afk hub queue <its name>`) and
-// acknowledges each item once it has acted on it. Reading is not
-// acknowledging, so a session that dies mid-read loses nothing.
 import { readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -37,7 +15,6 @@ import { routeThreads } from "./hub/threads.mjs";
 
 const say = (...lines) => console.log(lines.join("\n"));
 
-// Flags that take a value as `--name value` as well as `--name=value`.
 const VALUE_FLAGS = new Set(["out", "url", "in", "snapshot"]);
 
 const parse = (argv) => {
@@ -93,8 +70,6 @@ const printQueue = (target, env) => {
 
 const fileFlag = (flags, name) => (typeof flags[name] === "string" && flags[name].trim() ? flags[name] : null);
 
-// The document goes to the file and its doc_id alone to stdout, so the chief
-// of staff can pass both to `ArtifactData set`; anything else is stderr.
 const snapshot = async (flags, env) => {
   const out = fileFlag(flags, "out");
   if (!out) { say("HUB: usage: afk hub snapshot --out <file>"); return 1; }

@@ -1,13 +1,3 @@
-// scripts/stack-lint.test.mjs — `afk stack lint`, and the name resolution
-// `afk stack detect` now runs over its own proposal.
-//
-// The property worth defending: a skill name that cannot load on this host is
-// REPORTED, and the report says which half failed. Five checkouts in this
-// estate hand agents eleven dead name-sites today, and nothing said so — the
-// config is committed, hand-edited, and had never been checked against a disk.
-//
-// These tests move HOME, because the resolver reads the user's settings and the
-// `~/.agents/skills` store. `os.homedir()` follows $HOME on POSIX.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -17,7 +7,6 @@ import { join } from "node:path";
 
 const load = async () => await import(`./stack.mjs?${Math.random()}`);
 
-/** A host: a HOME with user settings, a plugin cache, and a skill store. */
 const host = ({ userPlugins = {}, plugins = {}, store = [] } = {}) => {
   const home = mkdtempSync(join(tmpdir(), "afk-lint-home-"));
   mkdirSync(join(home, ".claude"), { recursive: true });
@@ -25,15 +14,12 @@ const host = ({ userPlugins = {}, plugins = {}, store = [] } = {}) => {
     JSON.stringify({ enabledPlugins: userPlugins }));
   const installed = { version: 2, plugins: {} };
   for (const [key, spec] of Object.entries(plugins)) {
-    // The version segment is deliberate: reading the plugin name off the cache
-    // path gets "0.1.0", which is the mistake `installPath` exists to prevent.
     const installPath = join(home, ".claude", "plugins", "cache", key.split("@")[1], key.split("@")[0], "0.1.0");
     mkdirSync(installPath, { recursive: true });
     for (const skill of spec.skills ?? []) {
       mkdirSync(join(installPath, "skills", skill), { recursive: true });
       writeFileSync(join(installPath, "skills", skill, "SKILL.md"), "---\nname: x\n---\n");
     }
-    // The other two layouts a real plugin uses.
     for (const command of spec.commands ?? []) {
       mkdirSync(join(installPath, "commands"), { recursive: true });
       writeFileSync(join(installPath, "commands", `${command}.md`), "# command\n");
@@ -50,7 +36,6 @@ const host = ({ userPlugins = {}, plugins = {}, store = [] } = {}) => {
   return home;
 };
 
-/** A repo: its own enabled plugins, and a committed `roles:` block. */
 const repo = ({ plugins = {}, roles = null } = {}) => {
   const dir = mkdtempSync(join(tmpdir(), "afk-lint-repo-"));
   mkdirSync(join(dir, ".claude"), { recursive: true });
@@ -60,7 +45,6 @@ const repo = ({ plugins = {}, roles = null } = {}) => {
   return dir;
 };
 
-/** Run `fn` with HOME pointed at a fixture host, then put HOME back. */
 const withHome = async (home, fn) => {
   const previous = process.env.HOME;
   process.env.HOME = home;
@@ -70,9 +54,6 @@ const withHome = async (home, fn) => {
 const clean = (...dirs) => { for (const dir of dirs) rmSync(dir, { recursive: true, force: true }); };
 
 test("a plugin installed project-scoped to ANOTHER repo cannot load here", async () => {
-  // The real case: `vercel@claude-plugins-official` is installed scope:project
-  // against atlas-workspace, and four other repos name `vercel:*` skills.
-  // "Is it installed" says yes on this host and is the wrong question.
   const elsewhere = mkdtempSync(join(tmpdir(), "afk-lint-other-"));
   const home = host({
     plugins: { "vercel@official": { scope: "project", projectPath: elsewhere, skills: ["nextjs"] } },
@@ -104,10 +85,6 @@ test("the same plugin installed for THIS repo resolves", async () => {
 });
 
 test("an enabled, installed plugin that ships no such skill is reported as that", async () => {
-  // coduo-billing-infra names `stripe:explain-error`. The stripe plugin is
-  // enabled there and installed user-scope — it simply has no skill by that
-  // name. "Plugin missing" and "skill missing" need different fixes, so the
-  // reason has to say which.
   const home = host({
     plugins: { "stripe@official": { scope: "user", skills: ["stripe-pay"] } },
   });
@@ -124,8 +101,6 @@ test("an enabled, installed plugin that ships no such skill is reported as that"
 });
 
 test("a plugin enabled only at user scope resolves — reading the repo alone would false-alarm", async () => {
-  // `superwall@coduo-agents` is true in ~/.claude/settings.json and absent from
-  // every repo's. A repo-only reading calls its skills dead.
   const home = host({
     userPlugins: { "superwall@coduo-agents": true },
     plugins: { "superwall@coduo-agents": { scope: "user", skills: ["superwall"] } },
@@ -136,7 +111,6 @@ test("a plugin enabled only at user scope resolves — reading the repo alone wo
 });
 
 test("a repo switching a user-enabled plugin off makes its skills dead there", async () => {
-  // The repo wins on a key both scopes name — Claude Code's own precedence.
   const home = host({
     userPlugins: { "vercel@official": true },
     plugins: { "vercel@official": { scope: "user", skills: ["nextjs"] } },
@@ -154,7 +128,6 @@ test("a repo switching a user-enabled plugin off makes its skills dead there", a
 });
 
 test("an unqualified name resolves from the local store, and an unknown one does not", async () => {
-  // harbour names a bare `vitest`. There is no such skill anywhere on this host.
   const home = host({ store: ["coduo-implement"] });
   const dir = repo({
     roles: "roles:\n  implementer:\n    always: [coduo-implement]\n    offer: [vitest]\n",
@@ -182,7 +155,6 @@ test("one dead name in two roles is reported once, naming both sites", async () 
 });
 
 test("a config with no roles block says so rather than passing clean", async () => {
-  // Four checkouts are in this state. "0 dead names" would read as healthy.
   const home = host();
   const dir = repo();
   await withHome(home, (stack) => {
@@ -194,8 +166,6 @@ test("a config with no roles block says so rather than passing clean", async () 
 });
 
 test("detect checks the names in its own proposal", async () => {
-  // The proposal is about to be pasted into a committed file. The catalogue it
-  // comes from has shipped a name nothing can load before.
   const home = host();
   const dir = repo();
   await withHome(home, (stack) => {
@@ -210,9 +180,6 @@ test("detect checks the names in its own proposal", async () => {
 });
 
 test("a plugin enabled here but installed nowhere says so, not \"wrong scope\"", async () => {
-  // voice-studio-website enables `react-doctor@coduo-agents`; nothing on this
-  // host has ever installed it. "Install it" and "install it somewhere this
-  // repo can see" are different fixes, so the reason has to tell them apart.
   const home = host();
   const dir = repo({
     plugins: { "react-doctor@coduo-agents": true },
@@ -227,10 +194,6 @@ test("a plugin enabled here but installed nowhere says so, not \"wrong scope\"",
 });
 
 test("a plugin whose skill is a command resolves — `codex:rescue` loads in a real session", async () => {
-  // Reproduced against the real cache before this was written: `codex` ships
-  // skills/{codex-cli-runtime,...} AND commands/rescue.md, and both halves are
-  // invocable. Knowing only the skills/ layout calls a working name dead, and a
-  // false dead is the damaging direction — it makes a human delete a live entry.
   const home = host({
     userPlugins: { "codex@openai-codex": true },
     plugins: { "codex@openai-codex": { scope: "user", skills: ["codex-cli-runtime"], commands: ["rescue"] } },
@@ -241,8 +204,6 @@ test("a plugin whose skill is a command resolves — `codex:rescue` loads in a r
 });
 
 test("a single-skill plugin with a ROOT SKILL.md and no skills/ dir resolves", async () => {
-  // `claude-reflect` is exactly this shape: a root SKILL.md, a commands/ dir,
-  // and no skills/ directory at all. It is healthy, not broken.
   const home = host({
     userPlugins: { "claude-reflect@mkt": true },
     plugins: { "claude-reflect@mkt": { scope: "user", rootSkill: true, commands: ["reflect"] } },
@@ -255,8 +216,6 @@ test("a single-skill plugin with a ROOT SKILL.md and no skills/ dir resolves", a
 });
 
 test("the root SKILL.md only answers to the plugin's OWN name", async () => {
-  // Otherwise every name under a single-skill plugin resolves, and the branch
-  // that was meant to stop false deads starts hiding real ones.
   const home = host({
     userPlugins: { "claude-reflect@mkt": true },
     plugins: { "claude-reflect@mkt": { scope: "user", rootSkill: true } },
@@ -271,8 +230,6 @@ test("the root SKILL.md only answers to the plugin's OWN name", async () => {
 });
 
 test("settings.local.json is the third enablement scope, and it wins", async () => {
-  // coduo-swiftui-factory and quillnote each switch `pstack` off there and
-  // nowhere else. A resolver reading two scopes reports it enabled.
   const home = host({
     userPlugins: { "pstack@coduo-agents": true },
     plugins: { "pstack@coduo-agents": { scope: "user", skills: ["blast-radius"] } },
@@ -289,8 +246,6 @@ test("settings.local.json is the third enablement scope, and it wins", async () 
 });
 
 test("a store directory with no SKILL.md in it is not a skill", async () => {
-  // A half-deleted or half-synced store entry. Weakening this check to "the
-  // directory exists" passed all ten of the first tests written here.
   const home = host();
   mkdirSync(join(home, ".agents", "skills", "hollow"), { recursive: true });
   const dir = repo({ roles: "roles:\n  implementer:\n    offer: [hollow]\n" });
@@ -298,13 +253,6 @@ test("a store directory with no SKILL.md in it is not a skill", async () => {
     assert.deepEqual(stack.lint(dir).dead.map((d) => d.name), ["hollow"]));
   clean(home, dir);
 });
-
-// --- The CLI layer -----------------------------------------------------------
-//
-// Everything above tests the module. None of it touches the verb split, the
-// `--json` branch or the exit code: inverting `process.exit(dead ? 1 : 0)` left
-// all fifteen green. A lint whose exit code is backwards reports success on
-// every broken repo and failure on every healthy one, and nothing would say so.
 
 test("`lint` exits non-zero on a dead name and zero on a clean one", async () => {
   const home = host({ store: ["coduo-implement"] });
@@ -327,7 +275,6 @@ test("the verb is the first positional, and `detect` is still the default", asyn
   assert.match(run("detect").stdout, /Proposed block for/);
   assert.match(run().stdout, /Proposed block for/, "no verb means detect, as before");
   assert.match(run("lint").stdout, /no skill names to check/);
-  // A flag before the verb must not be read as the verb.
   assert.match(run("--json", "lint").stdout, /"dead"/);
   clean(home, dir);
 });
@@ -346,11 +293,6 @@ test("--json prints parseable output for both verbs, and lint still exits non-ze
 });
 
 test("a name that exists but is user-invocable only is dead, not alive", async () => {
-  // `codex` ships eight commands; six carry `disable-model-invocation: true`
-  // and are absent from a real session's skill list. Accepting commands/ in
-  // 3b88a86 made all eight resolve, so `codex:cancel` and `codex:transfer` —
-  // the names most likely to be miscopied into an offer list — read alive.
-  // Existence was the wrong test.
   const home = host({
     userPlugins: { "codex@openai-codex": true },
     plugins: { "codex@openai-codex": { scope: "user", commands: ["rescue"] } },
@@ -370,11 +312,6 @@ test("a name that exists but is user-invocable only is dead, not alive", async (
 });
 
 test("the flag is read from the frontmatter block, not from anywhere in the file", async () => {
-  // A skill that DOCUMENTS the flag must not be mistaken for one that sets it.
-  // Two shapes, and only the second pins the frontmatter parsing: an inline
-  // mention is already excluded by the line-anchored match, but a fenced block
-  // near the top puts the flag on a line of its own. A skill about authoring
-  // skills is exactly where that happens.
   const home = host({ store: [] });
   const write = (name, body) => {
     mkdirSync(join(home, ".agents", "skills", name), { recursive: true });
@@ -392,12 +329,6 @@ test("the flag is read from the frontmatter block, not from anywhere in the file
 });
 
 test("a plugin the repo declares but a later scope refuses is not PROPOSED either", async () => {
-  // Two readings of "enabled" used to meet in one report and disagree.
-  // coduo-swiftui-factory and quillnote each declare `pstack` in their committed
-  // settings and switch it off in `settings.local.json`; detect proposed six
-  // `pstack:*` skills and flagged all six dead, four lines apart in the same
-  // output. A proposal that contradicts its own warning teaches the reader to
-  // ignore one of them.
   const home = host({
     plugins: { "pstack@coduo-agents": { scope: "user", skills: ["blast-radius"] } },
   });
@@ -414,8 +345,6 @@ test("a plugin the repo declares but a later scope refuses is not PROPOSED eithe
 });
 
 test("a plugin the repo declares and nothing refuses is still proposed from", async () => {
-  // The intersection must not become "propose nothing": the ordinary case is a
-  // repo declaring a plugin that no later scope touches.
   const home = host({
     plugins: { "pstack@coduo-agents": { scope: "user", skills: ["blast-radius"] } },
   });
@@ -425,9 +354,6 @@ test("a plugin the repo declares and nothing refuses is still proposed from", as
 });
 
 test("a plugin enabled ONLY at user scope stays out of a repo's proposal", async () => {
-  // The other half, and the reason `detect` does not simply use the three-scope
-  // merge: `superwall` is on at user scope for every repo on this machine. It is
-  // not any of their declarations, and proposing it everywhere is noise.
   const home = host({
     userPlugins: { "superwall@coduo-agents": true },
     plugins: { "superwall@coduo-agents": { scope: "user", skills: ["superwall"] } },

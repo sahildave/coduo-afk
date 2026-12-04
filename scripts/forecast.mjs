@@ -1,30 +1,10 @@
-// scripts/forecast.mjs — the stop forecast (epic #190, #191).
-//
-// Every place a run will wait for a human, what waits behind it, and the answer
-// the epic recorded for it. `afk validate` and `afk epic` print it; the launch
-// row in docs/measure carries it (scripts/measure.mjs).
-//
-// Pure: no model, no network, no file. Input is the parsed `afk:` spec (or a
-// DAG, which the measurement module holds) and the project's AFK config.
-//
-// The gate computation — which tasks are gated, and which tasks wait behind
-// each — lives here and only here. scripts/measure.mjs imports it for the
-// launch row's `humanGates`, so the forecast and the row cannot disagree about
-// what a gate blocks.
-//
-// An answer changes no scheduling. `park` and `delegate` both still park; this
-// module records what the human decided, it never releases a gate.
-
 export const LAUNCH_STATUSES = ["pre-launch", "launched"];
 export const STOP_ANSWERS = ["park", "last", "delegate: <condition>"];
 export const MIN_DELEGATE_CONDITION = 10;
 
-/** `before`, `after` or null. Reads a DAG task (`humanGated`/`gateAfter`) or a spec task (`gate`). */
 export const gateOf = (task) =>
   task?.gate ?? (task?.humanGated ? "before" : task?.gateAfter ? "after" : null);
 
-// One task list for both inputs: the spec's `tasks:` mapping (`depends_on`,
-// `gate`) and a DAG's `tasks` array (`dependsOn`, `humanGated`/`gateAfter`).
 const tasksOf = (source) =>
   Array.isArray(source?.tasks)
     ? source.tasks.map((task) => ({
@@ -38,7 +18,6 @@ const tasksOf = (source) =>
         gate: gateOf(task),
       }));
 
-/** Every task that depends, directly or not, on `id`. */
 export const dependentsOf = (tasks, id) => {
   const found = new Set();
   const visit = (parent) => {
@@ -53,13 +32,6 @@ export const dependentsOf = (tasks, id) => {
   return [...found];
 };
 
-/**
- * The declared gates and what each one blocks. `gate: before` holds the task
- * itself and everything behind it; `gate: after` lets the task run and holds
- * what depends on it, and the close.
- * @param {{tasks: object[]|object}} source a DAG or a parsed `afk:` spec
- * @returns {{taskId: string, gate: "before"|"after", blocked: string[]}[]}
- */
 export const declaredGates = (source) => {
   const tasks = tasksOf(source);
   return tasks.filter((task) => task.gate).map((task) => ({
@@ -69,11 +41,6 @@ export const declaredGates = (source) => {
   }));
 };
 
-/**
- * One `stops:` value, parsed. Null for anything that is not a valid answer;
- * `validateStops` says why.
- * @returns {{kind: "park"}|{kind: "last"}|{kind: "delegate", condition: string}|null}
- */
 export const parseStopAnswer = (value) => {
   if (typeof value !== "string") return null;
   const text = value.trim();
@@ -85,12 +52,6 @@ export const parseStopAnswer = (value) => {
   return null;
 };
 
-/**
- * The project's launch status, read off the loaded config object. A missing
- * key is treated as `launched`, and says so: the safe reading of an unknown
- * audience is that there is one.
- * @returns {{value: string, declared: boolean}}
- */
 export const launchStatusOf = (config) => {
   const value = config?.launchStatus;
   return value === undefined || value === null
@@ -98,11 +59,6 @@ export const launchStatusOf = (config) => {
     : { value: String(value), declared: true };
 };
 
-/**
- * The `stops:` rules that need the graph. Errors refuse the epic; the one
- * warning does not, because the plan reviewer may raise a stop later.
- * @returns {{errors: object[], warnings: object[]}} entries shaped like validateEpicSpec's
- */
 export const validateStops = (spec) => {
   const errors = [];
   const warnings = [];
@@ -167,11 +123,6 @@ const NOTE = {
   needs_human: (id, evidence) => `needs a human: "${evidence}"`,
 };
 
-/**
- * The stop forecast.
- * @param {{spec: object, config: object|null}} input `spec` is the parsed
- *   `afk:` block or a DAG; answers come from its `stops:` key when it has one
- */
 export const buildForecast = ({ spec, config = null }) => {
   const total = tasksOf(spec).length;
   const answers = spec?.stops && typeof spec.stops === "object" ? spec.stops : {};
@@ -195,13 +146,6 @@ export const buildForecast = ({ spec, config = null }) => {
   };
 };
 
-/**
- * The forecast with the plan reviewer's `needs_human` findings added as stops.
- * Each holds its task and every transitive dependant, and takes its answer from
- * `stops:` like a gate. One stop per task: `stops:` answers per task.
- * @param {object} forecast from `buildForecast`
- * @param {{spec: object, findings: object[]}} input the kept review findings
- */
 export const withReviewStops = (forecast, { spec, findings = [] }) => {
   const tasks = tasksOf(spec);
   const answers = spec?.stops && typeof spec.stops === "object" ? spec.stops : {};
@@ -222,10 +166,6 @@ export const withReviewStops = (forecast, { spec, findings = [] }) => {
       answer: Object.hasOwn(answers, task) ? parseStopAnswer(answers[task]) : null,
     });
   }
-  // `validateStops` checks `last` against declared gates only; it runs before
-  // the review raises these. The same rule, here: `last` cannot hold while a
-  // task with no stop of its own waits behind it. Fails closed: the stop is
-  // left unanswered, so `--unattended` refuses.
   for (const stop of added) {
     if (stop.answer?.kind !== "last") continue;
     const ungated = stop.blocks.filter((id) => !taken.has(id));
@@ -254,11 +194,8 @@ const renderAnswer = (answer) => {
   return answer.kind;
 };
 
-// `needs_human` is raised by the plan reviewer (scripts/plan-review.mjs), not
-// declared: a child issue asks for a human decision, approval or secret mid-run.
 const STOP_LABEL = { gate_before: "gate: before", gate_after: "gate: after", needs_human: "needs_human" };
 
-/** One forecast line. */
 export const renderStop = (stop, total) => {
   const parks = stop.blocks.length
     ? ` Parks ${stop.blocks.length} of ${total} tasks (${stop.blocks.map((id) => `#${id}`).join(", ")}).`
@@ -266,7 +203,6 @@ export const renderStop = (stop, total) => {
   return `  #${stop.task} ${STOP_LABEL[stop.kind]}.${parks} ${capitalise(stop.note)}. Answer: ${renderAnswer(stop.answer)}.`;
 };
 
-/** The forecast's totals line. */
 export const renderParked = (forecast) => {
   const { parked } = forecast;
   return `  ${parked.tasks} of ${parked.total} tasks (${Math.round(parked.share * 100)}%) cannot start until a human acts. ${
@@ -274,11 +210,6 @@ export const renderParked = (forecast) => {
   }`;
 };
 
-/**
- * The validate report's "Stop forecast" section, ending with the UNATTENDED
- * line unless `unattended` is set — then the caller prints the verdict itself.
- * @returns {string[]}
- */
 export const renderForecast = (forecast, { epicId, unattended = false } = {}) => {
   const lines = [];
   const { launchStatus, stops, parked } = forecast;
@@ -297,24 +228,10 @@ export const renderForecast = (forecast, { epicId, unattended = false } = {}) =>
   return lines;
 };
 
-/**
- * The `--unattended` decision. Ready only when the deterministic tier passed,
- * the plan review passed and every stop has an answer.
- *
- * Fails closed: anything it cannot confirm (no report, no review, an unanswered
- * stop, an expired Infisical session) refuses. A false "ready" leaves a run waiting on a human nobody warned.
- * @returns {{ok: boolean, line: string, reason: string|null}}
- */
 export const unattendedVerdict = ({ report, review, nothing = "Nothing was created.", infisical = null, reviewAtLaunch = false }) => {
   const refuse = (reason) => ({ ok: false, reason, line: `UNATTENDED: refused: ${reason}. ${nothing}` });
   if (!report?.ok || !report.forecast) return refuse("validation failed");
-  // (#210) The Infisical login line from `infisicalBlocker`, beside the agent
-  // login the plan review just exercised: a run nobody watches must not reach
-  // a gate whose `infisical run` has no session.
   if (infisical) return refuse(infisical.replace(/\.$/, ""));
-  // `reviewAtLaunch`: this is `afk validate`, and `afk epic` reviews before it
-  // creates anything and refuses there, so the gate still fails closed. A stop
-  // only the review can raise shows up at launch, not here.
   if (!review && !reviewAtLaunch) return refuse("the plan review did not run");
   if (review && !review.ok) return refuse(`the plan review refused (${String(review.message ?? "").replace(/\.$/, "")})`);
   const open = report.forecast.stops.filter((stop) => !stop.answer);

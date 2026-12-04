@@ -1,4 +1,3 @@
-// The bounded fixer: what it is asked to fix, and what its silence means.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -42,9 +41,6 @@ test('the work list is must-fix, then blocker/major findings, then unmet criteri
 });
 
 test('minor findings and unknown criteria are not this pass\'s work', () => {
-  // `minor` on an already-merged, already-reviewed branch is tidying nobody
-  // asked for. `unknown` is a gap in the REVIEW — there is nothing to fix, and
-  // an agent guessing what "fixed" meant is worse than a human reading it.
   assert.deepEqual(fixerItems(review({
     findings: [{ axis: 'spec', severity: 'minor', title: 'nit' }],
     criteria: [{ id: '1', text: 'x', verdict: 'unknown' }],
@@ -160,7 +156,6 @@ test('a deferral that means "nothing to do" is not counted as human work', () =>
   const md = renderFixerMarkdown(report);
   assert.match(md, /Not fixed — 1 left for you/);
   assert.match(md, /needs a product decision/);
-  // The no-ops are still reported, just not counted.
   assert.match(md, /2 needed no change/);
   assert.match(md, /already met on the branch/);
 });
@@ -192,14 +187,6 @@ test('a clean review renders as "nothing to fix", not as a failed pass', () => {
   assert.equal(renderFixerMarkdown(null), '## Closeout fixes\n\n_No fix pass ran._');
 });
 
-// ---------------------------------------------------------------------------
-// Dedup must not lose the title the closeout ticks back off
-// ---------------------------------------------------------------------------
-//
-// scripts/verifier.mjs renders `report.mustFix` VERBATIM as `- [ ] <line>`, and
-// scripts/auto.mjs matches the fixed items back against those lines. A merge
-// that replaced the must-fix title with a finding's silently stopped the tick.
-
 test('a merged item keeps the must-fix title and carries the others as aliases', () => {
   const target = 'scripts/roles.mjs:479';
   const mustFix = `${target} — roleFor mutates the shared config object`;
@@ -212,7 +199,6 @@ test('a merged item keeps the must-fix title and carries the others as aliases',
   }));
   assert.equal(item.title, mustFix, 'the must-fix line is the only title guaranteed to be rendered');
   assert.deepEqual(item.aliases, ['roleFor mutates the shared config object']);
-  // The richest DETAIL is what the fixer agent acts on, and it still survives.
   assert.equal(item.detail, 'the role object is shared');
 });
 
@@ -223,7 +209,6 @@ test('aliases reach report.fixed so the closeout can match on any of them', () =
   }));
   const out = normalizeFixerReport({ fixed: [{ id: 'F1', detail: 'done', files: [] }] }, items);
   assert.deepEqual(out.fixed[0].aliases, ['drop the mutation']);
-  // An item that was never merged carries no aliases at all.
   const plain = normalizeFixerReport(
     { fixed: [{ id: 'F1', detail: 'done' }] },
     fixerItems(review({ mustFix: ['one'] })),
@@ -232,17 +217,13 @@ test('aliases reach report.fixed so the closeout can match on any of them', () =
 });
 
 test('the same words at two different file:line targets are two defects', () => {
-  // `textKey` strips every path, so these key identically. Merging them loses
-  // the second `- [ ]` line, which can then never tick.
   const items = fixerItems(review({
     mustFix: ['a.ts:1 — narrow the deny list', 'b.ts:9 — narrow the deny list'],
   }));
   assert.deepEqual(items.map((i) => i.title), [
     'a.ts:1 — narrow the deny list', 'b.ts:9 — narrow the deny list',
   ]);
-  // Same words with no target on either side still merge.
   assert.equal(fixerItems(review({ mustFix: ['narrow the deny list', 'narrow the deny list'] })).length, 1);
-  // A bare file and a file:line in the same file are still one defect.
   assert.equal(fixerItems(review({
     mustFix: ['scripts/roles.mjs:479 — roleFor mutates'],
     findings: [{ axis: 'spec', severity: 'major', title: 'roleFor mutates', file: 'scripts/roles.mjs' }],
@@ -263,8 +244,6 @@ test('the one-line outcome accounts for all three numbers', () => {
   assert.match(line, /2 needed no change/, 'the skimmed log line must sum to the total');
 });
 
-// --- duplicateOf: the fixer declaring one defect reported twice -------------
-
 const dupeReport = (deferred) => {
   const items = fixerItems(review({ mustFix: ['one', 'two', 'three'] }));
   const out = normalizeFixerReport({ deferred }, items);
@@ -281,8 +260,6 @@ test('a declared duplicate is reported but not counted as human work', () => {
   assert.match(renderFixerOutcome(report), /2 left for you/);
   assert.match(renderFixerOutcome(report), /1 restating another item/);
   const md = renderFixerMarkdown(report);
-  // Listed, not hidden — otherwise the count is lower than the list for no
-  // visible reason.
   assert.match(md, /1 restating another item/);
   assert.match(md, /\*\*three\*\* — restates F1 — Same evidence as F1/);
 });
@@ -313,7 +290,6 @@ test('a duplicateOf cycle leaves exactly one survivor, the lowest id', () => {
     { id: 'F3', reason: 'c' },
   ]);
   assert.deepEqual(needsHuman(report).map((d) => d.id), ['F1', 'F3']);
-  // and a longer ring, still one survivor
   const ring = dupeReport([
     { id: 'F1', reason: 'a', duplicateOf: 'F2' },
     { id: 'F2', reason: 'b', duplicateOf: 'F3' },
@@ -353,10 +329,6 @@ test('duplicateOf survives normalization from the model\'s block', () => {
   assert.equal(out.deferred[1].duplicateOf, 'F1');
 });
 
-// --- duplicateOf on the FIXED path -----------------------------------------
-// Epic 56 fixed both restatements, so there was no slot to declare them in and
-// "fixed 5 of 5" counted two defects as five.
-
 const fixedReport = (fixed) => {
   const items = fixerItems(review({ mustFix: ['one', 'two', 'three'] }));
   const out = normalizeFixerReport({ fixed }, items);
@@ -374,8 +346,6 @@ test('a fixed item declared a restatement is listed but counted once', () => {
   assert.match(line, /1 restating another item/);
   const md = renderFixerMarkdown(report);
   assert.match(md, /\*\*Fixed 2 of 3\.\*\*/);
-  // Listed, not hidden: all three items still appear, and the restatement says
-  // what it restates.
   for (const title of ['one', 'two', 'three']) assert.match(md, new RegExp(`\\*\\*${title}\\*\\*`));
   assert.match(md, /\*\*three\*\* — restates F1 — same README change as F1/);
 });
@@ -416,7 +386,6 @@ test('restatements on both paths are one number, and the arithmetic still sums',
     deferred: [{ id: 'F3', reason: 'needs a human' }, { id: 'F4', reason: 'same as F3', duplicateOf: 'F3' }],
   }, items);
   const report = { ...out, status: 'ok', items, problems: [] };
-  // 1 fixed + 1 open + 2 restating = 4 items.
   assert.match(renderFixerOutcome(report), /fixed 1 of 4 closeout item\(s\); 1 left for you \(2 restating another item\)/);
 });
 
@@ -428,10 +397,6 @@ test('duplicateOf survives normalization on the fixed path too', () => {
   assert.equal(out.fixed[0].duplicateOf, undefined);
   assert.equal(out.fixed[1].duplicateOf, 'F1');
 });
-
-// --- findings the pass never queued ----------------------------------------
-// Epic 56's verifier reported 6 minors. They cannot reach `deferred`, so the
-// run said "0 left for you" with six findings outstanding.
 
 test('minor findings are counted as never queued, not silently dropped', () => {
   const r = review({
@@ -471,12 +436,6 @@ test('a report with no notQueued renders exactly as before', () => {
 });
 
 test('the state record and the log line count the same report the same way', () => {
-  // Epic #389's "four surfaces, four numbers". `renderFixerOutcome` and the
-  // closeout markdown were repaired to use the partitions; `close.fixer` in
-  // auto.mjs was not, so state.json — the surface a later tool reads — carried
-  // `{fixed: 6, deferred: 4}` for the report the log line describes as "fixed 4
-  // of 10; 2 left for you (1 needed no change, 3 restating another item); 3
-  // minor finding(s) never queued", and omitted notQueued entirely.
   const report = {
     status: 'ok',
     ranAt: '2026-08-24T08:32:15.534Z',
@@ -527,11 +486,6 @@ test('parseFixerOutput carries the never-queued count onto the report', () => {
 });
 
 test('a fix pass is reused only for the commit it fixed', async (t) => {
-  // Epic #391 ran twice. The second close replayed the FIRST pass's report
-  // verbatim — character-identical counts, `ranAt` two hours stale — over a
-  // branch where the finding it described had already been reverted. The
-  // verifier and the reflector both key `reuse` on the commit; this one keyed
-  // it on the file existing, which is not the same test.
   const root = mkdtempSync(join(tmpdir(), 'afk-fixer-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   execFileSync('git', ['init', '-q', root]);
@@ -542,11 +496,6 @@ test('a fix pass is reused only for the commit it fixed', async (t) => {
   const dag = { epic: { id: '391' }, tasks: [] };
   const config = { agent: { command: 'claude', model: 'x', timeoutMs: 1000 } };
   const verifierReport = review({ mustFix: ['project-key the cache'], head: 'aaaa111' });
-  // The fixer COMMITS — prompts/fixer.md step 4 — so HEAD moves during a pass
-  // that changed anything. A key read off the working HEAD therefore never
-  // matches on the next start, which would turn a deliberately ONE-attempt
-  // agent into one that re-runs on every restart. The identity that matters is
-  // the REVIEW this pass answered, not the tree it left behind.
   const pass = (label, report = verifierReport) => runFixer({
     root, config, dag, verifierReport: report, reuse: true,
     runAgent: async ({ streamPath }) => {
@@ -562,9 +511,6 @@ test('a fix pass is reused only for the commit it fixed', async (t) => {
   assert.equal(first.summary, 'the first pass');
   assert.equal(first.reviewHead, verifierReport.head);
 
-  // Same review: the close that happens twice across a restart costs one pass.
-  // The fixer's own commit has moved HEAD by now, which must NOT count as the
-  // branch having changed under it — it is this pass's own wake.
   assert.notEqual(
     execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(),
     first.head,
@@ -577,9 +523,6 @@ test('a fix pass is reused only for the commit it fixed', async (t) => {
   assert.equal(again.summary, 'the first pass');
   assert.equal(again.ranAt, first.ranAt);
 
-  // A different review — epic #391's second close, after a human reverted the
-  // refusal and the verifier read the branch again. The old report answered a
-  // question nobody is asking any more.
   const fresh = await pass(
     'the pass that ran on the real change',
     review({ mustFix: ['project-key the cache'], head: 'bbbb222' }),
@@ -590,8 +533,6 @@ test('a fix pass is reused only for the commit it fixed', async (t) => {
 });
 
 test('a Codex fixer can commit from a linked worktree', async (t) => {
-  // Live smoke #45 let the fixer edit the epic worktree, then denied Git's
-  // write to the per-worktree index.lock in the main checkout's .git directory.
   const dir = mkdtempSync(join(tmpdir(), 'afk-fixer-linked-'));
   const repo = join(dir, 'repo');
   const linked = join(dir, 'linked');
@@ -725,13 +666,7 @@ require('node:fs').writeFileSync(process.env.AFK_FAKE_ARGV, JSON.stringify(proce
   }
 });
 
-// ---------------------------------------------------------------------------
-// #142 — an unparseable review still hands the fixer what it has
-// ---------------------------------------------------------------------------
-
 test('an unparseable review queues its unwired entries and its prose-recovered findings', () => {
-  // #878: `StoredMarker` reached `unwired` and still reached nobody, because
-  // the fixer took nothing from a review whose status was not `ok`.
   const items = fixerItems({
     status: 'unparseable',
     findings: [
@@ -751,15 +686,7 @@ test('a dying session is still not a review the fixer works from', () => {
     assert.deepEqual(fixerItems({ status, findings: [{ axis: 'spec', severity: 'unknown', title: 'x' }] }), []);
 });
 
-// ---------------------------------------------------------------------------
-// #143 — an unknown the verifier's SANDBOX could not settle goes to the fixer
-// ---------------------------------------------------------------------------
-
 test('an unknown criterion whose evidence is "mutation denied" is queued, check-only', () => {
-  // #760: 818.3, 819.11, 820.10 and 821.10 were fail-first criteria closed
-  // `unknown` on "mutation denied in this session". The fixer, whose sandbox
-  // can edit, ran that exact kind of check for other items and was never
-  // handed these four.
   const items = fixerItems(review({
     criteria: [{ id: '818.3', taskId: '818', text: 'break the hint, watch the test fail, restore', verdict: 'unknown', evidence: 'mutation denied in this session' }],
   }));
@@ -803,10 +730,6 @@ test('the outcome line counts the unknown criteria left unqueued', async (t) => 
   assert.match(renderFixerMarkdown(report), /2 unknown criteria never queued/);
 });
 
-// ---------------------------------------------------------------------------
-// #145 — minors get a follow-up; a failed lane's criteria stay out of scope
-// ---------------------------------------------------------------------------
-
 test('never-queued minors render as one uncollapsed checklist, and none render nothing', () => {
   const body = renderMinorsComment(review({
     findings: [
@@ -823,8 +746,6 @@ test('never-queued minors render as one uncollapsed checklist, and none render n
 });
 
 test('criteria of a task that never passed are left out of the fix queue', async (t) => {
-  // #803: task 809 failed twice on a leaked port; the fixer "fixed 14 of 17" by
-  // hand-writing 809's whole UI on the run branch, out of every lane's scope.
   const report = review({
     criteria: [
       { id: '806.1', taskId: '806', text: 'grid renders', verdict: 'unmet' },
@@ -873,8 +794,6 @@ test('a task that never passed is named with its retained branch and its last at
 });
 
 test('an unparseable review queues the shared files nobody reviewed after the merge', () => {
-  // #142 names seams beside unwired: structured entries must reach the fixer
-  // whether or not the review returned a block.
   const items = fixerItems({
     status: 'unparseable',
     seams: [{ file: 'src/shared.ts', tasks: ['657', '661'], read: false, note: null }],
@@ -886,10 +805,6 @@ test('an unparseable review queues the shared files nobody reviewed after the me
 });
 
 test('check-only routing, case by case: the sandbox stopped it (queue) or a person, device or service must (drop)', () => {
-  // Every string the #149 review ran, with its route. The subject of a test
-  // ("human-readable", "phone-number", "sign-in", "Visual regression") is not
-  // a person; "Permission denied (publickey)" and a rate limit are not the
-  // review sandbox.
   const table = [
     ['mutation denied in this session', true],
     ['Edit denied by sandbox; could not break parseKeymap to watch the test fail', true],
@@ -904,14 +819,12 @@ test('check-only routing, case by case: the sandbox stopped it (queue) or a pers
     ['Did not run the e2e; it needs a deployed preview URL', false],
     ['Permission denied (publickey) fetching origin; could not compare against main', false],
     ['GitHub API request denied: rate limited', false],
-    // Names no person and nothing out of reach: ambiguous, so queued (open).
     ['No evidence found in the diff; the PR description doesn\'t mention it', true],
     ['Needs a person to click through the onboarding flow', false],
     ['Requires a physical iPhone; sandbox cannot run the simulator', false],
     ['gate could not start: `npm run test:e2e` waits for a browser', false],
     ['mutation denied, and it needs a human sign-off anyway', false],
     ['sandbox denied the browser; a human has to eyeball it', false],
-    // The second review's twelve (/tmp/route149.mjs).
     ['Could not run `npm test`: the review session is read-only.', true],
     ['Bash was denied by the permission profile, so the fail-first check was not executed.', true],
     ['Unable to execute the red-first revert because the worktree is read-only.', true],
@@ -924,8 +837,6 @@ test('check-only routing, case by case: the sandbox stopped it (queue) or a pers
     ['Needs an iOS 18 device; mutation denied in this session anyway.', false],
     ['Must be checked on TestFlight by the owner; edits denied here.', false],
     ['The gate could not run: it needs the production database.', false],
-    // No evidence at all is a criterion the review never answered, not one it
-    // tried and was stopped on.
     [null, false],
   ];
   const wrong = table.filter(([evidence, want]) => checkOnlyCriterion({ verdict: 'unknown', evidence }) !== want);
@@ -944,10 +855,6 @@ test('a task parked on a human acceptance is named as that, not as never built',
   assert.match(markdown, /^- \*\*720\*\* `awaiting_acceptance` — waiting on a human's acceptance \(`--accept=720`\); there is no lane to build\.$/m);
   assert.doesNotMatch(markdown, /never built/);
 });
-
-// ---------------------------------------------------------------------------
-// Every fix ends in a lesson (#153)
-// ---------------------------------------------------------------------------
 
 const lessonItems = [
   { id: 'F1', title: 'one' }, { id: 'F2', title: 'two' }, { id: 'F3', title: 'three' },
@@ -978,19 +885,18 @@ test('a fixed entry with no lesson renders `Lesson: missing`, never a default', 
 
 test('a malformed lesson is coerced to absent, the way a dangling duplicateOf is', () => {
   const malformed = [
-    { class: 'rules', id: 'x', file: 'f', redOn: 'r' },          // wrong class
-    { class: 'rule', id: 'x', file: 'f' },                        // missing redOn
-    { class: 'rule', id: '  ', file: 'f', redOn: 'r' },           // blank id
-    { class: 'standard' },                                        // missing line
-    { class: 'none', reason: 7 },                                 // not a string
-    'rule',                                                       // not an object
+    { class: 'rules', id: 'x', file: 'f', redOn: 'r' },
+    { class: 'rule', id: 'x', file: 'f' },
+    { class: 'rule', id: '  ', file: 'f', redOn: 'r' },
+    { class: 'standard' },
+    { class: 'none', reason: 7 },
+    'rule',
     null,
   ];
   for (const lesson of malformed) {
     const report = lessonPass([{ id: 'F1', detail: 'd', files: [], lesson }]);
     assert.equal('lesson' in report.fixed[0], false, JSON.stringify(lesson));
   }
-  // A good one keeps only its own class's fields.
   const kept = lessonPass([{ id: 'F1', detail: 'd', files: [], lesson: { ...RULE, line: 'stray' } }]);
   assert.deepEqual(kept.fixed[0].lesson, RULE);
 });
@@ -1013,39 +919,27 @@ test('noLessonsHome renders the setup-coduo-toolchain notice once, and only with
   const md = lessonMarkdown(none, { noLessonsHome: true });
   assert.equal(md.match(/setup-coduo-toolchain/g)?.length, 1, md);
   assert.equal(lessonPass(none, { noLessonsHome: true }).noLessonsHome, true);
-  // Only a literal `true` counts; anything else is absent.
   assert.equal('noLessonsHome' in lessonPass(none, { noLessonsHome: 'yes' }), false);
   assert.doesNotMatch(lessonMarkdown(none), /setup-coduo-toolchain/);
-  // A rule lesson means a home exists after all, whatever the flag says.
   assert.doesNotMatch(lessonMarkdown([{ id: 'F1', detail: 'd', files: [], lesson: RULE }], { noLessonsHome: true }), /setup-coduo-toolchain/);
 });
 
 test('noLessonsHome accepts the boolean the schema shows and the string "true" a model may emit (#155)', () => {
-  // The schema shows an unambiguous boolean, not a string that reads as prose
-  // and coerces to nothing under `=== true`.
   assert.match(FIXER_JSON_SCHEMA, /"noLessonsHome": true/);
   assert.doesNotMatch(FIXER_JSON_SCHEMA, /"noLessonsHome": "true/);
-  // The boolean the schema shows is kept.
   assert.equal(lessonPass([], { noLessonsHome: true }).noLessonsHome, true);
-  // A model that copies the value as a string is coerced, not dropped silently.
   assert.equal(lessonPass([], { noLessonsHome: 'true' }).noLessonsHome, true);
   assert.equal(lessonPass([], { noLessonsHome: '  TRUE  ' }).noLessonsHome, true);
-  // Anything that is not a form of true stays absent and says nothing.
   assert.equal('noLessonsHome' in lessonPass([], { noLessonsHome: 'yes' }), false);
   assert.equal('noLessonsHome' in lessonPass([], { noLessonsHome: 'true — optional' }), false);
 });
 
 test('the no-lessons-home notice renders even when nothing was fixed (#155)', () => {
-  // The spec condition is "no fixed entry has a rule lesson", which a pass that
-  // fixed nothing satisfies. The notice used to sit inside `if (fixed.length)`.
   const md = lessonMarkdown([], { noLessonsHome: true });
   assert.match(md, /setup-coduo-toolchain/);
 });
 
 test('a restatement carrying its own rule lesson does not silence the notice, matching lessonCounts (#155)', () => {
-  // F1 is the distinct fix with a non-rule lesson; F3 restates it but declares
-  // its own rule. No DISTINCT fix produced a rule, so `lessonCounts.rule` is 0
-  // and the notice must render — the guard and the count used to disagree.
   const fixed = [
     { id: 'F1', detail: 'd', files: [], lesson: { class: 'none', reason: 'r' } },
     { id: 'F3', detail: 'd', files: [], duplicateOf: 'F1', lesson: RULE },
@@ -1059,10 +953,8 @@ test('the rendered fixer prompt carries the lesson step and the schema describes
   const prompt = rolePrompt(roleFor('fixer'), {}, { epic: { id: 1 }, branch: 'b', schema: FIXER_JSON_SCHEMA });
   assert.match(prompt, /lesson/);
   assert.match(prompt, /red fixture/);
-  // The step sits after Step 2's fixes and before Step 3's checks.
   assert.ok(prompt.indexOf('Step 2') < prompt.indexOf('red fixture'));
   assert.ok(prompt.indexOf('red fixture') < prompt.indexOf('Step 3'));
-  // A rule has to say where it came from, or the next reader cannot find the defect it guards.
   assert.match(prompt, /end every rule's message with the PR or finding reference it came from/i);
   assert.match(prompt, /"lesson"/);
   assert.match(prompt, /"noLessonsHome"/);

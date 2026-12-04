@@ -31,12 +31,7 @@ import {
 } from "./dashboard-process.mjs";
 
 const runnerRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-// The runner is installed once and invoked from many projects. Project state
-// always belongs to the caller's current working directory, never this script's
-// installation directory.
 const root = process.cwd();
-// Same derivation the runner uses, so a standalone `afk dashboard` lands on
-// the port the run would have picked rather than the retired fixed 4041.
 const PORT = Number(process.env.PORT || derivedDashboardPort(root));
 const read = (path, base = root) => {
   try {
@@ -66,11 +61,6 @@ const worktrees = () => {
   }
 };
 
-// The run's graph shape lives in `.afk/state.json` (there is no manifest file
-// any more), so a project with no run yet has nothing to render.
-// The run's own name for itself. The checkout's directory, because that is what
-// the operator calls it and `.afk-setup/config.yaml` has no project key — an
-// invented one would be schema nobody else reads.
 const projectName = () => basename(root);
 
 const merged = () => {
@@ -89,10 +79,6 @@ const merged = () => {
   );
 };
 
-// What the agent on a lane is doing right now, for the lanes that have one.
-// Bounded: only tasks with a live worker or the integrator are read, and each
-// read is the same 256 KB tail every other stream read here uses — a 5s poll
-// must never grow with the size of a run's logs.
 const liveStats = (state) => {
   const out = {};
   const add = (entry, kind) => {
@@ -101,14 +87,11 @@ const liveStats = (state) => {
     const raw = tail(path)?.text;
     if (!raw) return;
     const stats = parseStream(raw);
-    // How long THIS attempt has been going. The runner records no start time
-    // per attempt, but the attempt's own stream file was created when its agent
-    // was spawned, which is the same instant to the second.
     let startedMs = null;
     try {
       const stat = statSync(path);
       startedMs = stat.birthtimeMs || stat.ctimeMs;
-    } catch { /* a stream we cannot stat still reports its counters */ }
+    } catch {}
     out[entry.taskId] = {
       kind,
       attempt: entry.attempt ?? null,
@@ -129,7 +112,6 @@ const liveStats = (state) => {
 
 const PANE_TAIL_LINES = 30;
 
-/** The last lines of a pane, for the running log where a full one will not fit. */
 const paneTail = async (paneId, lines = PANE_TAIL_LINES) => {
   const text = paneId ? await readPane(paneId) : null;
   return text ? text.split("\n").slice(-lines).join("\n") : null;
@@ -140,7 +122,6 @@ const activity = async () => {
   const parts = [
     `── orchestrator ──\n${read(".afk/agent-auto.log")?.split("\n").slice(-25).join("\n") || "(no runs yet)"}`,
   ];
-  // A herdr lane writes no stream, so what it is doing lives only in its pane.
   const body = async (raw, taskId, kind) => {
     if (raw) return timeline(raw) || "(waiting for output)";
     const pane = herdrPane(taskId, kind);
@@ -171,21 +152,9 @@ const activity = async () => {
   return parts.join("\n");
 };
 
-// Where one attempt's stream lives. One builder, so the three readers below
-// cannot drift apart on the layout of `.afk/runs`.
 const streamPath = (taskId, kind, attempt) =>
   `.afk/runs/${taskId}/${kind}-${attempt}/stream.jsonl`;
 
-// ── herdr lanes: the pane IS the log ─────────────────────────────────────
-// A `direct` lane streams JSONL into its attempt directory; a herdr lane draws
-// into a terminal and writes NOTHING there until it ends (runtime-herdr.mjs,
-// "scrollback: the only output channel this runtime has"). So on a herdr run
-// every ticket answered `no stream log yet` for its entire life, and the panel
-// the operator opens to watch a lane work was empty by construction.
-//
-// `.afk/herdr.json` already records which pane hosts which lane — a builder its
-// own workspace pane, the merger the parent pane the integrator reuses — so the
-// live channel is one `herdr pane read` away.
 const execFileAsync = promisify(execFile);
 const HERDR_LINES = 400;
 
@@ -199,10 +168,6 @@ const herdrPane = (taskId, kind) => {
   );
 };
 
-// Several tabs on one panel poll every 3s; a pane read is a subprocess, so it
-// is cached for one poll interval rather than run per request. Bounded and
-// never fatal: a missing `herdr`, a closed pane or a slow one all resolve to
-// null, and the caller falls back to the file on disk.
 const PANE_TTL_MS = 2_500;
 const paneCache = new Map();
 const readPane = async (paneId) => {
@@ -223,15 +188,6 @@ const readPane = async (paneId) => {
   return text;
 };
 
-/**
- * The attempt directory an agent is writing RIGHT NOW for this task, or null.
- *
- * A pane shows one agent: whichever is in it now. Reading it for an attempt
- * that has already ended would caption someone else's scrollback with this
- * attempt's number, so the pane is consulted only for the attempt the runner
- * records as active — and only while the orchestrator lives, because a dead
- * run's panes are reused by the next one.
- */
 const liveAttempt = (state, taskId) => {
   if (!pidAlive(state.orchestratorPid)) return null;
   const worker = Object.values(state.activeWorkers ?? {}).find(
@@ -246,8 +202,6 @@ const liveAttempt = (state, taskId) => {
   return null;
 };
 
-// Per-task logs. Stream files grow to megabytes while a builder runs, so every
-// read is a bounded tail — never a whole-file read on a 5s poll.
 const TAIL_BYTES = 256 * 1024;
 const ATTEMPT_RE = /^(builder|integration)-\d+$/;
 const TASK_ID_RE = /^[A-Za-z0-9_-]+$/;
@@ -272,8 +226,6 @@ const tail = (path, maxBytes = TAIL_BYTES) => {
       got += n;
     }
     let text = buf.subarray(0, got).toString("utf8");
-    // A mid-file start almost always lands inside a line; drop that fragment so
-    // JSONL stays parseable.
     if (start > 0) {
       const nl = text.indexOf("\n");
       text = nl === -1 ? "" : text.slice(nl + 1);
@@ -284,32 +236,10 @@ const tail = (path, maxBytes = TAIL_BYTES) => {
   }
 };
 
-// ── the agents a run spawns that are not a lane ──────────────────────────
-// A run is more than its builders: the verifier, the supervisor, the fixer, the
-// reflector and the plan reviewer each come and go with their own stream, and
-// until now none of them was reachable from the page. (The epic-close agent is
-// not one of them — `.afk/epic-close/<id>/` holds rendered prose, no stream.)
-//
-// The scan is STRUCTURAL, not a list of roles. Every one of them writes
-// `.afk/<dir>/<id>/stream.jsonl`, and those directory names are string literals
-// spread across supervisor.mjs, verifier.mjs, fixer.mjs, reflect.mjs, wave.mjs
-// and epic.mjs — there is no registry to read (`ROLES` in roles.mjs names agent
-// definitions, not paths). A second hand-typed list here would be one more copy
-// to drift, and a role added later would be invisible to the page. So: anything
-// at that exact depth with a stream in it is an agent, and a role added later
-// appears with no edit here.
-//
-// `runs/` and `archive/` are excluded by name because they are the only `.afk`
-// directories that go DEEPER — a lane's stream is at `runs/<id>/<attempt>/` and
-// is reachable from its ticket, an archived run is a previous epic entirely.
 const NOT_AGENT_DIRS = new Set(["runs", "archive"]);
 const ROLE_RE = /^[A-Za-z0-9_-]+$/;
-// `stream.jsonl` for most roles; the plan reviewer numbers its attempts as
-// `stream-1.jsonl`. Matching only the plain name made every plan review
-// invisible, which is the failure this pattern exists to stop.
 const STREAM_RE = /^stream(-\d+)?\.jsonl$/;
 
-/** The newest stream file in a role's run directory, or null if it has none. */
 const streamIn = (dir) => {
   let names;
   try {
@@ -317,8 +247,6 @@ const streamIn = (dir) => {
   } catch {
     return null;
   }
-  // Sorted by name, so `stream-2` wins over `stream-1`; a plain `stream.jsonl`
-  // is the only file when it exists.
   const name = names.at(-1);
   if (!name) return null;
   try {
@@ -327,18 +255,6 @@ const streamIn = (dir) => {
     return null;
   }
 };
-/**
- * A role run's readable leftovers, newest first.
- *
- * Not every role agent leaves a stream. A supervisor call that is decided
- * deterministically never spawns one and writes `decision.json` alone; the
- * epic-close agent writes prose and no stream at all. Scanning for streams only
- * made exactly those runs — the rulings an operator most wants to read — the
- * ones with no chip on the page.
- *
- * `prompt.md` is excluded: it is this run's input, it is the largest file in
- * most of these directories, and it is already in the ticket.
- */
 const ARTIFACT_RE = /\.(json|md)$/;
 const artifactsIn = (dir) => {
   let names;
@@ -361,9 +277,6 @@ const artifactsIn = (dir) => {
     .sort((a, b) => b.stat.mtimeMs - a.stat.mtimeMs);
 };
 
-// A stream is only live while its agent is writing it. The runner records no
-// pid for these, so recency is the honest signal — and it is stated as such in
-// the UI rather than dressed up as liveness.
 const LIVE_WINDOW_MS = 90_000;
 
 const roleRuns = () => {
@@ -396,20 +309,13 @@ const roleRuns = () => {
         id: run.name,
         bytes: newest.stat.size,
         updatedAt: new Date(newest.stat.mtimeMs).toISOString(),
-        // Recent writes only; whether the agent ANSWERED is `finished`, read
-        // from the stream itself by the log endpoint.
         recent: Date.now() - newest.stat.mtimeMs < LIVE_WINDOW_MS,
       });
     }
   }
-  // Newest first: what an operator wants is whatever just happened.
   return out.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 };
 
-// `<role>/<id>`, both segments whitelisted against traversal, then the resolved
-// path confirmed to be inside `.afk` — the same belt and braces the lane logs
-// use. A directory that holds no stream 404s rather than 400s: the id was
-// well-formed, there is just nothing there.
 const roleLog = (key) => {
   const [role, id, ...rest] = String(key).split("/");
   const wellFormed =
@@ -427,7 +333,6 @@ const roleLog = (key) => {
     const artifacts = artifactsIn(dir);
     if (!artifacts.length)
       return { status: 404, body: { error: `nothing recorded for ${key}` } };
-    // 8 KB each so one long review cannot bury the decision beside it.
     const body = artifacts
       .map(
         (artifact) =>
@@ -454,8 +359,6 @@ const roleLog = (key) => {
     status: 200,
     body: {
       id: key,
-      // A role run has no attempts to switch between: one directory, one
-      // stream. The panel renders an empty switcher rather than a fake one.
       attempts: [],
       attempt: "",
       truncated: Boolean(stream.truncated),
@@ -468,8 +371,6 @@ const roleLog = (key) => {
   };
 };
 
-// The id comes from the client. Whitelist its shape, then confirm the resolved
-// directory is still inside .afk/runs — belt and braces against traversal.
 const runDir = (id) => {
   if (!TASK_ID_RE.test(id)) return null;
   const base = runsDir();
@@ -477,14 +378,6 @@ const runDir = (id) => {
   return dir.startsWith(base + sep) ? dir : null;
 };
 
-/**
- * The phase walk this attempt reported, oldest first.
- *
- * `runtime-herdr.mjs` appends one line per transition (`recordPhase`). A lane
- * that never reported — any `direct` lane, or a herdr lane that died before its
- * first phase — has no file and gets an empty walk, which the panel omits
- * rather than drawing as a stalled first phase.
- */
 const phaseWalk = (dir, attempt) => {
   const raw = tail(resolve(dir, attempt, "phases.jsonl"), 64 * 1024);
   if (!raw?.text) return [];
@@ -514,10 +407,6 @@ const taskLog = async (id, wanted) => {
   }
   if (!attempts.length)
     return { status: 404, body: { error: `no attempts recorded for ${id}` } };
-  // The highest attempt number is not always the live one — a retry can be
-  // abandoned and an earlier builder left running. Default to whichever stream
-  // was written most recently; a herdr attempt has no stream to compare, so its
-  // own directory's mtime stands in.
   const mtime = (name) => {
     try {
       return statSync(resolve(dir, name, "stream.jsonl")).mtimeMs;
@@ -535,11 +424,6 @@ const taskLog = async (id, wanted) => {
   const raw = stream?.text ?? "";
   const stats = raw ? parseStream(raw) : null;
   const label = `${attempt.startsWith("integration") ? "merge-" : ""}${id}`;
-  // agent-output.log is written when the attempt ends. On a `direct` lane that
-  // means it belongs to an earlier run while a stream is live, so it is shown
-  // only once this attempt has a result; on a herdr lane it is the ONLY file
-  // the attempt leaves behind, and withholding it was most of "there is never a
-  // log in these buttons".
   const ended = tail(resolve(dir, attempt, "agent-output.log"), 16 * 1024)
     ?.text?.trim() ?? "";
   if (raw)
@@ -558,8 +442,6 @@ const taskLog = async (id, wanted) => {
       },
     };
 
-  // No stream: a herdr lane. Its pane is the live channel while the attempt is
-  // the active one, and its captured scrollback is what is left afterwards.
   const state = json(".afk/state.json") ?? {};
   const live = liveAttempt(state, id);
   const pane = live?.name === attempt ? herdrPane(id, live.kind) : null;
@@ -585,15 +467,6 @@ const taskLog = async (id, wanted) => {
   };
 };
 
-// ── who else is running on this machine ──────────────────────────────────
-// `/health` is the contract the port scan already depends on, so the extra
-// fields are additive: an older dashboard still answers `{ok, pid, root, port}`
-// and the tab strip falls back to its directory name.
-//
-// `alive` is the ORCHESTRATOR's pid, not this server's. A dashboard outlives
-// its run — that is the whole reason the page distinguishes running from stale
-// — so a tab that said "alive" because a web server answered would be the same
-// lie one level up.
 const RUNNING_LIFECYCLES = new Set(["running", "integrating"]);
 
 const runStatus = (state) => {
@@ -615,9 +488,6 @@ const healthReport = () => {
     project: projectName(),
     epic: state.dag?.epic ?? null,
     branch: state.dag?.branch ?? null,
-    // The RUN's status, in the same three words the page shows at the top: a
-    // dashboard answering says nothing about whether its run is still going,
-    // and a frozen state file full of `running` tasks is stale, not idle.
     status: runStatus(state),
     progress: {
       total: tasks.length,
@@ -625,10 +495,6 @@ const healthReport = () => {
         (task) => COMPLETE_LIFECYCLES.has(state.tasks?.[task.id]?.lifecycle),
       ).length,
     },
-    // #244: tasks per phase, for the hub's coloured bar. A sibling of
-    // `progress`, not inside it, so nothing that reads `progress` changes.
-    // Statuses come from the same merge `/state` uses (stale needs the pids);
-    // no worktrees and no live stats, so a probe never shells out to git.
     counts: phaseCounts(
       state.dag
         ? mergeDashboardState({ ...state.dag, tasks: tasks.map((task) => ({ ...task })) }, state, [], pidAlive, {}).tasks
@@ -637,8 +503,6 @@ const healthReport = () => {
   };
 };
 
-// Sweeping 400 ports costs a round of probes, so it is cached briefly: several
-// open tabs polling at once must not turn into several sweeps a second.
 const PEERS_TTL_MS = 10_000;
 let peersCache = { at: 0, value: [] };
 const peers = async () => {
@@ -657,14 +521,7 @@ const handler = async (req, res) => {
   if (page.pathname === "/" || page.pathname === "/index.html") {
     res.writeHead(200, { "Content-Type": "text/html" });
     const html = read("scripts/dashboard.html", runnerRoot);
-    // #243: inside a hub tab (`?embed=1`) the hub's own tabs already switch
-    // runs, so the page is marked and its peer strip hidden by CSS. Fails
-    // open: if `<body>` ever gains an attribute the strip shows again, which
-    // the `?embed=1` test in dashboard-port.test.mjs catches.
     res.end(page.searchParams.get("embed") === "1" ? html.replace("<body>", "<body data-embed>") : html);
-    // `/state`, not `/manifest`: planning/manifest.json was dissolved and no
-    // file of that name exists any more. `/manifest` still answers so a page
-    // left open across the upgrade keeps refreshing instead of going blank.
   } else if (req.url === "/state" || req.url === "/manifest") {
     const data = merged();
     res.writeHead(data ? 200 : 404, { "Content-Type": "application/json" });
@@ -689,7 +546,6 @@ const handler = async (req, res) => {
     res.writeHead(status, { "Content-Type": "application/json" });
     res.end(JSON.stringify(body));
   } else if (serveMachineView(req, res)) {
-    // /usage, /lanes and their pages: scripts/machine-views.mjs, shared with the hub.
   } else if (req.url === "/health") {
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify(healthReport()));
@@ -708,20 +564,8 @@ server.on("error", (error) => {
   console.error(`Dashboard: port ${PORT} is already in use.`);
   process.exit(EXIT_PORT_IN_USE);
 });
-// The host the runner's /health probe dials (scripts/dashboard-process.mjs).
-// Bound to `::` instead, macOS let this listen succeed beside another process
-// on 127.0.0.1:<port>; the probe then reached that process, and a taken port
-// read as a dashboard that never answered /health, so the port walk never ran.
-// The printed link names the same host. Not `localhost`: it resolves to ::1
-// first, and a process on `::` at this port (Node's default with no host) binds
-// beside this one on macOS, so a `localhost` link opened that process instead.
 server.listen(PORT, DASHBOARD_HOST, () => {
   console.log(`Dashboard: ${dashboardUrl(PORT)}`);
-  // Read every lane transcript once, so the first /lanes answers from the disk
-  // cache (cold read measured ~7s on 2,268 transcripts, 23s on ~15k). In a
-  // worker: on this thread the read is synchronous and /health went unanswered
-  // for its whole length, which failed the runner's start. The worker writes
-  // the cache file; each /lanes worker (scripts/machine-views.mjs) loads it.
   const lanes = JSON.stringify(new URL("./lanes.mjs", import.meta.url).href);
   const warm = new Worker(
     `import(${lanes}).then((m) => { m.lanesReport(); m.compareLanes(); }).catch(() => {});`,
@@ -730,7 +574,3 @@ server.listen(PORT, DASHBOARD_HOST, () => {
   warm.on("error", () => {});
   warm.unref();
 });
-
-// The hub port (4099) belongs to `afk hub`, kept up by launchd (#226, #229).
-// A dashboard never listens there: one that did held the port while the hub
-// was down, or shared it on `::` so `localhost:4099` opened the old page (#237 H4).

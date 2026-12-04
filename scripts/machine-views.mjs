@@ -1,13 +1,3 @@
-// scripts/machine-views.mjs — the two machine-wide pages, AFK spending
-// (usage.html) and AFK lanes (lanes.html), and the JSON they fetch. They read
-// Claude Code transcripts on this machine and need no run, so the dashboard
-// server and the hub serve them through this one function.
-//
-//   GET /usage.html, /lanes.html   the pages (`?embed=1` hides their nav links)
-//   GET /usage[?all=1]             token usage and cost (scripts/usage.mjs)
-//   GET /lanes[?days=N&project=]   context and tool calls per lane (scripts/lanes.mjs)
-//   GET /lanes/compare             the codemap-removal routine's table
-//   GET /lanes/opening[?days=N]    opening context per day, by session type
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,11 +6,6 @@ import { insightsReport, usageReport } from "./usage.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
-// The lanes reports read every transcript on a cold cache (~7s on 2,268 files,
-// 23s on ~15k). On the request thread that read is synchronous, and every
-// other request, /health included, waited behind it. So each runs in a worker
-// and the request is answered when it finishes; the worker loads the disk cache
-// the dashboard's warm-up writes, and writes back what it read.
 const lanesModule = JSON.stringify(new URL("./lanes.mjs", import.meta.url).href);
 const offThread = (fn, opt) => new Promise((done, fail) => {
   const worker = new Worker(
@@ -38,7 +23,6 @@ const answer = (res, status, body) => {
   res.end(JSON.stringify(body));
 };
 
-/** Answers the request and returns true when it is one of the machine views. */
 export const serveMachineView = (req, res) => {
   const url = new URL(req.url, "http://localhost");
   const q = url.searchParams;
@@ -51,8 +35,6 @@ export const serveMachineView = (req, res) => {
   }
   let lanes;
   if (url.pathname === "/usage") {
-    // `insights` (trailing 30 days, plus last week's Claude Code share) is the
-    // same whichever period is asked for.
     answer(res, 200, { ...usageReport({ month: q.get("all") !== "1" }), insights: insightsReport() });
     return true;
   } else if (url.pathname === "/lanes/compare") {

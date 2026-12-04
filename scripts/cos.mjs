@@ -1,28 +1,4 @@
 #!/usr/bin/env node
-// scripts/cos.mjs — `afk cos`, the chief of staff's CLI (#227).
-//
-//   afk cos start --mode=day|night [<epic>...]   open a run, install the check-in
-//   afk cos log --kind=<kind> "<text>"           append a note, decision, grant,
-//                                                comment or owner_intervention
-//   afk cos ask --id=<slug> --title="<question>" [--why="<context>"]
-//       --option="<value>|<label>|<detail>"... [--rec=<value>]
-//                                                post a question to the hub
-//   afk cos ask --id=<slug> --title="<question>" --from=orch-<n> [--option=...]...
-//                                                an Orchestrator asks the chief of staff
-//   afk cos answer --id=<slug> "<text>"          close an ask, recording the answer
-//   afk cos report --file=<path.md> [--append]   store the morning report as report.md
-//   afk cos plan --file=<plan.json>              store tonight's planned rows; the hub
-//                                                draws them as "Tonight's plan"
-//   afk cos run --ttl=<min> --purpose="<why>" -- <cmd>...
-//                                                start a registered background process
-//   afk cos checkin                              one check-in (launchd runs this)
-//   afk cos handoff <session> [--notes-file=<path>] | --auto <session>
-//                                                the derived handoff (scripts/cos-handoff.mjs)
-//   afk cos stop                                 kill the register, unload the
-//                                                check-in, close the run
-//
-// The only writer of the store (scripts/cos/store.mjs). Everything prints to
-// STDOUT, refusals included: a supervising session reads stdout.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -42,10 +18,8 @@ import {
 
 export const HUB_URL = `http://127.0.0.1:${HUB_PORT}`;
 const VALUE_FLAGS = new Set(["mode", "kind", "ttl", "purpose", "notes-file", "id", "title", "why", "option", "rec", "from", "file", "epic"]);
-// Flags that may repeat; each collects into an array.
 const LIST_FLAGS = new Set(["option"]);
 
-/** `--name=value` and `--name value` both; everything after `--` is the command. */
 export const parseCos = (argv) => {
   const dash = argv.indexOf("--");
   const head = dash === -1 ? argv : argv.slice(0, dash);
@@ -69,7 +43,6 @@ const say = (...lines) => console.log(lines.join("\n"));
 const refuse = (line) => { say(`COS: ${line}`); return 1; };
 const NO_RUN = "no afk cos run is open. Open one with `afk cos start --mode=day|night <epic>...`.";
 
-// `<project>#<n>`, `<owner>/<repo>#<n>` or a bare `<n>` -> { project, epic }, or null.
 export const parseEpicRef = (value) => {
   const m = /^(?:(?:[\w.-]+\/)?([\w.-]+)#)?(\d+)$/.exec(String(value).trim());
   return m ? { project: m[1] ?? null, epic: m[2] } : null;
@@ -88,7 +61,6 @@ const start = async ({ flags, positional }, env) => {
     say(renderPermissions(probe));
     return refuse("start refused: the run would hit classifier refusals. Add the lines above, then start again.");
   }
-  // Adopt runs already going: a CoS started later registers them, nothing more.
   let peers = [];
   try {
     peers = env.AFK_COS_PEERS ? JSON.parse(readFileSync(env.AFK_COS_PEERS, "utf8")) : await discoverDashboards();
@@ -109,7 +81,6 @@ const start = async ({ flags, positional }, env) => {
     return refuse(`start refused: the check-in could not be installed (${error.message}).`);
   }
   const run = createRun({ root, mode, epics: positional, adopted, env });
-  // createRun (store.mjs) keeps `epics` as given; `epicRefs` is the normalised form the hub matches on.
   run.meta.epicRefs = positional.map(parseEpicRef).filter(Boolean);
   writeFileSync(join(run.dir, "run.json"), `${JSON.stringify(run.meta, null, 2)}\n`);
   appendEvent(run.dir, "note", { text: `run opened, mode ${mode}, epics ${positional.join(", ") || "none"}, adopted ${adopted.map((a) => a.epic ?? a.root).join(", ") || "none"}` }, env);
@@ -122,7 +93,6 @@ const start = async ({ flags, positional }, env) => {
   return 0;
 };
 
-// Saved machine-wide by `afk hub artifact --url`, so every run prints it.
 const hubArtifactLine = (env) => {
   const url = readHubArtifactUrl(env);
   return url ? `hub artifact: ${url}` : "hub artifact: not set (afk hub artifact --url <url>)";
@@ -140,11 +110,6 @@ const log = ({ flags, positional }, env) => {
   return 0;
 };
 
-// A question for the owner, rendered on the hub as a gate-style ask (#245).
-// The answer comes back through the hub's Respond, as `[ask:cos:<id>]`.
-// With `--from=orch-<n>` it is an Orchestrator's question to the chief of
-// staff instead: options are optional (such a question is often open-ended),
-// `afk cos checkin` prints it first, and `afk cos answer` closes it.
 const SESSION = /^[A-Za-z0-9][\w.-]{0,63}$/;
 const ask = ({ flags }, env) => {
   const run = openRun({ root: cosRoot(env) });
@@ -179,10 +144,6 @@ const ask = ({ flags }, env) => {
   return 0;
 };
 
-// Closes an ask and records the answer. Delivering it into the asking
-// session is the chief of staff's relay, not this verb's. Like `report`, it
-// works on the newest run after `afk cos stop`: an ask left open at the stop
-// can still be closed.
 const answer = ({ flags, positional }, env) => {
   const root = cosRoot(env);
   const run = openRun({ root }) ?? newestRun({ root });
@@ -209,9 +170,6 @@ const answer = ({ flags, positional }, env) => {
   return 0;
 };
 
-// The morning report, as report.md in the open run's store, or the newest
-// run's when none is open: the report is appended to after `afk cos stop`.
-// The file is written inside the store lock, with the `report` event.
 const report = ({ flags }, env) => {
   const root = cosRoot(env);
   const run = openRun({ root }) ?? newestRun({ root });
@@ -222,8 +180,6 @@ const report = ({ flags }, env) => {
   try { text = readFileSync(flags.file, "utf8"); } catch (error) { return refuse(`report: cannot read ${flags.file} (${error.code ?? error.message}).`); }
   if (!text.trim()) return refuse(`report: ${flags.file} is empty. Nothing stored.`);
   const path = join(run.dir, REPORT_FILE);
-  // An append with no report yet is the report: an addendum heading on top
-  // would turn its whole text into an addendum.
   const append = flags.append === true && existsSync(path);
   const body = text.endsWith("\n") ? text : `${text}\n`;
   const event = appendEvent(run.dir, "report", () => {
@@ -236,8 +192,6 @@ const report = ({ flags }, env) => {
   return 0;
 };
 
-// Tonight's planned rows (scripts/hub/plan.mjs has the schema), stored whole
-// as a `plan` event in the open run; a later plan replaces it on the hub.
 const plan = ({ flags }, env) => {
   const run = openRun({ root: cosRoot(env) });
   if (!run) return refuse(NO_RUN);
@@ -267,9 +221,6 @@ const runProcess = ({ flags, cmd }, env) => {
   if (cmd.length === 0) return refuse("run needs a command after `--`.");
   const owner = env.AFK_COS_OWNER || (env.RUNNER_TASK_ID ? `lane ${env.RUNNER_TASK_ID}` : "chief of staff");
   const entry = startProcess({ cmd, dir: run.dir, ttlMin, purpose: flags.purpose.trim(), owner, env });
-  // Registered only while the run is still open, checked under the store lock:
-  // a `stop` that landed after the spawn has already read the register, so a
-  // process appended behind it would never be killed.
   const closed = (events) => events.some((event) => event.kind === "stop");
   if (!appendEvent(run.dir, "process", entry, env, { unless: closed })) {
     const outcome = stopProcesses([entry]);
@@ -282,8 +233,6 @@ const runProcess = ({ flags, cmd }, env) => {
 const checkinVerb = async (env) => {
   const run = openRun({ root: cosRoot(env) });
   if (!run) { say(`COS: ${NO_RUN} Nothing checked.`); return 0; }
-  // First, before anything else: an Orchestrator waiting on the chief of
-  // staff has ended its turn, so every other source reads it as idle.
   const now = nowMs(env);
   for (const q of openOrchestratorAsks(run.events)) {
     say(`COS: ${q.from} has waited ${ageMin(q.ts, now)} min on the chief of staff: cos:${q.id} "${q.title}". Answer with \`afk cos answer --id=${q.id} "<text>"\`.`);
@@ -300,17 +249,12 @@ const checkinVerb = async (env) => {
 
 const stop = (env) => {
   const run = openRun({ root: cosRoot(env) });
-  // Unload first and always: a check-in left behind by a crashed run is the
-  // timer that woke a session cold at 06:53 on 2026-10-13.
   const agent = uninstall({ home: homedir() });
   const agentLine = agent.existed || agent.unloaded
     ? `COS: check-in agent ${agent.unloaded ? "unloaded" : `not loaded (${agent.detail || "launchctl failed"})`} and removed.`
     : "COS: no check-in agent was installed.";
   if (!run) { say(agentLine, `COS: ${NO_RUN} Nothing else to stop.`); return 0; }
   printFlagged(run);
-  // Kill, then close the run under the lock only if the register did not
-  // grow meanwhile; a `cos run` that registered during the kills is killed on
-  // the next pass rather than left behind a closed run.
   const outcome = { killed: [], gone: [], refused: [], survived: [] };
   const handled = new Set();
   let events = run.events;

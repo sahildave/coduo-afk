@@ -1,18 +1,3 @@
-// scripts/cos/handoff.mjs — render a handoff from the store and `/peers` (#229).
-//
-// A handoff is what a fresh session needs to carry on a cold one's work:
-// pointers and state, every one a literal value, nothing the reader has to go
-// and find. Per epic: the Orchestrator and its cache state, the dashboard, the
-// state.json path, the PR, the head sha, the Vercel state, the open gates and
-// one next action. Then the pending relays (with the commands that read and
-// acknowledge them), the register, and the events tail. The model adds at
-// most NOTES_MAX characters (about 2k tokens) of its own notes; everything
-// else is derived here.
-//
-// Sources, all read only: the open run (run.json, events.jsonl), the hub's
-// inbox, `listRuns` (the `/peers` sweep and its state.json fallback), each
-// checkout's .afk/state.json, `git rev-parse` in each checkout, and herdr's
-// agent list for the Orchestrators' idle age.
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -42,7 +27,6 @@ const head = (root, branch) => {
 
 const orchestratorOf = (epic) => `orch-${epic}`;
 
-/** One next action, the first that applies. */
 const nextAction = (epic) => {
   if (epic.queued.length) return `read \`afk hub queue ${epic.orchestrator}\` first: The owner sent ${epic.queued.length} item(s) while it was away.`;
   if (epic.finished) return `the run closed; close out PR ${epic.pr?.number ? `#${epic.pr.number}` : "(none recorded)"}.`;
@@ -55,11 +39,6 @@ const nextAction = (epic) => {
   return `not running (${epic.status ?? "unknown"}); open ${epic.dashboard}.`;
 };
 
-/**
- * Gather the handoff for `session` from the open `run`. Returns
- * `{ text, openWork }`; `openWork` is false when every epic has closed, nothing
- * is queued and no registered process is alive.
- */
 export const buildHandoff = async ({ run, session, notes = "", env = process.env, now = new Date() }) => {
   const runs = await listRuns(env);
   const checkin = run.events.filter((event) => event.kind === "checkin").at(-1) ?? null;

@@ -1,14 +1,3 @@
-// scripts/integration-rerun.test.mjs — #176 W1: a clean merge whose post-merge
-// check fails re-runs only that command, once, on the same merged tree.
-//
-// Before this, any failed check retried the whole integration: base restored,
-// merge redone, every check run again. Five of five such retries on disk failed
-// again the same way, and on a fast-forward the retried tree is byte-identical
-// by construction. A merge conflict or a merger failure still gets the full
-// retry, because a fresh merger can actually produce a different tree.
-//
-// The checks below append to a log OUTSIDE the repo, so the assertions are on
-// the commands that really ran, and running them leaves the tree clean.
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -32,8 +21,6 @@ const fakeClaude = (() => {
   return bin;
 })();
 
-// `first` always passes; `last` fails until it has run `passOnRun` times
-// (Infinity: never passes).
 const checksFor = (logFile, passOnRun) => ({
   first: `echo first >> ${logFile}`,
   last: `echo last >> ${logFile}; [ $(grep -c '^last$' ${logFile}) -ge ${passOnRun === Infinity ? 99 : passOnRun} ]`,
@@ -41,7 +28,6 @@ const checksFor = (logFile, passOnRun) => ({
 
 const invocations = (logFile) => (existsSync(logFile) ? readFileSync(logFile, "utf8").split("\n").filter(Boolean) : []);
 
-/** A repo with a lane branch `task/500` ahead of `main` by one commit. */
 const makeRepo = (t, config) => {
   const base = realpathSync(mkdtempSync(join(tmpdir(), "afk-rerun-")));
   const repo = join(base, "repo");
@@ -71,10 +57,6 @@ const laneBranch = (repo) => {
   git(repo, "commit", "-qm", "lane");
   git(repo, "checkout", "-q", "main");
 };
-
-// ---------------------------------------------------------------------------
-// runIntegration itself
-// ---------------------------------------------------------------------------
 
 const integrateOnce = async (t, passOnRun) => {
   const { repo, logFile } = makeRepo(t, { maxParallel: 1, defaultChecks: ["true"], baselineChecks: [] });
@@ -130,10 +112,6 @@ test("a check that timed out is not re-run, and no merger retry is owed (#177 mi
   assert.equal(result.checkRerun, true, "a whole second integration would time out the same way");
 });
 
-// ---------------------------------------------------------------------------
-// The orchestrator: what happens after the integration reports back
-// ---------------------------------------------------------------------------
-
 const runIn = async (repo, args) => {
   const previousPath = process.env.PATH;
   const previousPort = process.env.PORT;
@@ -156,8 +134,6 @@ const builder = async ({ worktree }) => {
 };
 
 const autoRepo = (t, passOnRun) => {
-  // The paths are only known once the temp dir exists, so the config is
-  // rewritten with the real checks before the run.
   const fx = makeRepo(t, { maxParallel: 1, defaultChecks: ["true"], baselineChecks: [] });
   const { first, last } = checksFor(fx.logFile, passOnRun);
   const config = { maxParallel: 1, defaultChecks: [first, last], baselineChecks: [] };
@@ -174,8 +150,6 @@ const TASK = { id: "500", title: "Lane", dependsOn: [], body: "" };
 test("a failed check whose re-run fails is not followed by a whole second integration (#176 W1)", async (t) => {
   const { repo, logFile } = autoRepo(t, Infinity);
   await runIn(repo, { dag: { branch: "main", tasks: [TASK] }, explicitTaskId: "500", builder });
-  // Before #176: first,last then the full retry's first,last — four runs, two
-  // mergers' worth, over the same tree.
   assert.deepEqual(invocations(logFile), ["first", "last", "last"], logOf(repo));
   assert.equal(stateOf(repo).tasks[500].lifecycle, "integration_failed");
   assert.equal(stateOf(repo).tasks[500].integrationAttempt, 1, "no further integration attempt");
@@ -193,7 +167,6 @@ test("a failed check whose re-run passes marks the integration passed (#176 W1)"
 
 test("a post-merge re-run is recorded in state with the reading of its first red (#179)", async (t) => {
   const fx = makeRepo(t, { maxParallel: 1, defaultChecks: ["true"], baselineChecks: [] });
-  // Red with a held port on its first run, green on its second.
   const check = `echo e2e >> ${fx.logFile}; if [ $(grep -c '^e2e$' ${fx.logFile}) -lt 2 ]; then echo 'Error: listen EADDRINUSE: address already in use :::3000' >&2; exit 1; fi`;
   writeConfig(fx.repo, { maxParallel: 1, defaultChecks: [check], baselineChecks: [] });
   git(fx.repo, "add", "-A");
@@ -232,11 +205,6 @@ test("a merge conflict still gets the full integration retry with a fresh merger
   assert.match(logOf(repo), /retrying with a fresh merger/);
   assert.equal(stateOf(repo).tasks[500].lifecycle, "integration_failed");
 });
-
-// ---------------------------------------------------------------------------
-// #176 W3: baselines may skip the Rust checks; integration never does. It is
-// the backstop for every hole the lane and baseline skips have.
-// ---------------------------------------------------------------------------
 
 test("an integration with no Rust in its diff still runs the Rust checks (#176 W3)", async (t) => {
   const { repo, logFile } = makeRepo(t, { maxParallel: 1, defaultChecks: ["true"], baselineChecks: [] });

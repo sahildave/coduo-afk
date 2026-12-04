@@ -1,32 +1,15 @@
-// scripts/hub/plan.mjs — "Tonight's plan" on the hub: the chief of staff's
-// planned rows beside what each epic really did, as one Gantt chart.
-//
-// The plan is a `plan` event in the open run (`afk cos plan --file=`); the
-// newest one wins. Actuals come from each epic checkout's `.afk/agent-auto.log`
-// (the Runner's own lines, read only), limited to lines written since the run
-// opened, because the log is append-only across nights. The Runner is not
-// changed: state.json's tasks carry no timestamps, so the log is the record.
-//
-// Plan schema (validatePlan refuses anything else, unknown keys included):
-//   { "epics": [ { "epic": "143", "project"?: "riverbend", "label": "...",
-//       "launch": "<ISO time with zone>", "caption"?: "...",
-//       "phases": [ { "kind": "build|gate-human|baseline|closeout|parked",
-//         "start": "<ISO time with zone>", "minutes": <n>,
-//         "label"?: "...", "caption"?: "..." } ] } ] }
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 export const PHASE_KINDS = ["build", "gate-human", "baseline", "closeout", "parked"];
 const EPIC_KEYS = new Set(["epic", "project", "label", "launch", "caption", "phases"]);
 const PHASE_KEYS = new Set(["kind", "start", "minutes", "label", "caption"]);
-// A zone is required: "00:32" alone does not say which night.
 const ISO_ZONED = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
 const MAX_MINUTES = 24 * 60;
 
 const text = (value) => typeof value === "string" && value.trim() !== "";
 const optionalText = (value) => value === undefined || typeof value === "string";
 
-/** `{ plan, errors }`: the plan normalised (epic ids as strings), or every problem found. */
 export const validatePlan = (raw) => {
   const errors = [];
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { plan: null, errors: ["the plan must be an object with an epics array"] };
@@ -62,11 +45,6 @@ export const validatePlan = (raw) => {
   return errors.length ? { plan: null, errors } : { plan: { epics }, errors: [] };
 };
 
-/**
- * The newest stored plan that still passes `validatePlan`, as `{ ts, epics }`,
- * or null. The store checks only `ts` and `kind`, so a hand-edited or
- * truncated `plan` line is skipped here rather than thrown on while drawing.
- */
 export const latestPlan = (events) => {
   for (const event of events.filter((e) => e.kind === "plan").reverse()) {
     const { plan } = validatePlan({ epics: event.epics });
@@ -75,16 +53,8 @@ export const latestPlan = (events) => {
   return null;
 };
 
-// The Runner's lines this chart reads (scripts/auto.mjs). Every other line is
-// ignored: retries keep a task's bar open from its first start, and an
-// integration's own re-check stays inside the task's build-to-merge span.
 const LINE = /^\[([^\]]+)\] AUTO: (.*)$/;
-// The launch line: auto.mjs prints it on every start, right before the
-// baseline gate. A log with none in the window was adopted mid-epic. A run
-// whose dashboard failed to start prints the warning in its place (#277).
 const LAUNCH = /^(dashboard (started|ready) at |warning: the dashboard did not start; carrying on without it)/;
-// "baseline check skipped —" is the whole gate; "baseline check skipped:" is
-// one command inside a running baseline and closes nothing.
 const BASELINE_CLOSE = /^(continuous scheduler started|baseline check skipped —|baseline check failed before scheduling)/;
 const GATE_OPEN = /^(\S+) is a `gate: after` acceptance gate/;
 const GATE_CLOSE = /^gate (\S+) accepted/;
@@ -101,25 +71,15 @@ const PARKED = [
 ];
 const CLOSEOUT_OPEN = /^(the epic stopped with |every task passed and every gate is accepted)/;
 const CLOSEOUT_CLOSE = /^epic closed — /;
-// The cap the scheduler runs under, printed on every start (auto.mjs).
 const SCHEDULER = /^continuous scheduler started \(maxParallel=(\d+)/;
 
-/**
- * What one epic did since `since`: `{ launch, bars, maxParallel, error? }`.
- * `launch` is the first launch line in the window (null when the run was
- * adopted mid-epic); each bar is `{ kind, label, start, end, open }` in ISO
- * time, `open` bars ending at `now`. `maxParallel` is the cap on the newest
- * scheduler start in the whole log, before the window too (null when none):
- * a run adopted mid-epic still runs under it. An unreadable log gives no bars
- * and `error`, its code.
- */
 export const readActuals = ({ root, since, now }) => {
   const path = join(root, ".afk", "agent-auto.log");
   if (!existsSync(path)) return { launch: null, bars: [], maxParallel: null };
   let log;
   try { log = readFileSync(path, "utf8"); } catch (error) { return { launch: null, bars: [], maxParallel: null, error: error.code ?? error.message }; }
   const bars = [];
-  const open = new Map(); // key -> bar
+  const open = new Map();
   const begin = (key, kind, label, ts) => {
     if (open.has(key)) return;
     const bar = { kind, label, start: ts, end: null, open: true };
@@ -162,18 +122,12 @@ export const readActuals = ({ root, since, now }) => {
   return { launch, maxParallel, bars: bars.map((bar, i) => ({ ...bar, i })).sort((a, b) => Date.parse(a.start) - Date.parse(b.start) || a.i - b.i).map(({ i, ...bar }) => bar) };
 };
 
-// The machine's offset, read from Date, which follows TZ; Intl caches its zone.
 const zoneOf = (ms) => {
   const offset = -new Date(ms).getTimezoneOffset();
   const abs = Math.abs(offset);
   return `UTC${offset < 0 ? "-" : "+"}${String(Math.floor(abs / 60)).padStart(2, "0")}:${String(abs % 60).padStart(2, "0")}`;
 };
 
-/**
- * The chart's data for the open run: null when no plan is stored. `runs` is
- * the hub's run list (`listRuns`); an epic's checkout is the run whose epic
- * id (and project, when the plan names one) matches.
- */
 export const planChart = (args) => {
   try { return buildChart(args); } catch (error) { return { error: error.message }; }
 };
@@ -218,7 +172,6 @@ const pad = (n) => String(n).padStart(2, "0");
 const hhmm = (ms) => { const d = new Date(ms); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 const round = (n) => Math.round(n * 100) / 100;
 
-// Greedy tracks: each bar goes in the first track whose last bar has ended.
 const pack = (bars) => {
   const ends = [];
   return bars.map((bar) => {
@@ -236,10 +189,6 @@ const sectionOpen = (cosId) => `
   <section class="hub-sec night-plan" data-run="${esc(cosId)}" data-field="night-plan">
     <h2>Tonight's plan</h2>`;
 
-/**
- * The section's HTML, or "" when there is no chart. A chart that failed to
- * build, or throws while drawn, is one line; the rest of the page still renders.
- */
 export const renderPlan = (chart, cosId) => {
   if (!chart) return "";
   const unavailable = (reason) => `${sectionOpen(cosId)}

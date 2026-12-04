@@ -1,16 +1,3 @@
-// scripts/herdr-orphan-reap.test.mjs — a retry must free its own previous
-// attempt's orphaned herdr agent name before re-claiming it (issue #100).
-//
-// Under `runtime: herdr`, when attempt 1 fails, the agent name `afk-<task>` is
-// not released — the pane's process died but the workspace lingers idle, still
-// holding the name. Attempt 2's `agent start` then fails `agent_name_taken` and
-// the lane is recorded failed for a reason belonging to neither the ticket nor
-// attempt 1. The human workaround is `herdr workspace close <id>`, read off the
-// error's candidate list (`… pane_id=w130:p1 workspace_id=w130 …`). This proves
-// the runtime does that itself: reap the stale workspace, then re-claim.
-//
-// No live herdr: a fake `herdr` on PATH records every invocation and answers
-// with the shapes runtime-herdr.mjs reads.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -19,11 +6,7 @@ import { join } from "node:path";
 import { orphanFromNameTaken, reapTarget, runHerdrRole } from "./runtime-herdr.mjs";
 import { roleFor } from "./roles.mjs";
 
-// Lanes write workspace trust into Claude Code's global config; keep it out of
-// the real ~/.claude.json.
 process.env.CLAUDE_CONFIG_DIR = mkdtempSync(join(tmpdir(), "afk-test-claude-"));
-
-// --- the pure decision ------------------------------------------------------
 
 test("orphanFromNameTaken reads the workspace and pane the error names", () => {
   const message =
@@ -39,13 +22,9 @@ test("orphanFromNameTaken ignores errors that are not a name collision", () => {
   assert.equal(orphanFromNameTaken(undefined), null);
 });
 
-// A name collision herdr reports without a workspace to close is not reapable —
-// closing nothing is right, and inventing a target is worse.
 test("orphanFromNameTaken returns null when no workspace is named", () => {
   assert.equal(orphanFromNameTaken('{"error":{"code":"agent_name_taken","message":"in use"}}'), null);
 });
-
-// --- the reap guard: never close our own workspace --------------------------
 
 const NAMED = (ws) =>
   '{"error":{"code":"agent_name_taken","message":"agent name afk-82-2 is already ' +
@@ -55,9 +34,6 @@ test("reapTarget names a foreign orphan's workspace to reap", () => {
   assert.deepEqual(reapTarget(NAMED("wSTALE"), "wLIVE"), { workspaceId: "wSTALE", paneId: "wSTALE:p1" });
 });
 
-// THE CATASTROPHIC GUARD: a collision naming our own workspace must never be
-// reaped — closing it kills the lane we are starting. Without the guard this
-// would return the workspace and the caller would close it out from under itself.
 test("reapTarget never targets our own workspace", () => {
   assert.equal(reapTarget(NAMED("wMINE"), "wMINE"), null);
 });
@@ -67,19 +43,12 @@ test("reapTarget returns null when there is nothing to reap", () => {
   assert.equal(reapTarget('{"error":{"code":"agent_name_taken","message":"in use"}}', "wMINE"), null);
 });
 
-// --- the reap-then-start sequencing -----------------------------------------
-
-// The orphan holding the name is workspace `wSTALE`, pane `wSTALE:p1`. The fake
-// fails `agent start` with `agent_name_taken` (naming wSTALE) until that
-// workspace is closed; `pane rename wSTALE:p1 --clear` — the runtime's
-// liveness probe — fails, marking the orphan dead. So the ONLY way to a green
-// start is to close wSTALE first.
 const fixture = () => {
   const dir = mkdtempSync(join(tmpdir(), "afk-orphan-"));
   const worktree = join(dir, "lane");
   const bin = join(dir, "bin");
   const log = join(dir, "herdr.log");
-  const reaped = join(dir, "reaped"); // written once `workspace close wSTALE` runs
+  const reaped = join(dir, "reaped");
   const started = join(dir, "agent-started");
   const startedPane = join(dir, "agent-pane");
   const stopped = join(dir, "agent-stopped");
@@ -169,11 +138,6 @@ const runLane = async (fx) => {
   }
 };
 
-// On HEAD (no reap): `agent start` keeps failing `agent_name_taken`, the backoff
-// ladder exhausts (~30s of 2/4/8/16s sleeps) and the lane is recorded failed to
-// start — for a reason belonging to a previous attempt. With the fix: the orphan
-// workspace is closed and the second start succeeds. Timeout is generous so the
-// red run reaches its assertion rather than tripping the test harness.
 test("a retry reaps its own orphaned agent name before re-claiming it", { timeout: 90_000 }, async () => {
   const fx = fixture();
   try {
@@ -187,7 +151,6 @@ test("a retry reaps its own orphaned agent name before re-claiming it", { timeou
     );
     const starts = list.filter((call) => call.startsWith("agent start"));
     assert.equal(starts.length, 2, `expected one blocked start and one recovery:\n${list.join("\n")}`);
-    // The reap must precede the successful re-claim, not follow it.
     const close = list.findIndex((c) => c === "workspace close wSTALE");
     const lastStart = list.lastIndexOf(starts[starts.length - 1]);
     assert.ok(close < lastStart, `the name was re-claimed before the orphan was reaped:\n${list.join("\n")}`);

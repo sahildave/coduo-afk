@@ -1,7 +1,3 @@
-// scripts/herdr-naming.test.mjs — the two things the operator's sidebar depends
-// on: which transcript belongs to a lane, and what a row is called.
-//
-// Both were found by the first live epic run (docs/findings.md 3.6, 3.7).
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -9,12 +5,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { roleFor } from "./roles.mjs";
 
-// Lanes write workspace trust into Claude Code's global config; keep it out of
-// the real ~/.claude.json.
 process.env.CLAUDE_CONFIG_DIR = mkdtempSync(join(tmpdir(), "afk-test-claude-"));
 
-// The transcript probe is intentionally hermetic: the runtime reads the
-// process home, and this test must not write into a user's real Claude data.
 const testHome = mkdtempSync(join(tmpdir(), "afk-herdr-home-"));
 const previousHome = process.env.HOME;
 process.env.HOME = testHome;
@@ -26,17 +18,10 @@ test.after(() => {
   rmSync(testHome, { recursive: true, force: true });
 });
 
-// --- transcript binding -----------------------------------------------------
-
 const transcriptDir = (cwd) =>
   resolve(testHome, ".claude", "projects", cwd.replace(/[^A-Za-z0-9]/g, "-"));
 
 test("a lane binds to the transcript carrying its own prompt, not the newest one", () => {
-  // The merger runs with cwd = the repo root, which is exactly where a HUMAN's
-  // Claude Code session in that repo writes its transcript. Newest-file-wins
-  // bound the merger to the operator's own session: it reported their tokens as
-  // the lane's, then read the word "auth" out of their conversation and declared
-  // the login dead, failing an integration whose merge was never attempted.
   const cwd = mkdtempSync(join(tmpdir(), "afk-transcript-"));
   const dir = transcriptDir(cwd);
   mkdirSync(dir, { recursive: true });
@@ -45,20 +30,15 @@ test("a lane binds to the transcript carrying its own prompt, not the newest one
   const human = join(dir, "human.jsonl");
   try {
     writeFileSync(mine, JSON.stringify({ text: `Read the file ${promptPath}` }) + "\n");
-    // Written second, so it is strictly newer than the lane's own transcript.
     writeFileSync(human, JSON.stringify({ text: "we should fix the auth death path" }) + "\n");
 
     assert.equal(transcriptFile(cwd, 0, promptPath), mine);
-    // And a lane whose agent has not spoken yet binds to NOTHING rather than
-    // adopting whichever session happens to be active in the same directory.
     assert.equal(transcriptFile(cwd, 0, `${cwd}/.afk/runs/9/builder-1/prompt.md`), null);
   } finally {
     rmSync(dir, { recursive: true, force: true });
     rmSync(cwd, { recursive: true, force: true });
   }
 });
-
-// --- sidebar labels ---------------------------------------------------------
 
 const repoWithEpic = (epic) => {
   const root = mkdtempSync(join(tmpdir(), "afk-label-"));
@@ -204,8 +184,6 @@ test("the epic row drops the redundant `Epic:` prefix and clips on a word", () =
   assert.ok(!/Epic:/i.test(label), label);
   assert.match(label, /^#3 · throwaway run/);
   assert.ok(label.length <= 39, `${label} (${label.length})`);
-  // Clipped between words: what survives must end exactly where a word ends in
-  // the untruncated string, never part-way through one.
   const full = "#3 · throwaway run to validate afk epic end to end";
   const kept = label.slice(0, -1);
   assert.ok(full.startsWith(kept), `${kept} is not a prefix of ${full}`);

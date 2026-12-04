@@ -1,18 +1,3 @@
-// scripts/closeout-gate.test.mjs — the gate over the closeout fix pass's commit.
-//
-// Issue #78, measured on `owner/quillnote` wave-34 (2026-09-04, the last
-// wave of the night). A wave runs lanes, passes their gates, integrates,
-// reviews — and then the fix pass commits. That commit is the branch tip and no
-// check in the wave ever ran over it: wave-34's five gates ran at `f2e2fa1`,
-// the merge two commits below `18cdd44`. Normally the next wave's baseline
-// covers it within minutes. The last wave of a run has no next wave.
-//
-// Three layers, in dependence order:
-//
-//   1. `runCloseoutGate` itself — does the chain run, and only when HEAD moved.
-//   2. `runAuto`'s close actually reaching it, with the fixer's agent injected
-//      so the pass produces a real commit without an agent call.
-//   3. the wave digest saying which way it went, over the two-wave fixture.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -43,7 +28,6 @@ import { cliWaveRun } from "./wave.mjs";
 import { readConfig, writeConfig } from "./test-helpers.mjs";
 import { freePort } from "./free-port.mjs";
 
-// Each runAuto below installs its own exit/signal handlers.
 process.setMaxListeners(60);
 
 const gitIn = (cwd, ...args) =>
@@ -62,17 +46,12 @@ const seedRepo = (root) => {
   return root;
 };
 
-// ---------------------------------------------------------------------------
-// 1. The gate itself
-// ---------------------------------------------------------------------------
-
 test("the chain re-runs over the fix pass's commit and the record names that sha", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "afk-gate-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   seedRepo(root);
   const before = headOf(root);
 
-  // The fix pass, as prompts/fixer.md step 4 leaves the tree: a commit.
   writeFileSync(join(root, "repair.txt"), "repaired\n");
   gitIn(root, "add", "-A");
   gitIn(root, "commit", "-qm", "fix: closeout findings for #wave-34");
@@ -95,7 +74,6 @@ test("the chain re-runs over the fix pass's commit and the record names that sha
   assert.equal(gate.headBefore, before);
   assert.deepEqual(gate.checks, ["swift build", "swift test"]);
   assert.deepEqual(seen, [{ commands: ["swift build", "swift test"], cwd: root }]);
-  // On disk, next to the fix report, so the wave can read it before archiving.
   assert.deepEqual(JSON.parse(readFileSync(closeoutGatePath(root, "wave-34"), "utf8")), gate);
   assert.deepEqual(readCloseoutGate(root, "wave-34"), gate);
   assert.match(renderCloseoutGateLine(gate), /gated: \*\*yes\*\*/);
@@ -103,10 +81,6 @@ test("the chain re-runs over the fix pass's commit and the record names that sha
 });
 
 test("a fix pass that committed nothing costs no checks at all", async (t) => {
-  // The cost control the issue asks for: "run it only when the fix pass actually
-  // committed something — most closeouts commit nothing". A tip that has not
-  // moved is still the commit the wave's own gates ran over, and re-running them
-  // would buy a second identical green per wave.
   const root = mkdtempSync(join(tmpdir(), "afk-gate-noop-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   seedRepo(root);
@@ -124,16 +98,11 @@ test("a fix pass that committed nothing costs no checks at all", async (t) => {
   assert.equal(gate.fixSha, null);
   assert.equal(gate.head, before);
   assert.deepEqual(gate.checks, []);
-  // Recorded either way — "gated: n/a" is a fact about the wave, not silence.
   assert.equal(existsSync(closeoutGatePath(root, "wave-01")), true);
   assert.match(renderCloseoutGateLine(gate), /committed nothing/);
 });
 
 test("with a lighter `integrationChecks`, an unmoved tip still gets the full chain", async (t) => {
-  // `no_commit` is only free because the last integration ran the full chain
-  // over the tip. A project that set `integrationChecks` to something lighter
-  // has no full gate anywhere after the baseline unless this one runs, and its
-  // pre-push e2e proof has no tree to stand on.
   const root = mkdtempSync(join(tmpdir(), "afk-gate-light-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   seedRepo(root);
@@ -151,15 +120,11 @@ test("with a lighter `integrationChecks`, an unmoved tip still gets the full cha
   assert.equal(gate.status, "passed");
   assert.equal(gate.fixSha, before);
   assert.deepEqual(seen, [{ commands: ["pnpm run check", "pnpm run test:e2e"], cwd: root }]);
-  // Not "re-run over the fix commit": there is none, and the line says why it ran.
   assert.match(renderCloseoutGateLine(gate), /gated: \*\*yes\*\*/);
   assert.doesNotMatch(renderCloseoutGateLine(gate), /fix pass/);
 });
 
 test("a re-close after only status commits reuses the tip gate instead of re-running it", async (t) => {
-  // The runner commits task status between a close and a re-close (a restart,
-  // --redo-close). Under `integrationChecks` an unmoved tip runs the full chain,
-  // so without this tolerance every re-close paid it again for no new code.
   const root = mkdtempSync(join(tmpdir(), "afk-gate-reclose-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   seedRepo(root);
@@ -193,10 +158,6 @@ test("an `integrationChecks` that already holds the full chain adds no closeout 
 });
 
 test("a red chain is recorded loudly and still returns — it never sinks the close", async (t) => {
-  // FAIL DIRECTION, asserted rather than described. `runCloseoutFixer`'s
-  // contract is that the fix pass never throws and never changes the epic's
-  // outcome; a gate that could throw would break it, and would hand the fixer
-  // the lifecycle authority docs/epic-schema.md refuses it.
   const root = mkdtempSync(join(tmpdir(), "afk-gate-red-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   seedRepo(root);
@@ -225,11 +186,6 @@ test("a red chain is recorded loudly and still returns — it never sinks the cl
 });
 
 test("a chain that could not run leaves an `unavailable` record on disk, not silence", async (t) => {
-  // The one case #78's criterion names that fell on the unsafe side. An
-  // unavailable gate was set into `close.fixGate` in state and never written to
-  // `gate.json` — and the wave digest reads `gate.json` and nothing else, so
-  // `readCloseoutGate` returned null and the digest printed "n/a — no fix pass
-  // ran" over a tip that ran a pass and gated none of it.
   const root = mkdtempSync(join(tmpdir(), "afk-gate-unavailable-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   seedRepo(root);
@@ -250,13 +206,11 @@ test("a chain that could not run leaves an `unavailable` record on disk, not sil
   assert.equal(gate.status, "unavailable");
   assert.equal(gate.problem, "xcodebuild is not installed");
   assert.equal(gate.fixSha, fixSha, "the commit nothing checked must still be named");
-  // The assertion that matters: on disk, where the digest looks.
   assert.equal(existsSync(closeoutGatePath(root, "wave-34")), true);
   assert.deepEqual(readCloseoutGate(root, "wave-34"), gate);
   const line = renderCloseoutGateLine(readCloseoutGate(root, "wave-34"));
   assert.match(line, /gated: \*\*no\*\*/);
   assert.match(line, /xcodebuild is not installed/);
-  // And it never reads as the "no fix pass ran" line, which is a different claim.
   assert.equal(line.includes("no fix pass ran"), false);
 });
 
@@ -304,16 +258,10 @@ test("a close that happens twice does not re-run the chain over a commit it alre
   assert.equal(again.ranAt, first.ranAt);
 });
 
-// ---------------------------------------------------------------------------
-// 2. `runAuto`'s close reaching the gate
-// ---------------------------------------------------------------------------
-
 const gateHeadsTail = (heads) => heads[heads.length - 1] ?? null;
 
 
 const fakeClaude = (() => {
-  // The auth preflight is the only agent this file spawns through PATH: the
-  // task is pre-seeded passed and the verifier and fixer are both injected.
   const bin = mkdtempSync(join(tmpdir(), "afk-gate-bin-"));
   writeFileSync(join(bin, "claude"), "#!/bin/sh\nexit 0\n");
   chmodSync(join(bin, "claude"), 0o755);
@@ -336,15 +284,6 @@ const verifierReport = (over = {}) => ({
   ...over,
 });
 
-/**
- * A closed epic in a real repository, with the two closeout agents faked.
- *
- * Copied from `epic-close.test.mjs`'s harness rather than rewritten. The
- * deltas: `baselineChecks` is a command that APPENDS THE HEAD IT SAW to a file,
- * which is the only way to prove the chain ran over the fix commit rather than
- * merely being recorded as having, and the fixer's agent is injected so the
- * pass leaves a real commit.
- */
 const closedEpic = async ({ mustFix, commit, before = null, fixAgent = null, config = {}, baselineCheck = null }) => {
   const repo = realpathSync(mkdtempSync(join(tmpdir(), "afk-gate-close-")));
   const marker = join(repo, "..", `${repo.split("/").pop()}-gates.txt`);
@@ -384,7 +323,6 @@ const closedEpic = async ({ mustFix, commit, before = null, fixAgent = null, con
     tasks: [{ id: "204", title: "task 204", dependsOn: [], checks: ["true"], allowedPaths: ["**"] }],
   };
 
-  // Whatever an interrupted earlier close left on disk and on the branch.
   before?.({ repo, git });
 
   const previousPath = process.env.PATH;
@@ -397,8 +335,6 @@ const closedEpic = async ({ mustFix, commit, before = null, fixAgent = null, con
       dag,
       root: repo,
       interactive: false,
-      // A fixture may give the repo a github.com origin; the suite must not
-      // depend on the host's own `gh` login (#214).
       preflightProbeOverrides: { ghAuthProbe: null },
       verify: async () => verifierReport({ mustFix }),
       commentOnEpic: () => ({ status: 0 }),
@@ -434,10 +370,6 @@ const closedEpic = async ({ mustFix, commit, before = null, fixAgent = null, con
 };
 
 test("a closeout that commits a repair leaves the chain re-run over that commit", async (t) => {
-  // The measured failure, reproduced: the fix commit is the branch tip, and
-  // before this existed the last check of the run had been run two commits below
-  // it. `gateHeads` is what each chain run saw as HEAD, so the assertion is that
-  // a check REALLY executed against the fix commit — not that a record says so.
   const run = await closedEpic({ mustFix: ["reroute the appearance test"], commit: true });
   t.after(run.cleanup);
 
@@ -451,19 +383,11 @@ test("a closeout that commits a repair leaves the chain re-run over that commit"
     `the chain never ran over the fix commit; it saw ${JSON.stringify(run.gateHeads)}`,
   );
   assert.equal(run.gateHeads.length, 3, "the run's baseline, the gate before the review, then the gate over the fix commit");
-  // The artifact the wave digest reads, in the run's own `.afk/`.
   assert.equal(readCloseoutGate(run.repo, "203").fixSha, run.head);
-  // Advisory, as the fix pass is: a gated close is still a close.
   assert.equal(run.state.epicClose.lifecycle, "closed");
 });
 
 test("a restart inside the crash window gates the fix commit instead of calling it absent", async (t) => {
-  // THE CRASH WINDOW: the fixer commits, then the runner dies before the gate
-  // is written. On the way back up the fixer's `reuse` returns its report and
-  // commits nothing, so a `headBefore` read here is the fix commit itself,
-  // `head === headBefore`, and the gate records "the fix pass committed
-  // nothing" — over the one commit on the branch nothing has ever checked. That
-  // is quillnote wave-34 again, this time with an artifact asserting it is fine.
   let fixAgentCalls = 0;
   const run = await closedEpic({
     mustFix: ["reroute the appearance test"],
@@ -474,8 +398,6 @@ test("a restart inside the crash window gates the fix commit instead of calling 
       writeFileSync(join(repo, "repair.txt"), "the repair the crash interrupted\n");
       git("add", "-A");
       assert.equal(git("commit", "-qm", "fix: closeout findings for #203").status, 0);
-      // The fixer's report as the interrupted pass left it: keyed on the review
-      // it answered, and carrying the head as it was BEFORE the commit above.
       mkdirSync(join(repo, ".afk", "fixer", "203"), { recursive: true });
       writeFileSync(
         join(repo, ".afk", "fixer", "203", "report.json"),
@@ -494,7 +416,6 @@ test("a restart inside the crash window gates the fix commit instead of calling 
           rawPath: null,
         })}\n`,
       );
-      // No `gate.json`: that is what "killed before the gate" means here.
     },
   });
   t.after(run.cleanup);
@@ -522,9 +443,6 @@ test("a closeout that commits nothing pays for no chain run after the pre-review
 });
 
 test("runAuto's closeout gate records an environment rerun in state.gateReruns (#77 review)", async (t) => {
-  // The run's baseline is run 1; the gate before the review is run 2, and goes
-  // red on a held port; its rerun is run 3. The rerun only reaches state when
-  // runAuto hands the gate its state and saver.
   const run = await closedEpic({
     mustFix: [],
     commit: false,
@@ -542,12 +460,6 @@ test("runAuto's closeout gate records an environment rerun in state.gateReruns (
   assert.equal(reruns[0].passed, true);
 });
 
-// ---------------------------------------------------------------------------
-// 2b. The artefact sweep at close (#110)
-// ---------------------------------------------------------------------------
-
-// The run branch as Lumina's Futari v2 close found it: this epic's lane
-// artefacts under both prefixes, and a sibling epic's beside them.
 const seedArtefacts = ({ repo, git }) => {
   for (const [relative, body] of [
     [".afk-runs/204/verification.json", "{}\n"],
@@ -584,21 +496,16 @@ test("closing an epic sweeps its own run artefacts off the branch, after the fix
   assert.equal(sweep.commit, run.head, "the sweep is the last commit of the close");
   const subject = spawnSync("git", ["log", "-1", "--format=%s"], { cwd: run.repo, encoding: "utf8" }).stdout.trim();
   assert.equal(subject, "afk: sweep run artefacts for epic 203");
-  // ORDER: the gate ran over the fix commit, which is the sweep's parent — so
-  // the sweep came after the gate, and the gate never ran over the sweep.
   const gate = run.state.epicClose.fixGate;
   assert.equal(gate.status, "passed");
   const parent = spawnSync("git", ["rev-parse", "HEAD^"], { cwd: run.repo, encoding: "utf8" }).stdout.trim();
   assert.equal(gate.fixSha, parent);
   assert.equal(gateHeadsTail(run.gateHeads), parent);
   assert.equal(run.state.epicClose.lifecycle, "closed");
-  // The closeout's own head is the swept tip, so a re-entry compares like with like.
   assert.equal(run.state.epicClose.closeout.head, run.head);
 });
 
 test("the close row is written before the artefact sweep commits (#177 story 2)", async (t) => {
-  // A post-commit hook records, at each commit, whether the close row is on
-  // disk yet. The sweep is the close's last commit, so its line must say yes.
   const measure = mkdtempSync(join(tmpdir(), "afk-gate-measure-"));
   const seen = join(measure, "seen.txt");
   const previous = process.env.AFK_MEASURE_ROOT;
@@ -649,10 +556,6 @@ test("`sweepRunArtefacts: false` keeps every artefact where it was", async (t) =
   assert.equal(subject, "lanes: run artefacts");
 });
 
-// ---------------------------------------------------------------------------
-// 3. The digest, and the last wave of a run
-// ---------------------------------------------------------------------------
-
 const digestFor = (closeoutGate) =>
   renderDigest({
     id: "wave-34",
@@ -665,8 +568,6 @@ const digestFor = (closeoutGate) =>
   });
 
 test("the digest says which way the tip went, and can say it three ways", () => {
-  // Before this section the digest could not distinguish a wave whose tip was
-  // gated from one whose tip was not — the sentence the issue asks for.
   const gated = digestFor({
     status: "passed",
     head: "18cdd44",
@@ -691,7 +592,6 @@ test("the digest says which way the tip went, and can say it three ways", () => 
   assert.match(red, /gated: \*\*yes\*\*, and it FAILED/);
   assert.match(red, /AppearanceContrastTests failed/);
 
-  // No fix pass ran at all — a verifier that could not produce a usable report.
   assert.match(digestFor(null), /gated: \*\*n\/a\*\* — no fix pass ran/);
 });
 
@@ -705,11 +605,6 @@ const wgit = (cwd, args) => {
 };
 
 test("the last wave of a run does not end on an ungated tip", async (t) => {
-  // THE TWO-WAVE FIXTURE. `tasks/` here is wave-01 = {task-01-model,
-  // task-03-docs}, wave-02 = {task-02-picker}, so wave-02 is the last wave of
-  // the run and there is no later baseline to cover it. Its closeout commits a
-  // repair — quillnote wave-34's shape exactly — and the run must end with the
-  // base branch sitting on a commit a check chain has actually seen.
   const dir = mkdtempSync(join(tmpdir(), "afk-gate-wave-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const repo = join(dir, "repo");
@@ -725,19 +620,6 @@ test("the last wave of a run does not end on an ungated tip", async (t) => {
   wgit(repo, ["add", "-A"]);
   wgit(repo, ["commit", "-qm", "init"]);
 
-  // `io.runWave` is SYNCHRONOUS — the real one is a `spawnSync` of `afk auto`,
-  // and the driver does not await it. A promise-returning fake is therefore
-  // still running when the digest is written, which is a fake bug, not a
-  // finding. So the closeout stand-in runs where the real one does: in a child
-  // process, which is also the only way it can be async and still be finished
-  // when the driver looks.
-  //
-  // AND IT CALLS `runAuto`, not `runCloseoutGate`. This is #78's flagship
-  // property, and while the stand-in invoked the gate itself the whole of
-  // `auto.mjs`'s wiring could be deleted and this test stayed green — it
-  // asserted everything about the gate except that anything reaches it.
-  // `verify` and the fixer's agent are injected so no agent is spawned; the
-  // path from the close to the gate is the production one.
   const chainLog = join(dir, "chain-saw.txt");
   const closeout = join(dir, "closeout.mjs");
   writeFileSync(closeout, [
@@ -749,13 +631,10 @@ test("the last wave of a run does not end on an ungated tip", async (t) => {
     "const [runRoot, branch, commit, log] = process.argv.slice(2);",
     'const git = (...a) => execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...a],',
     '  { cwd: runRoot, encoding: "utf8" }).trim();',
-    // The auth preflight is the only agent that would reach PATH.
     'const bin = mkdtempSync(join(tmpdir(), "afk-gate-wave-bin-"));',
     'writeFileSync(join(bin, "claude"), "#!/bin/sh\\nexit 0\\n");',
     'chmodSync(join(bin, "claude"), 0o755);',
     "process.env.PATH = `${bin}:${process.env.PATH}`;",
-    // Picked in the parent. Left to itself the child derives a port from its
-    // own pid, which is the collision the rest of this file just stopped doing.
     `process.env.PORT = ${JSON.stringify(String(await freePort()))};`,
     'mkdirSync(join(runRoot, ".afk"), { recursive: true });',
     "const tasks = JSON.parse(process.argv[6]);",
@@ -766,10 +645,6 @@ test("the last wave of a run does not end on an ungated tip", async (t) => {
     '  tasks: Object.fromEntries(tasks.map((id) => [id, { lifecycle: "passed", builderAttempt: 1, integrationAttempt: 1 }])),',
     "}));",
     "await runAuto({",
-    // `baselineChecks` APPENDS THE HEAD IT SAW, which is the only way to prove
-    // a check really executed over the fix commit rather than being recorded as
-    // having. The lanes are pre-seeded passed, so this chain runs twice at most:
-    // the run's own baseline, and the gate.
     '  config: { maxParallel: 1, defaultChecks: ["true"], baselineChecks: [`git rev-parse HEAD >> \'${log}\'`] },',
     "  dag: { epic: { id: branch, title: branch }, branch,",
     '    tasks: tasks.map((id) => ({ id, title: id, dependsOn: [], checks: ["true"], allowedPaths: ["**"] })) },',
@@ -793,17 +668,12 @@ test("the last wave of a run does not end on an ungated tip", async (t) => {
     "}).then((status) => { if (status) { console.log(`runAuto exited ${status}`); process.exit(1); } });",
   ].join("\n"));
 
-  // Stands in for `afk auto`: it does what a real wave does to the branch, then
-  // what its closeout does after the gates have passed. Only the LAST wave's
-  // fix pass commits, which is quillnote wave-34's shape exactly.
   const runWave = ({ runRoot, branch, taskIds }) => {
     for (const id of taskIds) {
       writeFileSync(join(runRoot, `${id}.txt`), "work\n");
       wgit(runRoot, ["add", "-A"]);
       wgit(runRoot, ["commit", "-qm", `${id} done`]);
     }
-    // `.afk/state.json` is written by the child, which is where `runAuto` reads
-    // it: the lanes are pre-seeded passed so the close is all that runs.
     const closed = spawnSync(
       process.execPath,
       [closeout, runRoot, branch, branch === "wave-02" ? "yes" : "no", chainLog, JSON.stringify(taskIds)],
@@ -835,21 +705,13 @@ test("the last wave of a run does not end on an ungated tip", async (t) => {
   assert.equal(status, 0, said.join("\n"));
 
   const digest = (id) => readFileSync(join(repo, "docs", "afk-runs", `${id}.md`), "utf8");
-  // Wave 1's closeout commits nothing, which the digest says rather than
-  // leaving the reader to assume.
   assert.match(digest("wave-01"), /gated: \*\*yes\*\* — no fix commit/);
-  // Wave 2's does, and the chain saw it.
   const gate = JSON.parse(
     readFileSync(join(repo, ".afk", "archive", "wave-02", "fixer", "wave-02", "gate.json"), "utf8"),
   );
   assert.equal(gate.status, "passed");
   assert.match(digest("wave-02"), new RegExp(`closeout fix \`${gate.fixSha}\` gated: \\*\\*yes\\*\\*`));
 
-  // THE PROPERTY: the run ended with every code commit on the base branch
-  // having been seen by a check chain. quillnote wave-34 ended one code commit
-  // past its last check. The driver's own bookkeeping commit sits above the fix
-  // commit — it carries the log, the digest and the filed task files and no
-  // code, which is why it is named here rather than gated.
   const tip = wgit(repo, ["rev-parse", "wave-02"]);
   assert.equal(gate.fixSha, tip, "the last wave's gate must be about its branch tip");
   assert.deepEqual(
@@ -877,7 +739,6 @@ test("force runs the chain over a tip no fix commit moved, and a second call reu
   const gate = await runCloseoutGate({ ...args, force: true });
   assert.equal(gate.status, "passed");
   assert.deepEqual(gate.checks, ["npm test"]);
-  // The post-fix call over the same head costs nothing.
   const again = await runCloseoutGate(args);
   assert.deepEqual(again, gate);
   assert.equal(runs, 1);

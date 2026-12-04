@@ -1,22 +1,3 @@
-// scripts/merge-guards.mjs — the merge guardrails (epic #186, #188).
-//
-// One evaluation of every guardrail an unattended merge or a delegated
-// acceptance must clear. Two callers: the Runner at the `awaiting_acceptance`
-// park and `afk epic <n> --accept=<id> --delegated` (scripts/auto.mjs), and the
-// merge verb (#187). Neither may skip a guardrail; there is no flag for it.
-//
-// Each guardrail returns `{ name, status: "pass" | "fail" | "wait", evidence }`.
-// `wait` is "not decided yet" (a CI check still running) and is never a pass.
-//
-// Fail direction: CLOSED, every one. A missing or unreadable input — no fixer
-// report, a report that is not JSON, no closeout review, no one-way-door globs,
-// a `gh` or `git` call that failed — is a `fail` naming the input, never a
-// pass and never a throw. The cost of a wrong pass is a merge or a sign-off
-// nobody gave; the cost of a wrong fail is a gate that waits for the owner.
-//
-// `gh` and `git` arrive as injectable runners, the `exec` pattern of
-// `findEpicPr` in scripts/pr.mjs: `(command, options) => { status, stdout, stderr }`.
-
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -31,8 +12,6 @@ import { readVerifierReport } from "./verifier.mjs";
 import { describeWaiver, findingId, ownerCleared, readFates } from "./fate.mjs";
 
 export const MAX_MUST_FIX = 4;
-// The screenshot bar (docs/product/chief-of-staff/discussion.md): a baseline
-// that moved by more than 1% of its pixels is a change a human looks at.
 export const MAX_PIXEL_SHARE = 0.01;
 
 const pass = (name, evidence) => ({ name, status: "pass", evidence });
@@ -40,23 +19,15 @@ const fail = (name, evidence) => ({ name, status: "fail", evidence });
 const wait = (name, evidence) => ({ name, status: "wait", evidence });
 const short = (sha) => (sha ? String(sha).slice(0, 12) : "(none)");
 
-/** Where walkthrough evidence lives; outside the repo and outside `.afk/`. */
 export const acceptanceRoot = (env = process.env) =>
   env.AFK_ACCEPTANCE_ROOT || join(homedir(), ".afk-claude", "acceptance");
 export const walkthroughDir = ({ root = acceptanceRoot(), repo, epicId, taskId }) =>
   join(root, String(repo).replace("/", "-"), String(epicId), String(taskId));
 
-/** Every guardrail passed. A `wait` is not a pass. */
 export const guardsPassed = (guards) => guards.length > 0 && guards.every((guard) => guard.status === "pass");
 export const guardsNotPassed = (guards) => guards.filter((guard) => guard.status !== "pass");
 export const renderGuard = (guard) => `${guard.status === "pass" ? "✓" : guard.status === "wait" ? "…" : "✗"} ${guard.name}: ${guard.status} — ${guard.evidence}`;
 
-/**
- * The project's one-way-door globs, read off the `oneWayDoors` key the sibling
- * epic's lint declared (scripts/criteria-lints.mjs). Null when undeclared or
- * malformed: the caller fails, because "no doors" cannot be told from "nobody
- * said".
- */
 export const doorGlobs = (config) => {
   const doors = config?.oneWayDoors;
   if (!doors || typeof doors !== "object" || Array.isArray(doors)) return null;
@@ -66,18 +37,10 @@ export const doorGlobs = (config) => {
 };
 const matchesAny = (globs, path) => globs.some((glob) => globToRegExp(glob).test(path));
 
-// ---------------------------------------------------------------------------
-// PNG: decode 8-bit RGB/RGBA, non-interlaced, with node:zlib only.
-// ---------------------------------------------------------------------------
-
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 export const isPng = (buffer) => Buffer.isBuffer(buffer) && buffer.length > PNG_SIGNATURE.length
   && buffer.subarray(0, 8).equals(PNG_SIGNATURE);
 
-/**
- * @returns {{width: number, height: number, rgba: Buffer}}
- * @throws on anything it does not support, by name
- */
 export const decodePng = (buffer) => {
   if (!isPng(buffer)) throw new Error("not a PNG");
   let offset = 8;
@@ -141,10 +104,6 @@ export const decodePng = (buffer) => {
   return { width: header.width, height: header.height, rgba: out };
 };
 
-/**
- * The share of pixels whose RGBA differs, 0..1. Different dimensions, or a
- * side that will not decode, is `Infinity` — above any bar — with the reason.
- */
 export const pngDifference = (before, after) => {
   let a;
   let b;
@@ -165,21 +124,8 @@ export const pngDifference = (before, after) => {
   return { share: pixels ? changed / pixels : Infinity, changed, pixels, reason: `${changed} of ${pixels} pixels differ` };
 };
 
-// ---------------------------------------------------------------------------
-// Delegation, recorded at launch
-// ---------------------------------------------------------------------------
-
 export const DELEGATE_EVIDENCE = ["walkthrough"];
 
-/**
- * Merge the delegations a launch supplies into the ones state holds. Pure.
- * Additive, like `--instructions`: a new id is added, the same id with the
- * same condition and evidence is a no-op, and the same id with anything
- * different is refused — a restart cannot rewrite what the owner delegated.
- *
- * @param {{id: string, condition: string, evidence?: string|null}[]} supplied
- * @returns {{ok: true, delegations: object, waiver: object|null, added: string[]} | {ok: false, reason: string}}
- */
 export const mergeDelegations = ({ dag, supplied = [], existing = {}, waiver = null, existingWaiver = null, inLane = null, at = new Date().toISOString() }) => {
   if ((supplied.length || waiver) && inLane) {
     return { ok: false, reason: `refusing --delegate inside task ${inLane}'s agent environment. A gate is delegated by a human at launch, not by a lane` };
@@ -223,32 +169,12 @@ export const mergeDelegations = ({ dag, supplied = [], existing = {}, waiver = n
   return { ok: true, delegations, waiver: kept, added };
 };
 
-/** Delegations and the waiver as log lines, for the launch and `afk status`. */
 export const renderDelegations = (delegations = {}, waiver = null) => [
   ...Object.entries(delegations ?? {}).map(([id, entry]) =>
     `#${id} delegated at ${entry.at}: "${entry.condition}"${entry.evidence ? ` (needs ${entry.evidence} evidence)` : ""}`),
   ...(waiver ? [`user-facing waiver recorded at ${waiver.at}: "${waiver.reason}"`] : []),
 ];
 
-// ---------------------------------------------------------------------------
-// The guardrails
-// ---------------------------------------------------------------------------
-
-/**
- * Evaluate every guardrail. Never throws: a guardrail that throws is a `fail`
- * carrying the error.
- *
- * @param {object} ctx
- * @param {string} ctx.root          the epic's checkout, on its branch
- * @param {string} ctx.epicId
- * @param {string|null} ctx.taskId   the gate being accepted, when there is one
- * @param {object} ctx.state         parsed .afk/state.json
- * @param {object} ctx.config        the loaded project config
- * @param {string} [ctx.base]        the epic's base branch, fetched from `origin`
- * @param {string|null} [ctx.repo]   owner/name; asked of `gh` when absent
- * @param {object|null} [ctx.delegation] `state.delegations[taskId]`
- * @returns {{name: string, status: "pass"|"fail"|"wait", evidence: string}[]}
- */
 export const evaluateMergeGuards = (ctx) => {
   const c = withInputs(ctx);
   const guards = [
@@ -265,7 +191,6 @@ export const evaluateMergeGuards = (ctx) => {
   return guards.map(([name, guard]) => runGuard(name, guard, c));
 };
 
-/** One guardrail by name, with the same never-throw wrapper. */
 export const evaluateGuard = (name, ctx) => {
   const guard = GUARDS[name];
   if (!guard) throw new Error(`unknown guardrail ${name}`);
@@ -280,8 +205,6 @@ const runGuard = (name, guard, c) => {
   }
 };
 
-// The inputs, read lazily and once, so a guardrail that never needs `gh` never
-// calls it and a test scripts only what the guardrail under test reads.
 const withInputs = (ctx) => {
   const git = ctx.git ?? run;
   const gh = ctx.gh ?? run;
@@ -315,7 +238,6 @@ const withInputs = (ctx) => {
     base: ctx.base ?? "main",
     close: ctx.state?.epicClose ?? null,
     head: () => once("head", () => String(gitOk("git rev-parse HEAD")).trim()),
-    // Fetched once; every guardrail that diffs against the base reads this ref.
     baseRef: () => once("base", () => {
       gitOk(`git fetch --quiet origin ${shellQuote(c.base)}`);
       const ref = `origin/${c.base}`;
@@ -331,8 +253,6 @@ const withInputs = (ctx) => {
       return report;
     }),
     gate: () => readCloseoutGate(root, epicId),
-    // The fates ledger (#228), read once. An unreadable line throws, so every
-    // guard that reads it fails closed naming the line.
     fates: () => once("fates", () => {
       const ledger = readFates(root, epicId);
       if (ledger.problems.length) throw new Error(ledger.problems.join("; "));
@@ -361,15 +281,10 @@ const readJson = (path, what) => {
 
 const mustFixLines = (review) => (Array.isArray(review?.mustFix) ? review.mustFix.map(String) : []);
 const mustFixItems = (fixer) => (fixer?.items ?? []).filter((item) => item?.source === "must-fix");
-// A finding the owner accepted or dropped with `afk fate` (#228), matched by
-// any of the texts it was raised under.
 const ownerWaiver = (fates, ...titles) => titles.flat().filter(Boolean).map((title) => fates.get(findingId(title))).find(ownerCleared) ?? null;
 const ownerFated = (fates, ...titles) => Boolean(ownerWaiver(fates, ...titles));
-// Every waiver, named in the guard's output so `afk merge` shows the owner each
-// finding a fate lifted, who decided and where they said it (#235 S3).
 const waivedText = (waivers) => (waivers.length ? `; waived ${waivers.map(describeWaiver).join("; waived ")}` : "");
 
-// 1. The review read the head, or the head moved only by status commits.
 const reviewAtHead = (c) => {
   const name = "review-at-head";
   const verifier = c.close?.verifier ?? null;
@@ -382,7 +297,6 @@ const reviewAtHead = (c) => {
     : fail(name, `${evidence}: the head has more than the runner's status commits on top of the review`);
 };
 
-// 2. No must-fix left open after the fixer, and its gate green at the head.
 const mustFixCleared = (c) => {
   const name = "must-fix-cleared";
   let fixer;
@@ -396,9 +310,6 @@ const mustFixCleared = (c) => {
   }
   const verifier = c.close?.verifier ?? null;
   if (!verifier) return fail(name, "no closeout review in the run state, so the fixer's report answers nothing");
-  // The re-review `afk close --redo` runs after the one fix pass (#235 S7): no
-  // fixer answers it, so its own must-fix lines are judged against the fates.
-  // Only a review close.mjs marked as that; any other mismatch is stale.
   if (verifier.afterFixPass === true && (fixer.reviewHead ?? null) !== (verifier.head ?? null)) {
     let review;
     let fates;
@@ -450,7 +361,6 @@ const mustFixCleared = (c) => {
   return pass(name, counts);
 };
 
-// 3. Four or fewer must-fix items.
 const mustFixCount = (c) => {
   const name = "must-fix-count";
   if (!c.close?.verifier) return fail(name, "no closeout review in the run state");
@@ -474,7 +384,6 @@ const mustFixCount = (c) => {
     : fail(name, `${count} must-fix items, above ${MAX_MUST_FIX}, the owner decides`);
 };
 
-// 4. No must-fix, fixed or open, touches a one-way door.
 const mustFixOneWay = (c) => {
   const name = "must-fix-one-way";
   const globs = doorGlobs(c.config);
@@ -505,7 +414,6 @@ const mustFixOneWay = (c) => {
 const CHECK_PASS = new Set(["SUCCESS", "SKIPPED", "NEUTRAL"]);
 const CHECK_WAIT = new Set(["PENDING", "QUEUED", "IN_PROGRESS", "EXPECTED", "WAITING", "REQUESTED"]);
 
-// 5. Every check on the PR concluded success, skipped or neutral.
 const ciGreen = (c) => {
   const name = "ci-green";
   const repo = c.repo();
@@ -519,8 +427,6 @@ const ciGreen = (c) => {
   } catch {
     checks = null;
   }
-  // `gh pr checks` exits non-zero while a check is pending or failed, with the
-  // JSON still on stdout; with none at all it says so on stderr.
   if (!Array.isArray(checks)) {
     if (/no checks reported/i.test(`${result.stderr ?? ""}${result.stdout ?? ""}`)) checks = [];
     else return fail(name, `gh could not list the checks on PR #${pr.number}: ${String(result.stderr ?? "").trim() || "no output"}`);
@@ -540,7 +446,6 @@ const ciGreen = (c) => {
   return pass(name, listed);
 };
 
-// 6. The base merges into the head without a conflict, in a throwaway worktree.
 const trialMerge = (c) => {
   const name = "trial-merge";
   const { ref, sha } = c.baseRef();
@@ -571,7 +476,6 @@ const trialMerge = (c) => {
   }
 };
 
-// 7. No changed path behind a one-way door.
 const oneWayDoorPaths = (c) => {
   const name = "one-way-door-paths";
   const globs = doorGlobs(c.config);
@@ -583,7 +487,8 @@ const oneWayDoorPaths = (c) => {
     : pass(name, `none of ${paths.length} changed path(s)`);
 };
 
-// 8. Pre-launch, or launched under the user-facing rule with a health probe.
+const SCREENSHOT_MAX_BUFFER = 256 * 1024 * 1024;
+
 const launchStatus = (c) => {
   const name = "launch-status";
   const status = c.config?.launchStatus;
@@ -594,9 +499,7 @@ const launchStatus = (c) => {
   if (!merge.healthProbe) return fail(name, "launched, and no `merge.healthProbe` is declared");
   if (!Array.isArray(merge.userFacing) || !merge.userFacing.length) return fail(name, "launched, and no `merge.userFacing` is declared");
   const facing = c.diffPaths().filter((path) => matchesAny(merge.userFacing, path));
-  // (a) nothing a user sees changed.
   if (!facing.length) return pass(name, "launched; no changed path is user-facing");
-  // (b) every user-facing change is a screenshot baseline that moved by 1% or less.
   const baselines = Array.isArray(merge.screenshotBaselines) ? merge.screenshotBaselines : [];
   const problems = [];
   const measured = [];
@@ -605,8 +508,7 @@ const launchStatus = (c) => {
       problems.push(`${path} is user-facing and not a screenshot baseline`);
       continue;
     }
-    // A real screenshot is well over spawnSync's 1 MB default buffer.
-    const show = (ref) => c.git(`git show ${shellQuote(`${ref}:${path}`)}`, { cwd: c.root, encoding: "buffer", maxBuffer: 256 * 1024 * 1024 });
+    const show = (ref) => c.git(`git show ${shellQuote(`${ref}:${path}`)}`, { cwd: c.root, encoding: "buffer", maxBuffer: SCREENSHOT_MAX_BUFFER });
     const before = show(c.baseRef().ref);
     const after = show(c.head());
     const broken = before.error ?? after.error;
@@ -623,13 +525,11 @@ const launchStatus = (c) => {
     else measured.push(`${path}: ${diff.reason}`);
   }
   if (!problems.length) return pass(name, `launched; every user-facing change is a baseline within 1% (${measured.join("; ")})`);
-  // (c) a human waived it at launch.
   const waiver = c.waiver ?? c.state?.userFacingWaiver ?? null;
   if (waiver?.reason) return pass(name, `launched; user-facing change waived at launch: "${waiver.reason}"`);
   return fail(name, `launched; ${problems.join("; ")}`);
 };
 
-// 9. The walkthrough evidence matches the gate's checklist, step for step.
 const walkthrough = (c) => {
   const name = "walkthrough";
   if (!c.taskId) return fail(name, "no gate task to read a walkthrough for");

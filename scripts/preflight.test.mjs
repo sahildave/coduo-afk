@@ -1,14 +1,3 @@
-// scripts/preflight.test.mjs — the host probes a run makes before any lane (#180).
-//
-// harbour #246 needed six launches for four host faults, and a Playwright
-// `webServer` timed out 13 times on a port another process already held. Each
-// was found by a failing gate or a dead lane, after a plan review and often a
-// baseline had been paid for. These tests hold the preflight that finds them
-// first: a project's own probe commands, the herdr server under the herdr
-// runtime, and the ports the epic checkout's gates bind.
-//
-// The harness (`makeRepo`, `fakeClaude`, `runIn`) is copied from
-// orchestrator-death.test.mjs; the delta is a builder seam that only counts.
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -53,7 +42,6 @@ const makeRepo = (t, config) => {
   return { base, repo };
 };
 
-// The auth probe is the only agent anything here spawns through PATH.
 const fakeClaude = (() => {
   const bin = mkdtempSync(join(tmpdir(), "afk-preflight-bin-"));
   writeFileSync(join(bin, "claude"), "#!/bin/sh\nexit 0\n");
@@ -79,8 +67,6 @@ const logOf = (repo) => readFileSync(join(repo, ".afk", "agent-auto.log"), "utf8
 const TASK = { id: "401", title: "Lane", dependsOn: [], body: "" };
 const DAG = { branch: "main", tasks: [TASK] };
 
-// A builder that only counts. A `blocked` outcome ends the lane without a
-// merger; "spawned" is the count, and that is all these tests ask.
 const countingBuilder = () => {
   const calls = [];
   return {
@@ -128,8 +114,6 @@ test("a failing project probe blocks with its label, its command and its output 
 test("a held port on the epic checkout is reported with the pid and command holding it", async (t) => {
   const port = await listen(t);
   const { base, repo } = makeRepo(t, BASE);
-  // The ports command gets the checkout path as its last argument, the way
-  // Harbour derives its ports from a hash of the path.
   const seen = join(base, "ports-arg.txt");
   writeFileSync(join(base, "ports.sh"), `#!/bin/sh\nprintf '%s' "$1" > '${seen}'\necho ${port}\n`);
   chmodSync(join(base, "ports.sh"), 0o755);
@@ -163,7 +147,6 @@ test("a ports command that fails or prints a non-port blocks, rather than checki
 
 test("a missing herdr server blocks under the herdr runtime and is not probed under direct", async (t) => {
   const { repo } = makeRepo(t, BASE);
-  // `herdr status server` exits 0 when the server is down; only the status line says so.
   let probed = 0;
   const herdrStatus = () => {
     probed += 1;
@@ -185,7 +168,6 @@ test("a missing herdr server blocks under the herdr runtime and is not probed un
   });
   assert.deepEqual(running.blockers, []);
 
-  // And the run itself refuses on it, before any lane.
   const { calls, builder } = countingBuilder();
   const code = await runIn(repo, { dag: DAG, explicitTaskId: "401", builder, runtime: "herdr", herdrStatus });
   assert.equal(code, 1, logOf(repo));
@@ -222,8 +204,6 @@ test("`afk preflight` runs the same probes on demand and exits non-zero on a blo
   assert.match(passed.stdout, /PREFLIGHT: ok — every probe passed\./);
 });
 
-// --- `afk validate` stays offline ------------------------------------------
-
 const EPIC = {
   number: 900,
   title: "Probes",
@@ -253,12 +233,6 @@ test("an unknown key under `preflight:` is a validation error, and validate runs
   assert.deepEqual(preflightConfigErrors({}), []);
 });
 
-// ---------------------------------------------------------------------------
-// The Infisical session (#210)
-// ---------------------------------------------------------------------------
-
-// A stub `infisical` on PATH: `user get token` answers as a CLI with no
-// session does, and every call is counted, so "skipped" is checkable.
 const stubInfisical = (t, { loggedIn }) => {
   const bin = mkdtempSync(join(tmpdir(), "afk-infisical-bin-"));
   const calls = join(bin, "calls.log");
@@ -282,7 +256,6 @@ test("an expired Infisical session refuses preflight before any builder, naming 
   const log = logOf(repo);
   assert.equal(code, 1, log);
   assert.deepEqual(spawned, [], "no lane may be spawned without an Infisical session");
-  // The preflight probe is #214's (`hostProbes`), one call, one line.
   assert.match(log, /AUTO: Infisical login expired or missing: .*Run `infisical login`, then rerun\./);
   assert.deepEqual(calls(), ["user get token --silent"]);
 });
@@ -322,7 +295,6 @@ test("a lane whose gate loses the Infisical session is left infra_failed with it
     outcome: "failed",
     verification: { durationMs: 30_000, tokens: 10, checks: [{ command: INFISICAL_CHECK, code: 1, output: "No valid login session found" }] },
   });
-  // Live at preflight (#214's probe), gone by the gate.
   const code = await runIn(repo, { dag: DAG, explicitTaskId: "401", builder,
     preflightProbeOverrides: { infisicalProbe: () => ({ status: 0 }), ghAuthProbe: null },
     infisicalProbe: () => true });
@@ -335,8 +307,6 @@ test("a lane whose gate loses the Infisical session is left infra_failed with it
 });
 
 test("a red gate that only prints the Infisical phrase is a normal failure when no check calls `infisical run`", async (t) => {
-  // Epic #292 lane #293: afk-claude's selftest went red on cancelled tests,
-  // and its own Infisical tests print the phrase in their TAP output.
   const { repo } = makeRepo(t, BASE);
   const builder = async () => ({
     outcome: "failed",
@@ -358,12 +328,6 @@ test("`afk validate --unattended` refuses on an expired Infisical session", asyn
   assert.match(verdict.line, /UNATTENDED: refused: Infisical login expired: run `infisical login --domain=x`, then rerun\./);
   assert.equal(unattendedVerdict({ report, review: { ok: true } }).ok, true);
 });
-
-// ---------------------------------------------------------------------------
-// Owner checks (#210): the Infisical login and macOS automation, probed
-// automatically from what the config and the tickets use. Probes are stubbed;
-// no test runs the real infisical or agent-device.
-// ---------------------------------------------------------------------------
 
 const INFISICAL = { ...BASE, defaultChecks: ["infisical run -- npm test"] };
 const UI_TASK = { ...TASK, body: "Verify with `agent-device snapshot -i` on the board." };
@@ -404,7 +368,6 @@ test("a UI ticket on darwin runs the macOS automation session and a failed one b
   for (const body of ["uses XCUITest", "run `xcodebuild test -scheme X`"])
     assert.equal(preflightBlockers({ ...args, tasks: [{ id: "2", body }] }).length, 1, body);
   assert.equal(sessions, 3);
-  // Skipped: no UI ticket, a non-darwin host, or switched off in config.
   assert.deepEqual(preflightBlockers({ ...args, tasks: [TASK] }), []);
   assert.deepEqual(preflightBlockers({ ...args, tasks: [UI_TASK], platform: "linux" }), []);
   assert.deepEqual(preflightBlockers({ ...args, tasks: [UI_TASK], config: { ...BASE, preflight: { macAutomation: false } } }), []);
@@ -418,7 +381,7 @@ test("the macOS session passes on a snapshot with refs, fails on a timeout, and 
   const exec = (outcomes) => (command) => {
     calls.push(command);
     for (const [re, result] of outcomes) if (re.test(command)) return result;
-    if (/pgrep/.test(command)) return { status: 1, stdout: "" }; // TextEdit not running before the probe
+    if (/pgrep/.test(command)) return { status: 1, stdout: "" };
     return { status: 0, stdout: "" };
   };
   assert.equal(auto.macAutomationSession({ root: "/", exec: exec([[/snapshot/, { status: 0, stdout: '@e1 [window] "Untitled"' }]]) }).ok, true);
@@ -533,8 +496,6 @@ test("`npm run infisical:sync` is not an Infisical gate", () => {
   assert.equal(scheduler.usesInfisical({ defaultChecks: ["npm run infisical"] }), true);
 });
 
-// --- Permissions probe for a chief-of-staff run (#227) -----------------------
-
 test("`afk preflight --cos`: a planned verb with no standing allow line exits 1 and prints the line to add", () => {
   const home = mkdtempSync(join(tmpdir(), "afk-preflight-cos-"));
   mkdirSync(join(home, ".claude"), { recursive: true });
@@ -547,11 +508,9 @@ test("`afk preflight --cos`: a planned verb with no standing allow line exits 1 
   assert.match(missing.stdout, /PREFLIGHT: no standing allow line names `afk cos stop`/);
   assert.match(missing.stdout, /PREFLIGHT: no standing allow line names `afk land`/);
   assert.doesNotMatch(missing.stdout, /names `afk cos`[^ ]/, "`afk cos` is allowed and not reported");
-  // The exact lines to add, as JSON strings ready to paste.
   assert.match(missing.stdout, /^ {2}"Running `afk cos stop` .*",?$/m);
   assert.match(missing.stdout, /^ {2}"Running `afk land[` ].*",?$/m);
 
-  // The owner's file counts as well as the user's settings.
   mkdirSync(join(home, ".afk-claude", "orchestrators"), { recursive: true });
   writeFileSync(join(home, ".afk-claude", "orchestrators", "owner-settings.json"), JSON.stringify({
     permissions: { allow: ["Bash(afk land:*)"] },
@@ -561,12 +520,6 @@ test("`afk preflight --cos`: a planned verb with no standing allow line exits 1 
   assert.equal(ok.status, 0, ok.stdout + ok.stderr);
   assert.match(ok.stdout, /PREFLIGHT: permissions ok/);
 });
-
-// --- `afk preflight --baseline`: the whole baseline gate, ahead of a launch ---
-//
-// Before harbour#583 the base was checked by hand with `test:e2e` alone, green,
-// while `test:db` was red on `main` too. The gate ran every command and the
-// epic launched five times. These hold the preflight that runs them all.
 
 const fakeBaseline = ({ red = {} } = {}) => {
   const calls = [];
@@ -593,7 +546,6 @@ const fakeBaseline = ({ red = {} } = {}) => {
 
 test("--baseline runs every baselineChecks command on the base in a throwaway worktree, past a red, under the gate lock", async (t) => {
   const { repo } = makeRepo(t, { ...BASE, baselineChecks: ["npm run test:e2e", "npm run test:db", "npm run lint"] });
-  // The checkout sits on a feature branch: the baseline must read `main`, not it.
   git(repo, "checkout", "-qb", "feat/x");
   writeFileSync(join(repo, "feature.txt"), "not on main\n");
   git(repo, "add", "-A");

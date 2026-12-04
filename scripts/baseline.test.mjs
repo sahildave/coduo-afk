@@ -13,7 +13,6 @@ import {
 import { holdGateLock, readConfig, writeConfig } from "./test-helpers.mjs";
 import { closeoutGatePath, runCloseoutGate } from "./fixer.mjs";
 import * as lib from "./lib.mjs";
-// Namespaces, so a missing export fails its own test rather than the file.
 import * as auto from "./auto.mjs";
 import { sweepRunArtefacts } from "./sweep.mjs";
 import { freePort } from "./free-port.mjs";
@@ -51,12 +50,6 @@ test("the baseline timeout default is ten minutes", () => {
   assert.equal(DEFAULT_BASELINE_TIMEOUT_MS, 600_000);
 });
 
-// ---------------------------------------------------------------------------
-// #145: a restart over the same head and the same commands skips the baseline.
-// Epic #760 paid for three full baselines across three launches, ~28 of 160
-// minutes, and nothing had been committed between the second and the third.
-// ---------------------------------------------------------------------------
-
 process.setMaxListeners(60);
 
 const fakeClaude = (() => {
@@ -66,8 +59,6 @@ const fakeClaude = (() => {
   return bin;
 })();
 
-// A repo whose only task already passed, and a baseline command that counts
-// its own runs in a file OUTSIDE the repo, so running it leaves the tree clean.
 const baselineRepo = ({ pendingStatusUpdates, rust = false } = {}) => {
   const repo = realpathSync(mkdtempSync(join(tmpdir(), "afk-baseline-skip-")));
   const counter = join(realpathSync(mkdtempSync(join(tmpdir(), "afk-baseline-count-"))), "runs");
@@ -77,7 +68,6 @@ const baselineRepo = ({ pendingStatusUpdates, rust = false } = {}) => {
   git("config", "user.name", "Runner Test");
   writeFileSync(join(repo, ".gitignore"), ".afk/\n");
   const command = `echo run >> ${counter}`;
-  // Spelled like a project's npm script, so `isRustCheck` reads it as Rust.
   const rustCounter = `${counter}-rust`;
   const rustCommand = `echo rust:test >> ${rustCounter}`;
   writeConfig(repo, { maxParallel: 1, defaultChecks: ["true"], baselineChecks: rust ? [command, rustCommand] : [command] });
@@ -90,11 +80,7 @@ const baselineRepo = ({ pendingStatusUpdates, rust = false } = {}) => {
     ...(pendingStatusUpdates ? { pendingStatusUpdates } : {}),
   }));
   const count = (file) => (existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).length : 0);
-  // Every run of the chain, from any gate. The closeout's pre-review gate (#59)
-  // runs the same commands over the tip, so this is not a baseline count.
   const chainRuns = () => count(counter);
-  // The baseline's own runs, as the gate events record them: the closeout's
-  // gates are `kind: "fix"`, so they never count here.
   const baselines = () => {
     const path = join(repo, ".afk", "runs", "gate-events.jsonl");
     return (existsSync(path) ? readFileSync(path, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [])
@@ -114,11 +100,6 @@ const DAG = {
   tasks: [{ id: "204", title: "task 204", dependsOn: [], checks: ["true"], allowedPaths: ["**"] }],
 };
 
-// A solo `node --test` run gets no isolation from `afk.mjs selftest`, so the
-// machine-wide state a start touches is moved to temp paths here: the gate lock
-// (a real epic's gate would hold this test up), and the transcripts and lanes
-// cache the dashboard's warm-up reads and rewrites, and the chief of staff
-// store, where a run without a dashboard records its root for the hub (#279).
 const ISOLATED = ["AFK_GATE_LOCK_DIR", "AFK_TRANSCRIPTS_ROOT", "AFK_LANES_CACHE", "AFK_COS_ROOT"];
 
 const start = async (repo, config = readConfig(repo), extra = {}, { port } = {}) => {
@@ -135,7 +116,6 @@ const start = async (repo, config = readConfig(repo), extra = {}, { port } = {})
   try {
     return await runAuto({
       config, dag: DAG, root: repo, interactive: false,
-      // A quiet host unless a test says otherwise: the real load is not this suite's.
       hostLoad: () => 0,
       verify: async () => ({ version: 1, status: "ok", summary: "Reviewed.", criteria: [], findings: [], mustFix: [], problems: [], outstanding: [] }),
       commentOnEpic: () => ({ status: 0 }),
@@ -168,15 +148,9 @@ test("a cold start runs the baseline and records the green head and commands (#1
 
 test("a dashboard that cannot start does not stop the epic: one warning, then the baseline", async () => {
   const fx = baselineRepo();
-  // Something that is not a dashboard holds the port on 127.0.0.1: /health
-  // answers 404, so the probe calls it free, and the spawned dashboard, bound
-  // to the same 127.0.0.1, fails to bind and exits 98. The port was named, so
-  // there is no walk: the start fails as a bind failure, not a /health timeout.
   const squatter = createServer((_, res) => { res.writeHead(404); res.end(); });
   await new Promise((done) => squatter.listen(0, "127.0.0.1", done));
   try {
-    // The baseline also snapshots state.json mid-run: the run clears its
-    // dashboard fields when it ends, and the snapshot is what `afk start` saw.
     const snapshot = join(fx.repo, "state-mid-run.json");
     const config = readConfig(fx.repo);
     config.baselineChecks = [...config.baselineChecks, `cp .afk/state.json ${snapshot}`];
@@ -185,7 +159,6 @@ test("a dashboard that cannot start does not stop the epic: one warning, then th
     assert.equal(fx.runs(), 1, "the baseline ran");
     assert.match(fx.log(), /warning: the dashboard did not start; carrying on without it\. Dashboard failed to start on http:\/\/127\.0\.0\.1:\d+; see .*dashboard\.log/);
     assert.doesNotMatch(fx.log(), /did not answer \/health/);
-    // The signal `afk start` reads as "the run is up" when no dashboard is.
     const midRun = JSON.parse(readFileSync(snapshot, "utf8"));
     assert.match(midRun.dashboardSkipped?.reason ?? "", /Dashboard failed to start/);
     assert.equal(midRun.dashboard, null);
@@ -198,15 +171,12 @@ test("a dashboard that cannot start does not stop the epic: one warning, then th
 
 test("an Infisical refusal before the baseline leaves no dashboardSkipped behind for `afk start` to read as up", async () => {
   const fx = baselineRepo();
-  // The same 127.0.0.1 squatter as above, so the dashboard start fails and the
-  // run records dashboardSkipped. Then the gate's Infisical probe refuses.
   const squatter = createServer((_, res) => { res.writeHead(404); res.end(); });
   await new Promise((done) => squatter.listen(0, "127.0.0.1", done));
   try {
     const config = readConfig(fx.repo);
     config.baselineChecks = [...config.baselineChecks, "infisical run -- true"];
     const code = await start(fx.repo, config, {
-      // Live at preflight, gone by the baseline gate.
       preflightProbeOverrides: { infisicalProbe: () => ({ status: 0 }) },
       infisicalProbe: () => false,
     }, { port: squatter.address().port });
@@ -225,8 +195,6 @@ test("an Infisical refusal before the baseline leaves no dashboardSkipped behind
 
 test("a throw between the dashboard step and the scheduler clears every field `afk start` reads as up (#279)", async () => {
   const fx = baselineRepo();
-  // The same 127.0.0.1 squatter, so the run records dashboardSkipped; then the
-  // baseline gate throws instead of returning a verdict.
   const squatter = createServer((_, res) => { res.writeHead(404); res.end(); });
   await new Promise((done) => squatter.listen(0, "127.0.0.1", done));
   try {
@@ -255,7 +223,6 @@ test("a run without a dashboard is in the machine's no-dashboard record while it
   const previous = process.env.AFK_COS_ROOT;
   process.env.AFK_COS_ROOT = cos;
   try {
-    // As the dashboard-start test copies state.json: what the hub read mid-run.
     const record = join(cos, "no-dashboard.json");
     const snapshot = join(fx.repo, "record-mid-run.json");
     const config = readConfig(fx.repo);
@@ -290,9 +257,6 @@ test("a restart at the same head with the same commands skips the baseline and s
 });
 
 test("the runner's own status commit between two starts does not cost a second baseline (#145)", async () => {
-  // #760's actual pattern: every run that decides anything ends by committing
-  // the progress table, so the next start's head is never the head that went
-  // green. Keyed on the sha alone, the skip never fired.
   const fx = baselineRepo({ pendingStatusUpdates: { 204: "passed" } });
   try {
     const green = fx.head();
@@ -304,9 +268,6 @@ test("the runner's own status commit between two starts does not cost a second b
       ["docs/progress/203.md"],
       "fixture precondition: and nothing else",
     );
-    // The closeout's pre-review gate (#59) left a green record at the flushed
-    // head. Drop it, so the only green is the baseline's from before the flush:
-    // #760's shape, a run that stopped before its closeout.
     rmSync(closeoutGatePath(fx.repo, "203"));
     assert.equal(await start(fx.repo), 0);
     assert.equal(fx.runs(), 1, "a status-flush commit re-ran the baseline");
@@ -328,8 +289,6 @@ test("a moved head or a changed check list still runs the baseline (#145)", asyn
     assert.equal(await start(fx.repo), 0);
     assert.equal(fx.runs(), 2, "the head moved, so the baseline ran");
 
-    // Same head as the green record, one more command: handed to this start
-    // directly, because committing the config would move the head too.
     assert.equal(fx.state().lastGreenBaseline.headSha, fx.head());
     await start(fx.repo, { ...readConfig(fx.repo), baselineChecks: [fx.command, "true"] });
     assert.equal(fx.runs(), 3, "the check list changed, so the baseline ran");
@@ -368,8 +327,6 @@ test("onlyStatusFlushSince passes status commits only, and fails closed on anyth
     assert.equal(onlyStatusFlushSince(fx.repo, base, real), false, "a real commit");
     assert.equal(onlyStatusFlushSince(fx.repo, real, flushed), false, "not an ancestor");
     assert.equal(onlyStatusFlushSince(fx.repo, null, real), false, "no record");
-    // `git log --name-only` names only a rename's destination, so moving a
-    // source file under `.afk/` read as a status commit.
     fx.git("mv", "src/app.js", ".afk/app.js");
     fx.git("commit", "-m", "move a source file into .afk");
     assert.equal(onlyStatusFlushSince(fx.repo, real, fx.head()), false, "a rename out of the source tree");
@@ -377,14 +334,6 @@ test("onlyStatusFlushSince passes status commits only, and fails closed on anyth
     fx.cleanup();
   }
 });
-
-// ---------------------------------------------------------------------------
-// #176 W2: a green closeout fix gate counts as a green baseline. It runs the
-// same command list over the fixer's commit and used to record nothing the
-// next start read, so a relaunch re-ran the whole baseline over a tree the
-// gate had just passed. Read from `gate.json` itself — the record the fixer
-// already keys its own reuse on — not copied into a second record.
-// ---------------------------------------------------------------------------
 
 const commitFile = (fx, path, text) => {
   mkdirSync(join(fx.repo, path, ".."), { recursive: true });
@@ -394,7 +343,6 @@ const commitFile = (fx, path, text) => {
   return fx.head();
 };
 
-// The fixer's commit, then its gate, exactly as the closeout runs them.
 const passFixGate = async (fx, path = "src/fixed.js") => {
   const headBefore = fx.head();
   commitFile(fx, path, "export const fixed = true;\n");
@@ -470,9 +418,6 @@ test("a red fix gate, or a real commit after a green one, still runs the baselin
 });
 
 test("onlyStatusFlushSince keeps its own path list unless the caller widens it (#176 W2)", () => {
-  // The baseline skip widens it with the sweep's paths; branch deletion and
-  // stale evidence (wave.mjs, verifier.mjs) read `isStatusFlushPath` directly
-  // and must not see `.agents/evidence/` as bookkeeping.
   const fx = baselineRepo();
   try {
     const base = fx.head();
@@ -487,20 +432,13 @@ test("onlyStatusFlushSince keeps its own path list unless the caller widens it (
   }
 });
 
-// ---------------------------------------------------------------------------
-// #176 W3: a baseline skips the Rust checks when nothing Rust-relevant changed
-// since the last green baseline. Lanes already did; baselines never did.
-// ---------------------------------------------------------------------------
-
 test("a baseline skips the Rust checks only when nothing Rust-relevant changed since the last green (#176 W3)", async () => {
   const fx = baselineRepo({ rust: true });
   try {
-    // No prior green: everything runs.
     assert.equal(await start(fx.repo), 0);
     assert.equal(fx.runs(), 1);
     assert.equal(fx.rustRuns(), 1, "with no prior green the Rust checks must run");
 
-    // A frontend-only commit: the Rust check is recorded as skipped, with why.
     commitFile(fx, "src/app.js", "export {};\n");
     assert.equal(await start(fx.repo), 0);
     assert.equal(fx.runs(), 2, "the non-Rust check still runs");
@@ -513,7 +451,6 @@ test("a baseline skips the Rust checks only when nothing Rust-relevant changed s
     assert.match(skipped[0].reason, /no Rust-relevant change since the green baseline at [0-9a-f]{12}/);
     assert.match(fx.log(), /baseline check skipped: echo rust:test .* — no Rust-relevant change/);
 
-    // `.cargo/config.toml` is Rust-relevant though `isRustPath` does not list it.
     commitFile(fx, ".cargo/config.toml", "[build]\n");
     assert.equal(await start(fx.repo), 0);
     assert.equal(fx.rustRuns(), 2, "a .cargo/ change must run the Rust checks");
@@ -547,8 +484,6 @@ test("the baseline waits for another epic's gate lock and records the wait (#178
   try {
     holder = holdGateLock(join(lockDir, "gate.lock"));
     await holder.held;
-    // Released ~1.2s after the baseline is seen waiting: the start's own setup
-    // takes seconds, so a timed holder can be gone before the baseline begins.
     const logPath = join(fx.repo, ".afk", "agent-auto.log");
     const watch = setInterval(() => {
       if (existsSync(logPath) && readFileSync(logPath, "utf8").includes("waiting for the gate lock")) {
@@ -574,11 +509,6 @@ test("the baseline waits for another epic's gate lock and records the wait (#178
   }
 });
 
-// ---------------------------------------------------------------------------
-// #223: a relaunch's baseline waits like a first launch, and skips over merges
-// ---------------------------------------------------------------------------
-
-/** Green once, then a real commit, so the next start is a relaunch that must run. */
 const relaunchThatRuns = async (fx) => {
   assert.equal(await start(fx.repo), 0);
   assert.equal(fx.runs(), 1);
@@ -647,7 +577,6 @@ test("a relaunch's baseline waits for load under the threshold before it starts 
   }
 });
 
-/** A task branch merged `--no-ff` onto the head, as `runIntegration` lands one. */
 const integrateTask = (fx, id) => {
   fx.git("checkout", "-q", "-b", `afk/task-${id}`);
   writeFileSync(join(fx.repo, `task-${id}.txt`), `task ${id}'s work\n`);
@@ -672,7 +601,6 @@ test("a relaunch whose tree differs from the green baseline only by integrated t
     assert.equal(fx.runs(), 1);
     const green = fx.state().lastGreenBaseline.headSha;
     recordIntegrated(fx, "204", integrateTask(fx, "204"));
-    // And a runner status commit on top, as `flushStatuses` writes one.
     mkdirSync(join(fx.repo, "docs", "progress"), { recursive: true });
     writeFileSync(join(fx.repo, "docs", "progress", "203.md"), "# progress\n204 passed\n");
     fx.git("add", "docs/progress/203.md");
@@ -691,7 +619,6 @@ test("a merge no passed task integrated, or a commit after an integrated merge, 
   try {
     assert.equal(await start(fx.repo), 0);
     integrateTask(fx, "204");
-    // Merged, but state names no integration for it: not the runner's merge.
     assert.equal(await start(fx.repo), 0);
     assert.equal(fx.runs(), 2, "an unrecorded merge skipped the baseline");
 

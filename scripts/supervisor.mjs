@@ -1,65 +1,3 @@
-// scripts/supervisor.mjs — judgment at the events, and none of the loop.
-//
-// docs/epic-schema.md, "`supervisor`": "An LLM with real authority over
-// judgment, and none over the loop."
-//
-// The constraint that shapes every line below:
-//
-//   THE SUPERVISOR CANNOT MOVE A TASK, START A BUILDER, OR ORDER AN INTEGRATION.
-//
-// So this module has no state transition in it, no queue, no timer and no
-// scheduler import beyond two pure classifiers. It produces a *decision*; the
-// runner turns the decision into `afk` commands, in code, from a fixed
-// allowlist that contains no lifecycle verb. `supervisorCommands` is the whole
-// of "it acts through the same `afk` commands a human would" — the model
-// proposes an action by name, the runner renders it to argv, and the model is
-// denied `Bash(afk:*)` so it can never be the thing that executes.
-//
-// ## The shape
-//
-//   1. `supervisorEvidence`  — pure. Runner context in, a compact, bounded,
-//                              secret-free evidence object out.
-//   2. `supervisorPrior`     — pure. Evidence in, the runner's OWN deterministic
-//                              reading out, with `locked` set when that reading
-//                              rests on an observed fact rather than a signal.
-//   3. `parseSupervisorOutput` — pure. Agent text in, decision out. Never throws.
-//   4. `mergeDecision`       — pure. Prior + model decision out; a locked prior
-//                              wins.
-//   5. `supervisorCommands`  — pure. Decision in, argv arrays out, everything
-//                              off the allowlist refused with a reason.
-//   6. `runSupervisor`       — the one impure function; `runAgent` injected.
-//
-// and six thin event entry points over (6), one per event in the specification:
-// `onLaneFailed`, `onIntegrationFailed`, `onLaneBlocked`, `onGateReached`,
-// `onEpicEnded`, `onHumanAsked`.
-//
-// ## Why the prior exists, and why it comes first
-//
-// Two reasons, and both are about not making the run worse.
-//
-// **The model is not on the critical path.** Every event has a complete
-// deterministic decision *before* any agent starts. If the model is unavailable,
-// unauthenticated, slow or wrong, the prior stands and the runner is exactly as
-// well off as it is today. A supervisor that could hang a run by being down
-// would be a resident dependency, which is the thing docs/epic-schema.md
-// refuses.
-//
-// **Most events do not need a model at all.** An expired login is not an
-// ambiguous failure; it is a fact in the transcript, and `finishBuilder` already
-// reads it. Consulting a model about it would be paying tokens to be told what
-// the runner just observed. `shouldConsult` therefore skips the session whenever
-// the prior is locked — which is what bounds the cost on the failure mode that
-// fires most often.
-//
-// ## What is NOT wired
-//
-// Nothing calls any of these entry points. The events all fire inside
-// `scripts/auto.mjs`, which belongs to another lane this wave, and inventing a
-// second event source here — a poller, a timer, a watcher — is explicitly
-// refused by the specification ("No timer, no polling"). So this module is an
-// independently invocable unit with a CLI (`afk supervise <event>`) and a
-// one-line call site per event, listed in this lane's report and in
-// docs/deferred.md.
 import { existsSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
@@ -76,21 +14,12 @@ import {
 } from "./lib.mjs";
 import { reportText } from "./agent-stats.mjs";
 import { modelCheck } from "./model-check.mjs";
-// Two pure classifiers, reused rather than reimplemented. The runner already
-// decides "is this cluster infra?" one way; a supervisor that decided it a
-// second way would be the second source of truth this role is forbidden to be.
-// Nothing else from scheduler.mjs is imported, and in particular nothing that
-// touches `state` — see the structural test in scripts/supervisor.test.mjs.
 import { INFRA_FAILURE_MS, isNoOpDecision, looksLikeInfra, neverReachedApi } from "./scheduler.mjs";
 import { roleAgent, roleFor, rolePrompt, settingsArg } from "./roles.mjs";
 import { createRoleCwd, removeRoleCwd } from "./worktree.mjs";
 
 export const SUPERVISOR_DECISION_VERSION = 1;
 
-// The prose a hard quota arrives as. AGENTS.md failure mode 4: `You've hit your
-// usage limit ... try again at Aug 16th`. The regex below only says "this text
-// is about a usage limit"; it deliberately does not try to parse the date, which
-// is the exact job the specification hands to the model.
 const LIMIT_RE = /usage limit|rate limit|quota/i;
 
 export const SUPERVISOR_EVENTS = [
@@ -102,11 +31,6 @@ export const SUPERVISOR_EVENTS = [
   "question",
 ];
 
-/**
- * The classification each event may return. Per event, because "infra versus
- * bad ticket" is a lane question and a gate has no such axis; one shared enum
- * would let a model answer `bad-ticket` to "the epic ended".
- */
 export const CLASSIFICATIONS = {
   lane_failed: ["infra", "quota", "bad-ticket", "flaky", "unclear"],
   integration_failed: ["conflict", "broken-base", "infra", "quota", "unclear"],
@@ -116,18 +40,6 @@ export const CLASSIFICATIONS = {
   question: ["answer"],
 };
 
-/**
- * What the supervisor may recommend. Note what is absent from every list:
- * `pass`, `fail`, `integrate`, `schedule`, `start`. Those are the four things
- * docs/epic-schema.md says it does not own, and they are not expressible.
- *
- *   retry-clean  throw the worktree away and let a fresh agent try again
- *   salvage      the work is worth keeping; a human should look at the branch
- *   halt         the cause is shared; starting more lanes wastes them
- *   leave        do nothing, this resolves itself or is already handled
- *   wake-human   this needs a person now
- *   answer       there is nothing to do; the output is the answer
- */
 export const RECOMMENDATIONS = {
   lane_failed: ["retry-clean", "salvage", "halt", "leave"],
   integration_failed: ["retry-clean", "salvage", "halt", "leave"],
@@ -139,11 +51,6 @@ export const RECOMMENDATIONS = {
 
 const CONFIDENCE = ["high", "medium", "low"];
 
-/**
- * The JSON contract, as the agent is shown it. A string, not a schema object,
- * for the same reason the verifier's is: it is prompt text, and what makes it
- * safe is `normalizeDecision` discarding anything off-schema, not a validator.
- */
 export const SUPERVISOR_JSON_SCHEMA = `{
   "classification": "one of the values listed above",
   "confidence": "high|medium|low",
@@ -157,37 +64,20 @@ export const SUPERVISOR_JSON_SCHEMA = `{
   ]
 }`;
 
-// ---------------------------------------------------------------------------
-// The action allowlist — "the same `afk` commands a human would"
-// ---------------------------------------------------------------------------
-//
-// Every entry here is a command a human already types. There is deliberately no
-// entry that moves a task to `passed` or `failed`, no entry that enqueues an
-// integration, and no entry that starts a builder outside the queue: those are
-// the runner's, and an allowlist that cannot express them is a stronger
-// guarantee than a rule saying not to.
-//
-// `run --task=` is the one that looks like scheduling and is not: it is the
-// documented way a HUMAN releases a `gate: before` task, and it is emitted only
-// when the caller supplied the dag path a human would also have to supply.
-
 const ids = (value) =>
   (Array.isArray(value) ? value : [value])
     .map((entry) => normalizeId(entry))
     .filter((entry) => entry !== null && /^[\w.-]+$/.test(entry));
 
 export const SUPERVISOR_ACTIONS = {
-  /** Throw a lane's worktree away and let it be picked up fresh. Retry-clean. */
   reset: ({ taskIds } = {}) => {
     const list = ids(taskIds);
     return list.length ? ["reset", ...list] : null;
   },
-  /** Release a human gate, exactly as the human would. Needs the dag path. */
   run: ({ taskId, dagPath } = {}) => {
     const [id] = ids(taskId);
     return id && dagPath ? ["run", `--task=${id}`, `--dag=${dagPath}`] : null;
   },
-  /** Record a cross-lane finding so a later lane inherits it. Triage. */
   ledger: ({ type, source, text, appliesTo } = {}) => {
     const [from] = ids(source);
     if (!type || !from || !text) return null;
@@ -200,21 +90,12 @@ export const SUPERVISOR_ACTIONS = {
       ...(ids(appliesTo).length ? [`--applies-to=${ids(appliesTo).join(",")}`] : []),
     ];
   },
-  /** Read-only. Both exist so "go look" is expressible without prose. */
   status: () => ["status"],
   stats: ({ taskIds } = {}) => ["stats", ...ids(taskIds)],
 };
 
-// Words that mean the model tried to take the loop. Matched only to produce a
-// better refusal message than "unknown command"; the allowlist above is what
-// actually stops it.
 const LOOP_VERBS = /^(pass|passed|fail|failed|integrate|merge|schedule|start|close|skip)$/i;
 
-/**
- * The decision's actions, rendered to `afk` argv arrays.
- *
- * @returns {{commands: {argv: string[], why: string|null}[], refused: {command: string, why: string}[]}}
- */
 export const supervisorCommands = (decision, { dagPath = null } = {}) => {
   const commands = [];
   const refused = [];
@@ -242,10 +123,6 @@ export const supervisorCommands = (decision, { dagPath = null } = {}) => {
   return { commands, refused };
 };
 
-// ---------------------------------------------------------------------------
-// Seam 1 — evidence
-// ---------------------------------------------------------------------------
-
 const clip = (value, budget) => {
   const text = String(value ?? "");
   return text.length > budget ? `${text.slice(0, budget)}\n…[${text.length - budget} more chars]` : text;
@@ -254,12 +131,6 @@ const clip = (value, budget) => {
 const CHECK_OUTPUT_BUDGET = 2_000;
 const CHECK_OUTPUT_HEAD = 500;
 
-// A check's output is clipped at BOTH ends, not just the head — the same split
-// `clipOutput` uses in scripts/worker.mjs, and for the same reason. A test
-// runner puts the assertion, the diff and the summary at the END of its output;
-// head-only clipping fed the supervisor the compiler preamble and threw away
-// the line that says what failed. The head is still kept because `tsc`, `eslint`
-// and a Node stack trace put the FIRST diagnostic at the top.
 const clipCheckOutput = (value) => {
   const text = String(value ?? "");
   if (text.length <= CHECK_OUTPUT_BUDGET) return text;
@@ -268,19 +139,6 @@ const clipCheckOutput = (value) => {
   return `${head}\n…[${text.length - CHECK_OUTPUT_BUDGET} more chars]\n${tail}`;
 };
 
-/**
- * What the supervisor is given, per event.
- *
- * Bounded on purpose. A failed lane's check output can be megabytes, and a
- * prompt that carries all of it reproduces AGENTS.md failure mode 5 (the merger
- * that died on a 1.3M-token prompt) in a new place. Only the FIRST failing check
- * is carried, tail-clipped: a suite stops at its first failure anyway, and the
- * later entries are noise.
- *
- * It is also deliberately not the codebase. docs/epic-schema.md: these sessions
- * read "logs, reports and state rather than the codebase". Paths are named so
- * the agent can read more if it decides to; nothing is inlined for it.
- */
 export const supervisorEvidence = (event, context = {}) => {
   const base = {
     event,
@@ -292,8 +150,6 @@ export const supervisorEvidence = (event, context = {}) => {
     return {
       ...base,
       question: clip(context.question, 4_000),
-      // The run as the runner sees it: lifecycle per task and what is in flight.
-      // A snapshot, read by the caller; this module never reads state.json.
       run: context.run ?? null,
     };
   }
@@ -310,8 +166,6 @@ export const supervisorEvidence = (event, context = {}) => {
     return {
       ...base,
       halted: context.halted ?? null,
-      // (#179) A refused push or failed PR creation at closeout, with the
-      // refusing hook's own words. Clipped: a hook can print a whole log.
       delivery: context.delivery
         ? { step: context.delivery.step ?? null, message: clip(context.delivery.message, 1_000) }
         : null,
@@ -351,108 +205,52 @@ export const supervisorEvidence = (event, context = {}) => {
     rateLimited: Boolean(verification.rateLimited),
     producedFiles: (verification.producedFiles ?? []).length,
     tokens: verification.tokens ?? null,
-    // Decided HERE, by the scheduler predicate, against the raw verification —
-    // the prior reads the answer and never the counters. A second place that
-    // asks "are the tokens zero?" is a second definition of an infra death, and
-    // the counters are the half of it that lies (scheduler.neverReachedApi).
     neverReachedApi: neverReachedApi(verification),
     keptOutsideDeclaredPaths: verification.keptOutsideDeclaredPaths ?? [],
     failedCheck: failedCheck
       ? {
           command: failedCheck.command,
           code: failedCheck.code,
-          // Carried because a check KILLED at its bound is a different event
-          // from a red one, and the prior below said the same sentence about
-          // both. `timeoutMs` is deliberately left behind: the prior needs to
-          // know that the bound fired, not how long it was.
           timedOut: Boolean(failedCheck.timedOut),
           output: clipCheckOutput(failedCheck.output),
         }
       : null,
     checksRun: (verification.checks ?? []).length,
-    // The cluster signal the breaker uses. Two unrelated near-instant failures
-    // is the environment; one is not enough to say (which is the hole this role
-    // exists to cover).
     recentFailures: (context.recentFailures ?? []).map((entry) => ({
       taskId: normalizeId(entry.taskId),
       durationMs: entry.durationMs ?? null,
     })),
-    // Named, not inlined. The agent may read them; the prompt does not carry them.
-    // The builder's phase checklist rides the verification record, so it is
-    // named here for every lane event without each call site having to pass it.
     artifacts: {
       ...(verification.checklistPath ? { checklist: verification.checklistPath } : {}),
       ...(context.artifacts ?? {}),
     },
-    // Free text the runner already printed, e.g. the agent's last message.
     tail: clip(context.tail, 4_000),
   };
 };
 
-// ---------------------------------------------------------------------------
-// A red gate, read before the run halts on it (#179)
-// ---------------------------------------------------------------------------
-
-// A test that gave up waiting. `Timeout 90000ms exceeded` is Playwright's
-// locator wording (harbour #545 launch-545g); the rest are vitest's and node's.
 const TIMEOUT_SIGN = /timed out after \d+|timeout of \d+ ?ms exceeded|timeout \d+ ?ms exceeded|exceeded timeout of \d+/i;
 const TIMEOUT_REASON = "a test gave up waiting rather than failing an assertion";
 
-// A line naming a failed test's file: vitest's `FAIL` and `❯`, Playwright's
-// numbered `1) [project] › file:line`, node's `not ok`. A passing file's `✓`
-// line is not one.
 const FAILED_TEST_LINE = /\bFAIL\b|❯|✘|×|\bnot ok\b|^\s*\d+\) /;
 const TEST_FILE = /[\w@.\/-]*[\w@-]\.(?:test|spec)\.[cm]?[jt]sx?\b/g;
 
-/** The test files the output says failed, as printed (relative to some root). */
 const failedTestFiles = (lines) => [...new Set(lines
   .filter((line) => FAILED_TEST_LINE.test(line))
   .flatMap((line) => line.match(TEST_FILE) ?? [])
   .map((file) => file.replace(/^\.\//, "")))];
 
-// Playwright prints a path relative to its testDir, the diff relative to the
-// repo, so a printed path matches a changed one on a whole-segment suffix.
 const inDiff = (file, changed) => changed.some((path) => path === file || path.endsWith(`/${file}`));
 
-// Lines that say the machine, not the code, made a gate red. Each one is a
-// failure the runner has paid for: a port another process held, a local
-// service that was not up yet, a schema cache not ready, a dev server that
-// compiled past a test's own wait. harbour #489 halted three times on these
-// over 18.5 hours and its code was never the cause.
 const ENVIRONMENT_SIGNS = [
   [/EADDRINUSE|address already in use|port \d+ is (?:already )?in use/i, "a port was already held"],
   [/ECONNREFUSED|ECONNRESET|socket hang up/i, "a local service refused or dropped the connection"],
   [/schema cache/i, "a schema cache was not ready"],
-  // #223, harbour #545 launch-545f: a roadmap read during `next build` got a 502.
-  // A 4xx is the request's fault and stays out; an issue number in the path is
-  // not a status, so the 5xx must follow the URL after a space.
   [/GitHub returned HTTP 5\d\d\b|api\.github\.com\S*\s.*\b5\d\d\b/i, "GitHub returned a server error"],
   [TIMEOUT_SIGN, TIMEOUT_REASON],
 ];
 
-// Only read when no environment sign matched: an assertion that failed BECAUSE
-// a port was held is still the port.
 const TICKET_SIGN = /AssertionError|SyntaxError|TypeError|ReferenceError|error TS\d+/;
 
-/**
- * The deterministic reading of one red gate command: `environment` at high
- * confidence when its output carries a line from `ENVIRONMENT_SIGNS`, `ticket`
- * when it names a broken assertion or a compile error instead, `unclear`
- * otherwise. The runner reruns the gate once on `environment`/`high` and halts
- * on anything else, exactly as before.
- *
- * Fail direction: CLOSED. A command killed at its own bound is `unclear` even
- * when a sign is present, because a rerun would hold the gate for another full
- * bound and a hang is not a flake. A real regression misread as environment
- * costs one more gate run and still halts: the rerun must be green on the same
- * tree.
- *
- * `changedFiles` is the epic's diff, repo-relative (#223): a timeout in a test
- * file it names is `ticket`, not `environment`. Null means no diff was read.
- *
- * @param {{output?: string, timedOut?: boolean, changedFiles?: string[]|null}} failure
- * @returns {{classification: "environment"|"ticket"|"unclear", confidence: "high"|"medium"|"low", evidence: string[]}}
- */
 export const classifyGateFailure = ({ output = "", timedOut = false, changedFiles = null } = {}) => {
   const lines = String(output ?? "").split("\n");
   const evidence = [];
@@ -460,10 +258,6 @@ export const classifyGateFailure = ({ output = "", timedOut = false, changedFile
     const line = lines.find((candidate) => pattern.test(candidate));
     if (line) evidence.push(`${reason}: ${line.trim().slice(0, 200)}`);
   }
-  // (#223) A timeout is the environment only in a test the epic did not touch.
-  // One in a file its diff changed is the epic's own test, and outranks any
-  // other sign beside it: a test this branch wrote that never finishes is the
-  // branch's to fix. No diff to read keeps the #179 reading.
   if (Array.isArray(changedFiles) && !timedOut && lines.some((line) => TIMEOUT_SIGN.test(line))) {
     const own = failedTestFiles(lines).filter((file) => inDiff(file, changedFiles));
     if (own.length) {
@@ -480,24 +274,14 @@ export const classifyGateFailure = ({ output = "", timedOut = false, changedFile
     : { classification: "unclear", confidence: "low", evidence: ["no line in the output names the environment"] };
 };
 
-/** Whether a reading earns the one automatic rerun. */
 export const earnsGateRerun = (reading) =>
   reading?.classification === "environment" && reading?.confidence === "high";
 
-/**
- * (#179) Append one gate rerun to `state.gateReruns`, keeping the newest
- * `GATE_RERUNS_MAX`. One entry per rerun: at most one per start for the
- * baseline, one per failed post-merge check, one per closeout gate (#77).
- */
 export const GATE_RERUNS_MAX = 20;
 export const recordGateRerun = (state, entry) => {
   state.gateReruns = [...(state.gateReruns ?? []), entry].slice(-GATE_RERUNS_MAX);
   return entry;
 };
-
-// ---------------------------------------------------------------------------
-// Seam 2 — the runner's own reading, before any model runs
-// ---------------------------------------------------------------------------
 
 const prior = (fields) => ({
   classification: "unclear",
@@ -508,20 +292,6 @@ const prior = (fields) => ({
   ...fields,
 });
 
-/**
- * The deterministic decision, from the evidence alone.
- *
- * `locked: true` means this rests on a MECHANICALLY OBSERVED fact — a transcript
- * that says the login expired, a cluster the breaker already classified — and
- * not on an inference. A locked prior is not overturnable by the model
- * (`mergeDecision`), and it also skips the model entirely (`shouldConsult`).
- *
- * Everything else is `locked: false` and low or medium confidence, which is the
- * honest state of affairs: a single lane that failed after four minutes with a
- * failing test could be a bad ticket, a broken baseline, or a flake, and no
- * signal available to this function distinguishes them. That is precisely the
- * judgment docs/epic-schema.md hands to an LLM.
- */
 export const supervisorPrior = (evidence = {}) => {
   const event = evidence.event;
   if (event === "question") {
@@ -555,11 +325,6 @@ export const supervisorPrior = (evidence = {}) => {
     });
   }
   if (event === "lane_blocked") {
-    // `blocked` in this runner means "the agent produced no source change",
-    // which is one observation covering two very different causes: an agent
-    // sitting at a permission prompt, and a ticket that was already done. Both
-    // want a human, so the recommendation is safe while the classification is
-    // genuinely open.
     return prior({
       classification: "unclear",
       confidence: "low",
@@ -568,11 +333,6 @@ export const supervisorPrior = (evidence = {}) => {
     });
   }
 
-  // lane_failed / integration_failed.
-  // Above the auth branch on purpose. Both can hold at once, and they are two
-  // different halts: an expired login says every later lane dies the same way,
-  // a lane that never reached the API says THIS one never started. The narrower
-  // fact is the one worth telling the human, and neither is overturnable.
   if (evidence.neverReachedApi) {
     return prior({
       classification: "infra",
@@ -603,10 +363,6 @@ export const supervisorPrior = (evidence = {}) => {
     });
   }
   if (evidence.rateLimited || LIMIT_RE.test(evidence.tail ?? "")) {
-    // Deliberately NOT locked, and this is the point of AGENTS.md failure mode
-    // 4. The runner can see "a usage limit was hit" and cannot see whether the
-    // reset is in five minutes or six days, because the provider says it in
-    // prose when it says it at all. Reading that sentence is the model's job.
     return prior({
       classification: "quota",
       confidence: "low",
@@ -629,10 +385,6 @@ export const supervisorPrior = (evidence = {}) => {
     && evidence.durationMs < INFRA_FAILURE_MS
     && evidence.agentExitCode !== 0
   ) {
-    // One near-instant failure. The breaker needs two before it says anything,
-    // so today this is silently retried as a bad ticket. It is the single most
-    // valuable thing to ask about and it is not lockable, because a ticket CAN
-    // fail this fast.
     return prior({
       classification: "unclear",
       confidence: "low",
@@ -647,10 +399,6 @@ export const supervisorPrior = (evidence = {}) => {
       classification: "unclear",
       confidence: "low",
       recommendation: "retry-clean",
-      // A check killed at its bound is not a red one, and calling 124 an exit
-      // code sends the reader after a broken assertion for a command that never
-      // returned (#70). The set of causes is a different set, so it is named as
-      // a different set.
       why: [
         evidence.failedCheck.timedOut
           ? `\`${evidence.failedCheck.command}\` never returned inside its bound and was killed; a check that hangs is a wedged toolchain, a prompt waiting on a human or genuinely slow work, and the runner cannot tell which`
@@ -661,40 +409,21 @@ export const supervisorPrior = (evidence = {}) => {
   return prior({ why: ["no signal the runner can read decides this"] });
 };
 
-/**
- * Whether an event is worth a session.
- *
- * This is the cost bound, and it is one line of policy: **a locked prior needs
- * no model.** An expired login, a breaker cluster and a human gate are all
- * facts, and paying tokens to be told a fact is the failure mode that makes an
- * event-driven supervisor expensive. Everything ambiguous — which is the set the
- * role exists for — is consulted.
- *
- * `consult` overrides it: `'always'` for `afk supervise --ask`, `'never'` for a
- * dry run or an offline test.
- */
 export const shouldConsult = (priorDecision, consult = "auto") => {
   if (consult === "never") return false;
   if (consult === "always") return true;
   return !priorDecision?.locked;
 };
 
-// ---------------------------------------------------------------------------
-// Seam 3 — prose in, decision out
-// ---------------------------------------------------------------------------
-
 const FENCE_RE = /```(?:json|JSON)?\s*\n([\s\S]*?)\n?```/g;
 
-/** The last fenced block that parses as a JSON object. See verifier.mjs. */
 export const lastJsonBlock = (text) => {
   const blocks = [...String(text ?? "").matchAll(FENCE_RE)].map((match) => match[1]);
   for (let index = blocks.length - 1; index >= 0; index -= 1) {
     try {
       const value = JSON.parse(blocks[index]);
       if (value && typeof value === "object" && !Array.isArray(value)) return value;
-    } catch {
-      // Not this one. A block that does not parse is prose, not an error.
-    }
+    } catch {}
   }
   return null;
 };
@@ -711,18 +440,6 @@ const isoOrNull = (value) => {
   return Number.isFinite(at) ? new Date(at).toISOString() : null;
 };
 
-/**
- * Coerce whatever the model emitted into the schema, dropping the rest.
- *
- * Actions survive as data only; they are not validated against the allowlist
- * here, because `supervisorCommands` is the single place that decides what may
- * reach a shell and two such places would eventually disagree.
- *
- * `fallback` is the runner's own prior. A classification or a recommendation
- * that is not in this event's enum is a value the model invented, and falling
- * back to the runner's reading is more honest than falling back to a constant —
- * "unclear" is not even a legal answer to "how did the epic end".
- */
 export const normalizeDecision = (value, event, fallback = {}) => ({
   classification: pickEnum(
     value?.classification,
@@ -748,18 +465,6 @@ export const normalizeDecision = (value, event, fallback = {}) => ({
     })),
 });
 
-/**
- * Prior + model output → the decision the runner acts on.
- *
- * The merge rule is the authority split in three lines:
- *
- * - a LOCKED prior keeps its classification and its recommendation whatever the
- *   model said, and the disagreement is recorded in `problems` rather than
- *   dropped, because a model arguing with an observed fact is worth seeing;
- * - an unlocked prior is fully overridable — that is what the session is for;
- * - the prior's `why` is always kept, so the human can see what the runner
- *   thought before the model spoke.
- */
 export const mergeDecision = (priorDecision, model, event) => {
   const problems = [];
   if (!model) {
@@ -802,21 +507,6 @@ export const mergeDecision = (priorDecision, model, event) => {
   };
 };
 
-/**
- * The whole of "agent output in, decision out". Pure, total, never throws.
- *
- * `status` is about whether a JUDGMENT was obtained, never about the run:
- *
- *   ok            a schema-shaped block was found
- *   skipped       no session was run; the prior is the decision
- *   unparseable   the agent exited 0 and emitted no usable block
- *   agent_failed  the agent process exited non-zero or timed out
- *   auth_failed   the transcript says the claude login expired
- *
- * On every path other than `ok` the decision is the prior. A supervisor that
- * could not be reached costs the run nothing, which is the property that lets it
- * be wired into a hot loop at all.
- */
 export const parseSupervisorOutput = ({
   event,
   prior: priorDecision,
@@ -832,8 +522,6 @@ export const parseSupervisorOutput = ({
   if (skipped) {
     status = "skipped";
   } else if (looksLikeAuthDeath(raw) || looksLikeAuthDeath(text)) {
-    // The same policy scripts/auto.mjs and scripts/verifier.mjs hold: name it,
-    // name the fix, halt nothing here. This module owns no loop to halt.
     status = "auth_failed";
     problems.push("the claude login expired (run `claude auth login`); the runner's own reading stands");
   } else if (timedOut) {
@@ -870,39 +558,11 @@ export const parseSupervisorOutput = ({
   };
 };
 
-/**
- * The runner-owned lifecycle interpretation of a blocked-lane verdict.
- *
- * A supervisor may only make this one narrow recommendation actionable: a
- * high-confidence `no-op-ticket` with `leave` means the blocked lane is already
- * satisfied. The function is pure; `auto.mjs` owns the state mutation after it
- * has waited for the verdict.
- */
 export const supervisorLifecycle = (decision, current = "blocked") => {
   if (current !== "blocked") return current;
   return isNoOpDecision(decision) ? "no-op" : current;
 };
 
-// ---------------------------------------------------------------------------
-// Waking the human — through the notifier that already exists
-// ---------------------------------------------------------------------------
-
-/**
- * The notification for a decision, or null.
- *
- * This function deliberately does not notify. Two notifiers already exist
- * (`scripts/heartbeat.mjs` for stalls, `scripts/runtime-herdr.mjs` for blocked
- * lanes and auth death) and docs/notifications-and-agent-scope.md §1 is an open
- * plan to replace BOTH with one clickable `terminal-notifier` call. Adding a
- * third here would give that plan a third call site to migrate. So the
- * supervisor returns the words and the caller — which already holds a `notify`
- * — fires it:
- *
- *     const note = supervisorNotification(decision);
- *     if (note) notify(note.title, note.message);
- *
- * @returns {{title: string, message: string}|null}
- */
 export const supervisorNotification = (decision) => {
   if (!decision?.wake) return null;
   const who = decision.evidence?.taskId ? `#${decision.evidence.taskId}` : "this run";
@@ -920,7 +580,6 @@ export const supervisorNotification = (decision) => {
   };
 };
 
-/** The one-line report `afk supervise` prints, matching the house style. */
 export const renderSupervisorOutcome = (decision, { dagPath = null } = {}) => {
   const { commands, refused } = supervisorCommands(decision, { dagPath });
   return [
@@ -937,34 +596,11 @@ export const renderSupervisorOutcome = (decision, { dagPath = null } = {}) => {
   ].join("\n");
 };
 
-// ---------------------------------------------------------------------------
-// Seam 4 — running it
-// ---------------------------------------------------------------------------
-
 export const supervisorDir = (root, key) => resolve(root, ".afk", "supervisor", String(key));
 
-/**
- * A stable name for "this exact event, again".
- *
- * A flaky suite that fails #207 three times in a row produces three identical
- * events. Without this, that is three sessions for one judgment. With it, it is
- * one session and two cache hits — and the moment anything material changes
- * (a different check fails, the attempt count moves, another task joins the
- * failure cluster) the signature changes and a fresh judgment is paid for.
- *
- * The attempt count is deliberately part of the signature only through the
- * evidence: two attempts that failed identically are the same question.
- */
 export const eventSignature = (evidence) => {
   const material = {
     event: evidence.event,
-    // The epic. Everything else in this hash describes a SHAPE — which event,
-    // which task, what failed — and two epics with the same shape are common:
-    // three tasks passed, nothing timed out, same close reason. Epic #12 closed
-    // with exactly #7's shape and replayed #7's decision, so the runner
-    // announced "Epic 7 is genuinely done" at the close of #12. Same failure as
-    // docs/findings.md 3.12 one level up: that fix made two *outcomes* of one
-    // epic distinct, and left two epics with one outcome identical.
     epic: normalizeId(evidence.epic?.id ?? evidence.epic ?? null),
     taskId: evidence.taskId ?? null,
     classification: [
@@ -978,21 +614,9 @@ export const eventSignature = (evidence) => {
       evidence.gate ?? null,
       evidence.halted ?? null,
       evidence.question ?? null,
-      // The epic's outcome. Without it every `onEpicEnded` for one epic hashes
-      // the same — taskId is null, no check failed, nothing timed out — so a
-      // successful close REPLAYED the cached decision from an earlier failed
-      // one. After the first live epic finally passed, the supervisor announced
-      // "the epic closed with nothing merged... the merger never ran", which had
-      // been true an hour earlier and was now the opposite of the truth
-      // (docs/findings.md 3.12). A wrong summary from the component whose job is
-      // explaining what happened is worse than no summary.
       evidence.tally?.status ?? null,
       evidence.tally?.reason ?? null,
       (evidence.tally?.passed ?? []).length,
-      // (#179) Which tasks, not only how many. #489's end-of-epic text still
-      // said "flaky email test" after that task passed: the count matched an
-      // earlier failed end, so the earlier judgment was replayed. Every task's
-      // lifecycle is in the key, so any move is a fresh judgment.
       evidence.tally?.failed ?? null,
       evidence.run?.tasks ?? null,
       evidence.delivery?.step ?? null,
@@ -1001,18 +625,15 @@ export const eventSignature = (evidence) => {
   return createHash("sha1").update(JSON.stringify(material)).digest("hex").slice(0, 12);
 };
 
-/**
- * The per-run session budget.
- *
- * docs/epic-schema.md estimates "roughly 10–20 such calls" for an 8-task epic.
- * A flaky suite can beat that estimate badly, and an epic that quietly spends
- * 200 sessions on the same failing test is the failure this cap exists for. On
- * exhaustion the supervisor does not error: it stops consulting and returns the
- * prior, which is exactly what it does when the model is down. Degraded, not
- * broken.
- */
 export const SUPERVISOR_MAX_CALLS = 24;
 
+const parseJsonOrNull = (path) => {
+  try {
+    return JSON.parse(readFileSync(path, "utf8"));
+  } catch {
+    return null;
+  }
+};
 const budgetPath = (root) => resolve(root, ".afk", "supervisor", "budget.json");
 
 export const readBudget = (root) => {
@@ -1029,14 +650,8 @@ const maxCalls = (env = process.env) => {
   return Number.isFinite(raw) && raw >= 0 ? raw : SUPERVISOR_MAX_CALLS;
 };
 
-/**
- * The supervisor's permission profile as a `--settings` payload. `settingsArg`
- * renders the whole profile for any role whose sandbox names no cwd, which is
- * every read-only role — see the note on `verifierSettingsArg`.
- */
 export const supervisorSettingsArg = (role, config = null) => settingsArg(role, config);
 
-/** The effective agent invocation. `bypassPermissions: false` is the point. */
 export const supervisorAgent = (role, config) => ({
   ...roleAgent(role, config),
   bypassPermissions: role.permissions.bypassPermissions ?? true,
@@ -1044,19 +659,8 @@ export const supervisorAgent = (role, config) => ({
   settings: supervisorSettingsArg(role, config),
 });
 
-/**
- * Spawn the supervisor agent. The default `runAgent`; every test injects its
- * own, so no test in this repo can reach a model.
- */
 export const spawnSupervisor = async ({ root, agent, promptPath, streamPath, key }) => {
   const role = roleFor("supervisor");
-  // Not the project root. The cwd is the one directory Claude Code grants
-  // unconditionally, and `allowWrite` cannot take that grant back — so an
-  // advisory role that runs at the project root can write the run it is
-  // advising on (scripts/worktree.mjs `roleCwd`, docs/findings.md 3.2). This
-  // role reads logs, run state and panes, all by absolute path from its prompt,
-  // so an empty directory costs it nothing. Resolved BEFORE the command is
-  // built: Codex takes the same boundary from `--cd`.
   const cwdKey = `supervise-${key}`;
   const cwd = createRoleCwd({ root, key: cwdKey });
   const command = buildAgentCommand(agent, {
@@ -1074,22 +678,6 @@ export const spawnSupervisor = async ({ root, agent, promptPath, streamPath, key
   }
 };
 
-/**
- * Judge one event.
- *
- * **Never throws**, and never blocks on the model: the prior is computed first
- * and is returned unchanged if anything at all goes wrong. A caller may treat
- * this as an ordinary function call in its hot path.
- *
- * @param {object} args
- * @param {string} args.root project root
- * @param {object} args.config .afk-setup/config.yaml
- * @param {string} args.event one of SUPERVISOR_EVENTS
- * @param {object} args.context the per-event context object (see the entry points)
- * @param {'auto'|'always'|'never'} args.consult override the cost gate
- * @param {Function} args.runAgent injected spawn seam
- * @returns {Promise<object>} the decision
- */
 export const runSupervisor = async ({
   root,
   config = {},
@@ -1115,27 +703,16 @@ export const runSupervisor = async ({
         resolve(supervisorDir(root, key), "decision.json"),
         `${JSON.stringify(decision, null, 2)}\n`,
       );
-    } catch {
-      // Writing the artifact is a convenience for the human, not part of the
-      // decision. A read-only or full disk must not turn a judgment into a crash.
-    }
+    } catch {}
     return decision;
   };
 
-  // The three cheap exits, in order: cache, budget, cost gate. Each of them
-  // returns a complete decision, so none of them is a failure path.
   const budget = readBudget(root);
-  // epic_ended is never replayed: its signature cannot see the head sha or the
-  // verifier result, so a cached end replays must-fix items already fixed.
   const cached = event === "epic_ended" ? null : budget.seen?.[signature];
   if (cached && existsSync(resolve(supervisorDir(root, cached), "decision.json"))) {
-    try {
-      const previous = JSON.parse(readFileSync(resolve(supervisorDir(root, cached), "decision.json"), "utf8"));
-      if (previous?.version === SUPERVISOR_DECISION_VERSION) {
-        return { ...previous, reused: true, ranAt: meta.ranAt };
-      }
-    } catch {
-      // A corrupt cache entry is not worth a second thought; pay for the judgment.
+    const previous = parseJsonOrNull(resolve(supervisorDir(root, cached), "decision.json"));
+    if (previous?.version === SUPERVISOR_DECISION_VERSION) {
+      return { ...previous, reused: true, ranAt: meta.ranAt };
     }
   }
   const overBudget = budget.calls >= maxCalls();
@@ -1206,7 +783,6 @@ export const runSupervisor = async ({
       artifacts: { prompt: promptPath, stream: streamPath, decision: resolve(dir, "decision.json") },
     },
   });
-  // Which model(s) answered this judgment; scripts/model-check.mjs.
   decision.modelCheck = modelCheck(raw);
   try {
     ensureDir(resolve(root, ".afk", "supervisor"));
@@ -1214,91 +790,30 @@ export const runSupervisor = async ({
       budgetPath(root),
       `${JSON.stringify({ calls: budget.calls + 1, seen: { ...budget.seen, [signature]: key } }, null, 2)}\n`,
     );
-  } catch {
-    // Same reasoning as the decision artifact: bookkeeping, not the judgment.
-    // An unwritable budget file costs money, not correctness.
-  }
+  } catch {}
   return finish(decision);
 };
 
-// ---------------------------------------------------------------------------
-// The six event entry points
-// ---------------------------------------------------------------------------
-//
-// One per event in docs/epic-schema.md. Each takes a plain context object of
-// things the runner ALREADY HOLDS at the moment the event fires, and each is a
-// single call the integrator adds at that site. None of them reads state.json,
-// the DAG, or the queue; everything they know is passed in.
-
-/**
- * A lane failed terminally (after its retries).
- *
- * Call site: `finishBuilder` in scripts/auto.mjs, in the final `else` — after
- * `recordOutcome(...)` has classified the cluster and the lifecycle has been
- * set. AFTER, so the supervisor never races the transition it does not own.
- *
- * @param {object} args
- * @param {string} args.root @param {object} args.config
- * @param {string} args.taskId @param {object} args.task the DAG task
- * @param {number} args.attempt @param {object} args.verification worker verification.json
- * @param {{taskId: string, durationMs: number}[]} args.recentFailures the breaker's window
- * @param {string} args.tail the agent's last message, if the caller has it
- */
 export const onLaneFailed = ({ root, config, runAgent, consult, ...context }) =>
   runSupervisor({ root, config, runAgent, consult, event: "lane_failed", context });
 
-/**
- * An integration failed terminally.
- *
- * Call site: `finishIntegration` in scripts/auto.mjs, in the `else` branch of
- * the retry test, after `recordOutcome(taskId, true)`.
- */
 export const onIntegrationFailed = ({ root, config, runAgent, consult, ...context }) =>
   runSupervisor({ root, config, runAgent, consult, event: "integration_failed", context });
 
-/**
- * A lane blocked — the builder produced no source change, or a herdr pane is
- * sitting at a prompt.
- *
- * Call site: `finishBuilder`'s `result.outcome === "blocked"` branch.
- */
 export const onLaneBlocked = ({ root, config, runAgent, consult, ...context }) =>
   runSupervisor({ root, config, runAgent, consult, event: "lane_blocked", context }).then((decision) => ({
     ...decision,
     lifecycle: supervisorLifecycle(decision, context.lifecycle ?? context.taskLifecycle),
   }));
 
-/**
- * A gate is reached and the run cannot proceed past it without a human.
- *
- * Call site: the `schedulerDone` branch in auto.mjs's loop, where `gated` is
- * already computed. `gate: 'after'` is Lane L's; the context field exists so
- * that wiring is a value, not a code change.
- */
 export const onGateReached = ({ root, config, runAgent, consult, ...context }) =>
   runSupervisor({ root, config, runAgent, consult, event: "gate_reached", context });
 
-/**
- * The epic ended — cleanly, or halted.
- *
- * Call site: after the loop in auto.mjs, next to the final `say(...)`.
- */
 export const onEpicEnded = ({ root, config, runAgent, consult, ...context }) =>
   runSupervisor({ root, config, runAgent, consult, event: "epic_ended", context });
 
-/**
- * The human asked something.
- *
- * Call site: the CLI (`afk supervise question --question="…"`), which is where a
- * human question arrives. `consult: 'always'` because a question with no answer
- * is not an answer.
- */
 export const onHumanAsked = ({ root, config, runAgent, consult = "always", ...context }) =>
   runSupervisor({ root, config, runAgent, consult, event: "question", context });
-
-// ---------------------------------------------------------------------------
-// CLI — `afk supervise <event>`
-// ---------------------------------------------------------------------------
 
 const usage = `Usage:
   node scripts/supervisor.mjs <event> [--context=<file.json>] [--question=<text>]
@@ -1342,9 +857,6 @@ const cli = async () => {
   });
   if (args.includes("--json")) console.log(JSON.stringify(decision, null, 2));
   else console.log(renderSupervisorOutcome(decision, { dagPath: flag("dag") }));
-  // Exit code reports whether a JUDGMENT was obtained, never what it judged. A
-  // `halt` recommendation exits 0: the supervisor worked. Turning its opinion
-  // into an exit code would be this module deciding an outcome it does not own.
   return decision.status === "ok" || decision.status === "skipped" ? 0 : 1;
 };
 

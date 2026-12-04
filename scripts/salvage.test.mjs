@@ -1,10 +1,3 @@
-// scripts/salvage.test.mjs — `afk salvage`: integrate a lane a human fixed
-// after its builder finished, without rebuilding it.
-//
-// The case is Riverbend epic #109, task 110: a fix committed on top of the
-// builder's commit carried no verification note, so the restart path would
-// have thrown it away and started a new builder. The hand recovery copied the
-// builder's note onto the fix, which recorded checks the fix never met.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -40,11 +33,6 @@ const dag = {
   ],
 };
 
-/**
- * A run in which task 110's builder committed and noted its lane, the lane then
- * failed, 111 is blocked behind it, and the epic closed incomplete. `fix` is
- * the content of the human's commit on top, or null for no fix commit.
- */
 const fixture = (t, { fix = 'ok\nfixed\n', checks = [CHECK] } = {}) => {
   const dir = mkdtempSync(join(tmpdir(), 'afk-salvage-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -91,9 +79,6 @@ const LESSON = 'none:"fixture fix; nothing to generalise"';
 const salvage = (fx, options = {}) =>
   salvageLane({ root: fx.repo, id: '110', config: { defaultChecks: ['false'] }, say: () => {}, lesson: LESSON, ...options });
 
-// #215: a hand fix brought back through salvage is a defect caught mid-run, and
-// a defect that never becomes a rule is caught again next time. Written red
-// first, before `--lesson` existed.
 test('salvage without a lesson refuses, naming the three lesson shapes, and changes nothing', async (t) => {
   const fx = fixture(t);
   const before = fx.stateBytes();
@@ -111,7 +96,6 @@ test('salvage without a lesson refuses, naming the three lesson shapes, and chan
 
 test('a fix on top of the builder is verified at the tip and handed back for integration', async (t) => {
   const fx = fixture(t, { checks: [CHECK, 'cargo test'] });
-  // The gap: the tip has no note, so the restart path would rebuild the lane.
   assert.equal(laneVerified(readLaneVerification(fx.repo, '110', 'afk/task-110')), false);
 
   const result = await salvage(fx);
@@ -122,15 +106,11 @@ test('a fix on top of the builder is verified at the tip and handed back for int
   assert.equal(note.commitSha, fx.tip);
   assert.equal(note.salvage.from, fx.builder);
   assert.equal(note.salvage.checksFrom, 'note');
-  // No agent built the fix, so the note claims none.
   assert.equal(note.agent, null);
   assert.equal(note.agentExitCode, null);
-  // The builder's own checks ran, not defaultChecks (`false`), and the Rust
-  // check was skipped because the lane changed no Rust.
   assert.deepEqual(note.checks.map((check) => [check.command, check.code, Boolean(check.skipped)]),
     [[CHECK, 0, false], ['cargo test', null, true]]);
   assert.deepEqual(note.producedFiles, ['b.txt']);
-  // The builder's record is untouched on the builder's commit.
   assert.equal(JSON.parse(git(fx.repo, 'notes', `--ref=${REF}`, 'show', fx.builder)).agent.model, 'builder-model');
 
   const state = fx.state();
@@ -141,7 +121,6 @@ test('a fix on top of the builder is verified at the tip and handed back for int
   assert.equal(runtime.builderAttempt, 0);
   assert.equal(state.activeWorkers['110'], undefined);
   assert.equal(state.epicClose.acceptances['110'], undefined);
-  // What the relaunch does next turn: the dependent behind 110 unblocks.
   assert.deepEqual(deriveBlocked(dag, state), [{ id: '111', lifecycle: 'pending', blocker: null }]);
 });
 
@@ -182,8 +161,6 @@ test('a branch checked out in another checkout refuses instead of throwing', asy
 });
 
 test('a tip that already carries a verified note runs no checks, keeps the builder\'s note, and is marked ready', async (t) => {
-  // An `integration_failed` lane whose worktree was pruned: no restart path
-  // re-queues it, so salvage must mark it even though there is nothing to check.
   const fx = fixture(t, { fix: null });
   git(fx.repo, 'worktree', 'remove', fx.worktree);
   const failed = fx.state();
@@ -194,7 +171,6 @@ test('a tip that already carries a verified note runs no checks, keeps the build
   const result = await salvage(fx);
   assert.equal(result.ok, true, result.message);
   assert.match(result.message, /ran no checks, kept that note/);
-  // A check run would have written its record here.
   assert.equal(existsSync(join(fx.repo, '.afk', 'runs', '110', 'salvage-verification.json')), false);
   assert.equal(git(fx.repo, 'notes', `--ref=${REF}`, 'show', fx.builder), noteBefore);
   assert.equal(readLaneVerification(fx.repo, '110', 'afk/task-110').agent.model, 'builder-model');
@@ -206,8 +182,6 @@ test('a tip that already carries a verified note runs no checks, keeps the build
 });
 
 test('a verified tip with uncommitted edits in the lane refuses, so the edits are not merged without', async (t) => {
-  // The edits would be left out of the merge, and the lane worktree is
-  // force-removed after it, so they would be lost.
   const fx = fixture(t, { fix: null });
   writeFileSync(join(fx.worktree, 'b.txt'), 'ok\nfixed but not committed\n');
   const before = fx.stateBytes();
@@ -223,7 +197,6 @@ test('a note on the history that does not parse refuses instead of falling back 
   writeFileSync(corrupt, '{ not json');
   git(fx.repo, 'notes', `--ref=${REF}`, 'add', '-f', '-F', corrupt, fx.builder);
   const before = fx.stateBytes();
-  // `true` as defaultChecks: a silent fallback would pass and mark the lane ready.
   const result = await salvage(fx, { config: { defaultChecks: ['true'] } });
   assert.equal(result.ok, false, result.message);
   assert.match(result.message, /does not parse/);
@@ -243,8 +216,6 @@ test('a dependency that has not succeeded refuses; no state.dag skips the check'
   assert.match(refused.message, /dependencies that have not succeeded: 109 \(failed\)/);
   assert.equal(fx.stateBytes(), before);
 
-  // A state file from before `state.dag` existed: 109 is still failed, but
-  // there is no shape to read the edge from, so salvage does not refuse on it.
   const noDag = JSON.parse(before);
   delete noDag.dag;
   writeFileSync(fx.statePath, JSON.stringify(noDag));
@@ -269,8 +240,6 @@ test('a lane that merged the run branch is measured from the merge-base, not the
 });
 
 test('a commit that lands on the lane while the checks run gets no note', async (t) => {
-  // The check itself commits, standing in for anyone committing to the lane
-  // during a check window that can run thirty minutes.
   const fx = fixture(t, { checks: [`${CHECK} && git commit -q --allow-empty -m sneaked-in`] });
   const before = fx.stateBytes();
   const result = await salvage(fx);

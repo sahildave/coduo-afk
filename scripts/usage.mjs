@@ -1,30 +1,10 @@
-// scripts/usage.mjs — AFK token usage and cost, read from Claude Code session
-// transcripts (~/.claude/projects/<cwd-slug>/<session>.jsonl).
-//
-// Every AFK agent (direct or herdr, every role) is a Claude Code session, and
-// Claude Code writes each session's transcript as it runs, so one reader covers
-// finished epics (backfill) and in-flight lanes (live). The role comes from the
-// session's first user message, which every runner prompt opens the same way;
-// a session whose opening matches no prompt is `unknown`, never a guess.
-//
-//   afk usage [--month] [--json]
-//
-// `AFK_TRANSCRIPTS_ROOT` moves the transcript root (the tests set it).
-// `AFK_USAGE_BUDGET_USD` sets the monthly budget (default 200).
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { isMainModule, parseArgv } from "./lib.mjs";
 
-// USD per million tokens. Cache writes are priced from `input`: 1.25x for the
-// 5-minute cache, 2x for the 1-hour cache (transcripts split the two; herdr
-// lanes write mostly 1-hour). Source: platform.claude.com/docs/en/about-claude/pricing,
-// read 2026-10-09.
 export const PRICES = {
-  // Opus 5.5 standard price. $8/$40 on the pricing page is its fast-mode price.
   "claude-opus-5-5": { input: 4, output: 20, cacheRead: 0.2 },
-  // Sonnet 5.5: output $10 is an ASSUMPTION from the brief; the pricing page
-  // read on 2026-10-09 agrees ($10/MTok).
   "claude-sonnet-5-5": { input: 2, output: 10, cacheRead: 0.1 },
   "claude-fable-5-1": { input: 10, output: 50, cacheRead: 0.25 },
   "claude-mythos-5-1": { input: 10, output: 50, cacheRead: 0.25 },
@@ -41,7 +21,6 @@ export const PRICES = {
   "claude-sonnet-4-6": { input: 3, output: 15, cacheRead: 0.3 },
   "claude-sonnet-4-5": { input: 3, output: 15, cacheRead: 0.3 },
   "claude-sonnet-4": { input: 3, output: 15, cacheRead: 0.3 },
-  // Haiku 5.5 is tiered by prompt length; this is the up-to-100k tier.
   "claude-haiku-5-5": { input: 0.1, output: 0.5, cacheRead: 0.01 },
   "claude-haiku-4-5": { input: 1, output: 5, cacheRead: 0.1 },
   "claude-3-5-haiku": { input: 0.8, output: 4, cacheRead: 0.08 },
@@ -50,7 +29,6 @@ export const PRICES = {
 export const DEFAULT_BUDGET_USD = 200;
 export const budgetUsd = () => Number(process.env.AFK_USAGE_BUDGET_USD) || DEFAULT_BUDGET_USD;
 
-/** The PRICES row for a model id, ignoring a date or `[1m]` suffix; null if unknown. */
 export const priceOf = (model) => {
   const id = String(model ?? "").replace(/\[.*\]$/, "").replace(/-\d{8}$/, "");
   if (PRICES[id]) return PRICES[id];
@@ -58,7 +36,6 @@ export const priceOf = (model) => {
   return key ? PRICES[key] : null;
 };
 
-/** USD for one bucket of tokens; null when the model has no price. */
 export const costOf = (model, t) => {
   const p = priceOf(model);
   if (!p) return null;
@@ -78,25 +55,23 @@ const ROLE_OPENINGS = [
 ];
 const LANE_POINTER = /Read the file (\S*?)\/\.afk\/runs\/([^/\s]+)\/([a-z-]+)-(\d+)\/prompt\.md/;
 
-/** Role (and lane, for a herdr pointer prompt) from a session's first user message. */
+const TASK_ID_LINE = /^Task ID: (\S+)/m;
+
 export const roleOf = (text) => {
   const body = String(text ?? "").replace(/<\/?pasted_content[^>]*>/g, "").trim();
   const lane = LANE_POINTER.exec(body);
   if (lane) return { role: lane[3], taskId: lane[2], attempt: Number(lane[4]), promptRoot: lane[1] };
   const hit = ROLE_OPENINGS.find(([re]) => re.test(body));
-  // A direct (non-herdr) builder or merger prompt names its task on a line of its own.
-  const task = hit ? /^Task ID: (\S+)/m.exec(body) : null;
+  const task = hit ? TASK_ID_LINE.exec(body) : null;
   return { role: hit ? hit[1] : "unknown", taskId: task ? task[1] : null, attempt: null, promptRoot: null };
 };
 
-// `<epic-slug>-<repo>`, the epic slug ending in its id (`-841` or `-wave-34`).
 const splitEpicRepo = (name) => {
   const match = /^(.*)-(wave-\d+)-(.+)$/.exec(name) ?? /^(.*)-(\d+)-(.+)$/.exec(name);
   return match ? { project: stripHome(match[3]), epicId: match[2] } : null;
 };
 const stripHome = (repo) => repo.replace(/^Users-[^-]+-code-projects-/, "");
 
-/** `{ project, epicId }` from a session's cwd (or the lane prompt's root); nulls when unreadable. */
 export const placeOf = (cwd, promptRoot = null) => {
   for (const path of [promptRoot, cwd]) {
     const epics = /\/\.afk-claude\/epics\/([^/]+)\/([^/]+)/.exec(path ?? "");
@@ -107,15 +82,8 @@ export const placeOf = (cwd, promptRoot = null) => {
 };
 
 const TEMP_DIR = /^\/(private\/)?(var\/folders|tmp)\//;
-// Literal path characters only, so a placeholder such as `epics/<slug>/<repo>` never matches.
 const RUNNER_PATH = /\/\.afk-claude\/(?:epics|worktrees)\/[\w.-]+(?:\/[\w.-]+)*/g;
 
-/**
- * `{ project, epicId }` for any AFK session: the runner's epic and worktree
- * paths first (cwd, then any such path quoted in the prompt, which is how a
- * merger in a temp dir names its worktree), then the repo a plain checkout cwd
- * sits in. A temp-dir cwd with nothing in the prompt stays null.
- */
 export const placeOfSession = (cwd, first, promptRoot = null) => {
   const place = placeOf(cwd, promptRoot);
   if (place.project) return place;
@@ -127,7 +95,6 @@ export const placeOfSession = (cwd, first, promptRoot = null) => {
   return { project: /\/code\/projects\/([^/]+)/.exec(cwd)?.[1] ?? basename(cwd), epicId: null };
 };
 
-/** Project and epic from the transcript folder name alone, when no cwd is in the file. */
 const placeOfFolder = (folder) => splitEpicRepo(folder.replace(/^-/, "")) ?? { project: null, epicId: null };
 
 const userText = (event) => {
@@ -138,22 +105,13 @@ const userText = (event) => {
 
 const ZERO = () => ({ input: 0, output: 0, cacheWrite5m: 0, cacheWrite1h: 0, cacheRead: 0 });
 
-// Parse cache: path -> { key, parsed }. The dashboard re-reads on every request;
-// only a file whose size or mtime moved is parsed again.
 const cache = new Map();
 
-// The same cache on disk, for a short-lived process (`afk hub snapshot`) that
-// would otherwise parse every transcript of the month cold. Only a caller that
-// asks for it loads or saves it, so the dashboard and the tests never touch
-// it. `AFK_USAGE_CACHE` moves the file. Bump USAGE_CACHE_VERSION when a parsed
-// transcript's shape changes. Entries older than USAGE_CACHE_DAYS are dropped
-// on save: a month's scan never reads them.
 const USAGE_CACHE_VERSION = 1;
 const USAGE_CACHE_DAYS = 62;
 export const usageCachePath = () => process.env.AFK_USAGE_CACHE || join(homedir(), ".cache", "afk", "usage-cache.json");
 const MESSAGE_KEYS = ["model", "at", "input", "output", "cacheRead", "cacheWrite1h", "cacheWrite5m"];
 
-/** Fill the parse cache from disk. A missing or unreadable file starts empty. */
 export const loadUsageCache = (path = usageCachePath()) => {
   try {
     const disk = JSON.parse(readFileSync(path, "utf8"));
@@ -163,10 +121,9 @@ export const loadUsageCache = (path = usageCachePath()) => {
       const messages = new Map(parsed.messages.map(([id, ...values]) => [id, Object.fromEntries(MESSAGE_KEYS.map((k, i) => [k, values[i]]))]));
       cache.set(file, { key, parsed: { ...parsed, messages } });
     }
-  } catch { /* no cache yet, or unreadable: start empty */ }
+  } catch {}
 };
 
-/** Write the parse cache to disk; a read-only home only costs the next cold start. */
 export const saveUsageCache = (path = usageCachePath(), now = Date.now()) => {
   const rows = {};
   for (const [file, { key, parsed }] of cache) {
@@ -176,14 +133,9 @@ export const saveUsageCache = (path = usageCachePath(), now = Date.now()) => {
   try {
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, JSON.stringify({ version: USAGE_CACHE_VERSION, rows }));
-  } catch { /* see above */ }
+  } catch {}
 };
 
-/**
- * One transcript: its meta (first user message, cwd, session) and every
- * assistant message's usage keyed by message id. Claude Code writes one line
- * per content block, each repeating the message's usage; the last line wins.
- */
 export const parseTranscript = (path) => {
   let stat;
   try { stat = statSync(path); } catch { return null; }
@@ -226,24 +178,16 @@ export const parseTranscript = (path) => {
 
 export const transcriptsRoot = () => resolve(process.env.AFK_TRANSCRIPTS_ROOT || join(homedir(), ".claude", "projects"));
 
-/** AFK transcript folders: Claude Code project dirs for runner epic checkouts and worktrees. */
 export const afkFolders = (root = transcriptsRoot(), match = () => true) => {
   let names;
   try { names = readdirSync(root); } catch { return []; }
   return names.filter((name) => name.includes("afk-claude-epics") && match(name)).map((name) => join(root, name));
 };
 
-// First-user-message cache: path -> head. The opening never changes once
-// written, so a found head is kept whatever the file does next.
 const heads = new Map();
 const HEAD_CHUNK = 65_536;
 const HEAD_MAX = 4 * 1024 * 1024;
 
-/**
- * `{ first, cwd }` from the start of a transcript, reading 64 KB chunks only
- * until the first non-meta user message with text (attachments can push it past
- * 100 KB). Classifies a session without parsing the rest of the file.
- */
 export const headOf = (path) => {
   const hit = heads.get(path);
   if (hit?.first != null) return hit;
@@ -273,12 +217,6 @@ export const headOf = (path) => {
 
 const isAfkFolder = (name) => name.includes("afk-claude-epics");
 
-/**
- * Every AFK session under `root`, whatever folder it sits in: a top-level
- * transcript whose first user message is a runner prompt (any role, preflight
- * included), plus anything in a runner epic folder, plus each one's subagents.
- * Interactive sessions are read to their first user message and dropped.
- */
 export const afkSessionFiles = (root = transcriptsRoot(), match = () => true, since = null) => {
   const out = [];
   let folders;
@@ -306,7 +244,6 @@ export const afkSessionFiles = (root = transcriptsRoot(), match = () => true, si
   return out;
 };
 
-/** Every session file in a folder: `<session>.jsonl` and its `<session>/subagents/*.jsonl`. */
 export const sessionFiles = (folder) => {
   const out = [];
   let names;
@@ -326,18 +263,9 @@ export const sessionFiles = (folder) => {
 const LIVE_MS = 5 * 60_000;
 const TOKEN_KEYS = ["input", "output", "cacheWrite5m", "cacheWrite1h", "cacheRead"];
 
-/**
- * One row per (session file, model): role, lane, project, epic, tokens, cost.
- * `since` (ms) skips files untouched since then and messages before it.
- * Message ids are deduped across files (a resumed session repeats history).
- * With `bucketMs`, each row also carries `buckets`: `{ <bucket start ms>: usd }`,
- * its cost per time bucket by message timestamp; a bucket holding an unpriced
- * message is null (allKnown), never a partial sum.
- */
 export const collectUsage = ({ root = transcriptsRoot(), since = null, match, now = Date.now(), bucketMs = null } = {}) => {
   const seen = new Set();
   const rows = [];
-  // Parents first, so each subagent inherits its parent's role and place.
   const all = afkSessionFiles(root, match);
   const files = [...all.filter((f) => !f.parent), ...all.filter((f) => f.parent)];
   const metas = new Map();
@@ -397,18 +325,12 @@ export const collectUsage = ({ root = transcriptsRoot(), since = null, match, no
   return rows;
 };
 
-/** Wall time of a transcript: first to last timestamp. */
 export const transcriptDurationMs = (path) => {
   const t = parseTranscript(path);
   const ms = t && Date.parse(t.lastAt) - Date.parse(t.firstAt);
   return Number.isFinite(ms) ? ms : null;
 };
 
-/**
- * The transcripts of one lane (a herdr lane writes no stream.jsonl): sessions
- * whose first message points at `.afk/runs/<task>/<kind>-<attempt>/prompt.md`
- * for this project and epic. Oldest first.
- */
 export const laneTranscripts = ({ project, epicId, taskId, kind, attempt, root = transcriptsRoot() }) => {
   const epic = String(epicId ?? "");
   const out = [];
@@ -443,11 +365,6 @@ const group = (rows, keyOf) => {
 
 export const monthStart = (now = new Date()) => Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1);
 
-/**
- * The aggregates `afk usage` prints and the dashboard's /usage serves. `rows`
- * is a `collectUsage` result over the same window, when the caller already has
- * one (the hub snapshot), so the transcripts are read once.
- */
 export const usageReport = ({ month = true, now = new Date(), root, rows: given = null } = {}) => {
   const since = month ? monthStart(now) : null;
   const rows = given ?? collectUsage({ root, since, now: now.getTime() });
@@ -469,17 +386,10 @@ export const usageReport = ({ month = true, now = new Date(), root, rows: given 
   };
 };
 
-// ---- "What fits in the budget" insights -----------------------------------
-
 const DAY_MS = 86_400_000;
 export const INSIGHT_WINDOW_DAYS = 30;
 export const WEEK_DAYS = 7;
 
-/**
- * UI or not, per project. Non-UI work is what an Agent SDK lane can run without
- * a screen, so only it is packed into the API budget. A project in neither list
- * is "unclassified" and never packed.
- */
 export const PROJECT_KINDS = {
   ui: ["atlas-workspace", "Lumina", "quillnote", "harbour", "atlas-central", "riverbend", "voice-studio", "fitnessapp", "coduo-swiftui-factory", "brightpath"],
   nonUi: ["afk-claude", "coduo-billing-infra"],
@@ -489,7 +399,6 @@ export const kindOf = (project) =>
 
 export const SMALL_ROLES = ["plan-review", "preflight", "integration", "reflect", "fixer", "supervisor", "verifier"];
 
-/** Fold Lumina folders into Lumina and junk keys (ids, numbers, scratch runs) into "other". */
 export const normaliseProject = (name) => {
   const p = String(name ?? "");
   if (p.includes("Lumina")) return "Lumina";
@@ -505,7 +414,6 @@ const quantile = (sorted, q) => {
   return sorted[lo] + (sorted[Math.min(lo + 1, sorted.length - 1)] - sorted[lo]) * (i - lo);
 };
 
-/** Lane cost per (project, epic, role, task, attempt), summed across models. */
 const laneCosts = (rows, role) => {
   const lanes = new Map();
   for (const r of rows) {
@@ -531,7 +439,6 @@ const laneStats = (lanes, budget) => {
 
 const sumCost = (rows, pred) => rows.reduce((s, r) => s + (pred(r) ? r.costUsd ?? 0 : 0), 0);
 
-/** The packable items (small roles, non-UI projects' builders) with their cost over `rows`. */
 const workItems = (rows) => [
   ...SMALL_ROLES.map((role) => ({ id: `role:${role}`, label: `${role} (all projects)`, kind: "role", costUsd: sumCost(rows, (r) => r.role === role) })),
   ...PROJECT_KINDS.nonUi.map((project) => ({ id: `builders:${project}`, label: `${project} builders`, kind: "builders", costUsd: sumCost(rows, (r) => r.role === "builder" && normaliseProject(r.project) === project) })),
@@ -539,12 +446,6 @@ const workItems = (rows) => [
 
 export const verdictOf = (share) => (share <= 1 ? "fits" : share <= 1.3 ? "borderline" : "does-not-fit");
 
-/**
- * What the monthly API budget buys, from the trailing `INSIGHT_WINDOW_DAYS`
- * of AFK rows. `weekRows` (the last 7 days of AFK rows) and `week` (Claude Code
- * usage over the same 7 days, see claudeCodeWeek) turn each item into a share
- * of last week's Claude Code usage; both are optional.
- */
 export const usageInsights = ({ rows, weekRows = [], week = null, budget = budgetUsd(), now = new Date() }) => {
   const share = (cost) => (week && week.costUsd > 0 ? cost / week.costUsd : null);
   const weekItems = new Map(workItems(weekRows).map((i) => [i.id, i.costUsd]));
@@ -565,7 +466,6 @@ export const usageInsights = ({ rows, weekRows = [], week = null, budget = budge
   const smallRoles = roles.reduce((s, i) => s + i.costUsd, 0);
   const smallRolesWeek = roles.reduce((s, i) => s + i.weekCostUsd, 0);
 
-  // Cheapest first: roles, then non-UI builders, each group ascending.
   const order = [...roles.sort((a, b) => a.costUsd - b.costUsd), ...items.filter((i) => i.kind === "builders").sort((a, b) => a.costUsd - b.costUsd)];
   const packed = [];
   const skipped = [];
@@ -587,12 +487,8 @@ export const usageInsights = ({ rows, weekRows = [], week = null, budget = budge
   };
 };
 
-// ---- Claude Code usage over the last week, every transcript on the machine --
-
-/** Root of the all-transcripts scan. Falls back to AFK_TRANSCRIPTS_ROOT so a pinned test never reads real data. */
 export const allTranscriptsRoot = () => resolve(process.env.AFK_ALL_TRANSCRIPTS_ROOT || process.env.AFK_TRANSCRIPTS_ROOT || join(homedir(), ".claude", "projects"));
 
-// Lean per-file cache for the week scan: only assistant usage lines are parsed.
 const weekCache = new Map();
 const usageLines = (path, stat) => {
   const key = `${stat.size}:${stat.mtimeMs}`;
@@ -619,13 +515,6 @@ const usageLines = (path, stat) => {
   return messages;
 };
 
-/**
- * Every Claude Code session on this machine (all project folders, subagents
- * too) over the last `days`, deduped by message id and cost-weighted at API
- * prices. Cost is the proxy for plan-limit consumption across token types;
- * Anthropic publishes no weekly limit in tokens, so this is a share of actual
- * use, never of the limit.
- */
 export const claudeCodeWeek = ({ root = allTranscriptsRoot(), now = Date.now(), days = WEEK_DAYS } = {}) => {
   const since = now - days * DAY_MS;
   const seen = new Map();
@@ -652,7 +541,6 @@ export const claudeCodeWeek = ({ root = allTranscriptsRoot(), now = Date.now(), 
   return { days, from: new Date(since).toISOString(), to: new Date(now).toISOString(), files, messages: seen.size, unpriced, costUsd, tokens };
 };
 
-/** Insights over live data: trailing 30 days of AFK rows plus last week's Claude Code usage. */
 export const insightsReport = ({ now = new Date(), root, allRoot } = {}) => {
   const rows = collectUsage({ root, since: now.getTime() - INSIGHT_WINDOW_DAYS * DAY_MS, now: now.getTime() });
   const weekSince = now.getTime() - WEEK_DAYS * DAY_MS;

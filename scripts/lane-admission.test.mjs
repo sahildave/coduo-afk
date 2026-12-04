@@ -6,7 +6,6 @@ import { join } from "node:path";
 import { createLaneAdmission, maxLanesMachine, registerLane, releaseLane } from "./lane-admission.mjs";
 
 const scratch = () => realpathSync(mkdtempSync(join(tmpdir(), "afk-lanes-")));
-// Other runners' lane files: a fake pid that `alive` says is live.
 const otherLane = (dir, pid, project, epic, task) => writeFileSync(
   join(dir, `${pid}.${project}.${epic}.${task}.json`),
   `${JSON.stringify({ pid, project, epic: String(epic), taskId: task })}\n`,

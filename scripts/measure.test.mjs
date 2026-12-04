@@ -1,9 +1,3 @@
-// scripts/measure.test.mjs — the docs/measure rows (#181).
-//
-// Every test points AFK_MEASURE_ROOT at its own temp directory: a test that
-// wrote into the runner's real docs/measure would be committed by whoever ran
-// the suite next. The fixture repos carry a GitHub-shaped `origin` URL so the
-// project name resolves; nothing here touches the network.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -27,7 +21,6 @@ const git = (cwd, args) => {
   return result.stdout.trim();
 };
 
-/** A repo with one commit, a GitHub origin, and a private measure root. */
 const fixture = (t) => {
   const base = mkdtempSync(join(tmpdir(), "afk-measure-"));
   const root = join(base, "repo");
@@ -42,7 +35,6 @@ const fixture = (t) => {
   const before = process.env.AFK_MEASURE_ROOT;
   const beforeTranscripts = process.env.AFK_TRANSCRIPTS_ROOT;
   process.env.AFK_MEASURE_ROOT = join(base, "measure");
-  // Never the operator's real ~/.claude/projects.
   process.env.AFK_TRANSCRIPTS_ROOT = join(base, "transcripts");
   t.after(() => {
     if (before === undefined) delete process.env.AFK_MEASURE_ROOT;
@@ -137,7 +129,6 @@ test("a fixture epic that closes clean writes one launch row and one close row, 
   assert.equal(event.commands[0].code, 0);
   assert.equal(typeof event.commands[0].durationMs, "number");
   assert.ok(Date.parse(event.commands[0].startedAt));
-  // The rows the report quotes.
   if (process.env.AFK_MEASURE_PRINT) for (const row of written) console.log(JSON.stringify(row));
 });
 
@@ -155,8 +146,6 @@ test("a launch row carries the stop forecast, with the same stops as its humanGa
     unanswered: 1,
   });
   assert.equal(launch.schema, 1);
-  // `afk epic` hands over the forecast it built with the epic's `stops:`
-  // answers, which the DAG does not carry; the row keeps it verbatim.
   const answered = { ...launch.forecast, stops: [{ ...launch.forecast.stops[0], answer: { kind: "park" } }], unanswered: 0 };
   const relaunch = appendLaunchRow({ root, dag: DAG, config: {}, forecast: answered, say: quiet });
   assert.deepEqual(relaunch.forecast, answered);
@@ -181,7 +170,6 @@ test("the launch row records the lane runtime after the flag, and the close row 
 test("a red baseline then a green one on the same tree is one false red", async (t) => {
   const { root } = fixture(t);
   writeState(join(root, ".afk"));
-  // Untracked, so the tree sha is the same on both runs.
   const commands = ["test -f flag", "true"];
   const red = await baseline(root, commands);
   assert.equal(red.ok, false);
@@ -201,7 +189,6 @@ test("two all-green gate runs on the same tree and command list are one repeat",
   writeState(join(root, ".afk"));
   await baseline(root, ["true"]);
   await baseline(root, ["true"]);
-  // A different command list on the same tree is not a repeat.
   await baseline(root, ["true", "true"]);
   const close = await appendCloseRow({ root, say: quiet });
   assert.equal(close.repeats, 1);
@@ -328,7 +315,6 @@ test("a deleted and a corrupted input still write the close row, with those fiel
 test("an unwritable measure root is logged, and the close and the launch return normally", async (t) => {
   const { base, root, afk } = fixture(t);
   writeState(afk);
-  // A FILE where the root directory should be: no mkdir under it can succeed.
   const blocked = join(base, "blocked");
   writeFileSync(blocked, "");
   process.env.AFK_MEASURE_ROOT = join(blocked, "measure");
@@ -345,9 +331,7 @@ test("an unwritable gate-event file is logged and the gate's own outcome is retu
   const { root, afk } = fixture(t);
   mkdirSync(join(afk, "runs"), { recursive: true });
   chmodSync(join(afk, "runs"), 0o500);
-  // The fixture's own cleanup is registered first and runs first; an empty
-  // read-only directory still removes, so this restore may find nothing.
-  t.after(() => { try { chmodSync(join(afk, "runs"), 0o700); } catch { /* removed */ } });
+  t.after(() => { try { chmodSync(join(afk, "runs"), 0o700); } catch {} });
   const said = [];
   const outcome = await recordGate({ root, kind: "baseline", say: (line) => said.push(line) }, async () => ({ ok: true, marker: 1 }));
   assert.deepEqual(outcome, { ok: true, marker: 1 });
@@ -356,7 +340,6 @@ test("an unwritable gate-event file is logged and the gate's own outcome is retu
 
 test("afk measure backfill on a run folder with no gate events writes a close row whose gate fields are null", async (t) => {
   const { base } = fixture(t);
-  // An archive-shaped folder outside any git repo: state and lanes, no events.
   const archive = join(base, "archive", "epic-9");
   writeState(archive);
   mkdirSync(join(archive, "runs", "1", "builder-1"), { recursive: true });
@@ -384,7 +367,6 @@ test("afk archive writes the close row first for an unfinished epic, and not aga
   assert.equal(archived.status, 0, archived.stdout + archived.stderr);
   assert.deepEqual(rows().map((row) => row.type), ["close"]);
   assert.ok(existsSync(join(afk, "archive", "epic-9", "state.json")), "the archive itself is unchanged");
-  // A run the runner already closed and recorded is not recorded twice.
   writeState(afk);
   assert.ok(await appendCloseRow({ root, say: quiet }));
   assert.equal(await appendCloseRow({ root, once: true, say: quiet }), null);
@@ -433,8 +415,6 @@ test("the close row carries gate and lane wall time, null when a duration is unk
 });
 
 test("afk measure backfill on a run folder with a fixer report exits 0 and writes the closeout", async (t) => {
-  // measure.mjs as the main module lazily imports fixer.mjs, which imports
-  // measure.mjs back. A top-level `await cli()` deadlocked that cycle: exit 13.
   const { base } = fixture(t);
   const archive = join(base, "archive", "epic-9");
   writeState(archive);
@@ -512,8 +492,6 @@ test("a lane stream the efficiency parser cannot read (a codex log) has efficien
   assert.equal(close.lanes[0].efficiency, null);
 });
 
-// A herdr lane writes no stream.jsonl: its usage lives only in the Claude Code
-// session transcript, found by the pointer prompt its first message carries.
 const writeHerdrTranscript = (base, { task = "1", kind = "builder", attempt = 1, role = null, model = "claude-opus-5-5" } = {}) => {
   const epicRoot = `/Users/x/.afk-claude/epics/Users-x-code-projects-${PROJECT}-9/${PROJECT}`;
   const folder = join(base, "transcripts", `-Users-x--afk-claude-worktrees-Users-x-afk-claude-epics-Users-x-code-projects-${PROJECT}-9-${PROJECT}-${task}-${PROJECT}`);
@@ -554,7 +532,6 @@ test("the close row records every role's model and tokens, an unrecognised openi
   assert.equal(byRole.builder.taskId, "1");
   assert.equal(byRole.builder.model, "claude-opus-5-5");
   assert.deepEqual(byRole.builder.tokens, { input: 10, output: 100, cacheWrite5m: 0, cacheWrite1h: 200, cacheRead: 1000 });
-  // $4 in, $20 out, $0.20 read, 1h write at 2x input: 40 + 2000 + 200 + 1600 per million.
   assert.equal(Math.round(byRole.builder.costUsd * 1e6), 3840);
   assert.equal(byRole.unknown.model, "claude-sonnet-5-5");
 });
@@ -574,9 +551,6 @@ test("a merge row carries the merge, the guardrail statuses without evidence, an
   });
 });
 
-// #292: two attempts on 401 (Codex exhausted, then Opus passed), one Opus pass
-// on 402, one Opus failure on 403. Three of four attempts ran on Opus; one of
-// three tasks passed on its first attempt.
 const ROUTED_STATE = {
   tasks: {
     401: { builderRuns: [
@@ -613,6 +587,5 @@ test("a closeout rerun that goes green on the same tree overturns its red (#77 r
   const fields = gateFields(events);
   assert.equal(fields.falseReds, 1);
   assert.equal(fields.reds[0].falseRed, true);
-  // A green tail on another tree is not this red's rerun.
   assert.equal(gateFields([events[0], { ...events[1], treeSha: "t2" }]).falseReds, 0);
 });

@@ -1,5 +1,3 @@
-// The calibration command (#294), run offline: a faked `gh` and a faked Jev.
-// The real run happens at the acceptance gate, because lanes have no network.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -22,10 +20,6 @@ const fakeGh = () => {
   return { commands, exec };
 };
 
-// 501 is a small, well-specified ticket whose scope Jev reads by MEANING: it
-// picks "one file and its test" wherever that level sits. 502's answer follows
-// the POSITION instead: it always picks the first level, so reversing the list
-// flips it from scope 0 to scope 2 — exactly what the diff is there to show.
 const fakeJev = () => {
   const requests = [];
   const fetchImpl = async (url, init) => {

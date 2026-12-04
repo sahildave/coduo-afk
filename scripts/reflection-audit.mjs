@@ -1,5 +1,3 @@
-// Phase 0 + hard-key clustering for docs/reflection. Deterministic, no LLM.
-// Re-running on an unchanged corpus produces byte-identical output.
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { resolve, relative } from "node:path";
@@ -18,7 +16,6 @@ const addedOn = (file) => {
   } catch { return ""; }
 };
 
-// --- Phase 0: extract every proposal item under the runner-changes heading ---
 const SECTION = /^#{2,3}\s+.*what i would change/i;
 const ITEM = /^\s*(?:[-*]\s+|\d+[.)]\s+)/;
 
@@ -60,7 +57,6 @@ for (const it of items) {
   it.body = it.text.replace(/^untracked\s*[—:-]\s*/i, "").replace(/^tracked:\s*\S+\s*[—-]\s*/i, "");
 }
 
-// --- Phase 1 tier 1: hard keys ---
 const keysOf = (s) => {
   const k = new Set();
   const add = (v) => { if (v && v.length > 3) k.add(v.toLowerCase()); };

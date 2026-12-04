@@ -1,15 +1,3 @@
-// scripts/dashboard-port.test.mjs — the dashboard port, and the ordering of
-// `afk epic`'s cheapest preflight.
-//
-// Six concurrent epic runs from six checkouts of one project, on one machine,
-// on one night: four of them died on a fixed `PORT=4041` already held by a
-// sibling checkout, each diagnosed cold. The cost was not the refusal — the
-// refusal was correct — it was that the check ran LAST, after a paid plan
-// review, the feature branch and `.afk/state.json`, and reported itself only in
-// a background log. Both halves are pinned here.
-//
-// Nothing here talks to a model. `gh` and `claude` are shell scripts on PATH,
-// and the "other project's dashboard" is a four-line `/health` server.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -30,28 +18,17 @@ import {
 import { isolateEnv, writeConfig } from "./test-helpers.mjs";
 import { freePort } from "./free-port.mjs";
 
-// One port for this file's spawned children, taken from the OS at load.
-// The call sites are synchronous `spawnSync` helpers, so the await is hoisted.
 const SPAWNED_CHILD_PORT = String(await freePort());
-
-// ---------------------------------------------------------------------------
-// Fix 1 — the port is derived, and a taken port is stepped over
-// ---------------------------------------------------------------------------
 
 test("the default port is derived from the checkout, not fixed", () => {
   const a = "/Users/someone/code/voice-studio-epic1";
   const b = "/Users/someone/code/voice-studio-epic2";
-  // Same checkout, same port on every run: a bookmarked dashboard URL keeps
-  // working, which is the whole reason this is a hash and not a scan from zero.
   assert.equal(derivedDashboardPort(a), derivedDashboardPort(a));
-  // Two checkouts of one project were the actual failure. They must differ
-  // before any scanning happens at all.
   assert.notEqual(derivedDashboardPort(a), derivedDashboardPort(b));
   for (const root of [a, b]) {
     assert.ok(derivedDashboardPort(root) >= 4100);
     assert.ok(derivedDashboardPort(root) < 4500);
   }
-  // Relative and absolute spellings of one checkout are one port.
   assert.equal(derivedDashboardPort("."), derivedDashboardPort(resolve(".")));
 });
 
@@ -61,9 +38,6 @@ test("an explicit PORT still wins, unchanged", () => {
     port: 4999,
     explicit: true,
   });
-  // No caller passes a port it did not choose any more — `scripts/auto.mjs`
-  // used to pass `Number(process.env.PORT || 4041)`, and the sentinel that
-  // caught that historical default is gone with it. Absent both, derive.
   assert.deepEqual(resolveDashboardPort({ root, env: {} }), {
     port: derivedDashboardPort(root),
     explicit: false,
@@ -107,8 +81,6 @@ test("startDashboard binds the derived port and reuses it on a restart", async (
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   spawnSync("git", ["init", "-b", "main", dir]);
   const logPath = join(dir, "dashboard.log");
-  // No PORT: this is the path a plain `afk epic` takes, and the port must fall
-  // out of the checkout rather than out of a constant.
   isolateEnv(t, dir, { PORT: undefined });
 
   const first = await startDashboard({ root: dir, logPath });
@@ -121,10 +93,6 @@ test("startDashboard binds the derived port and reuses it on a restart", async (
   assert.equal(second.reused, true);
   assert.equal(second.pid, first.pid);
 });
-
-// ---------------------------------------------------------------------------
-// Fix 2 — the cheap preflight runs before anything is created or paid for
-// ---------------------------------------------------------------------------
 
 const EPIC_NUMBER = 400;
 const BRANCH = "feat/400-preflight";
@@ -164,8 +132,6 @@ const GH_PAYLOAD = JSON.stringify({
   },
 });
 
-// The point of the fixture: `claude` records every invocation. A preflight that
-// runs in the right order leaves this file absent — no plan review was paid for.
 const fixture = () => {
   const dir = mkdtempSync(join(tmpdir(), "afk-preflight-"));
   const repo = join(dir, "work");
@@ -247,8 +213,6 @@ const nothingWasCreated = (fx) => {
 test("a dirty tree is refused before the plan review and before the branch", (t) => {
   const fx = fixture();
   t.after(() => rmSync(fx.dir, { recursive: true, force: true }));
-  // The exact shape that bit epic 2: one uncommitted line in the runner's own
-  // config, edited immediately before the run, which is the expected workflow.
   writeFileSync(
     join(fx.repo, ".afk-setup", "config.yaml"),
     `${readFileSync(join(fx.repo, ".afk-setup", "config.yaml"), "utf8")}\n# tweak\n`,
@@ -259,13 +223,9 @@ test("a dirty tree is refused before the plan review and before the branch", (t)
   assert.equal(result.status, 1, output);
   assert.match(result.stderr, /\.afk-setup\/config\.yaml/);
   assert.match(result.stderr, /commit the .*config\.yaml change first/);
-  // The reason a human needs, and the one epic 1 had to work out: a lane never
-  // sees the edit at all, because its worktree is cut from the committed branch.
   assert.match(result.stderr, /never reaches the lanes/);
-  // The old wording, which called a deliberate config edit unrelated work.
   assert.doesNotMatch(result.stderr, /Commit or stash unrelated work/);
   nothingWasCreated(fx);
-  // The ordering claim, and the only assertion that costs money when it fails.
   assert.throws(() => readFileSync(fx.claudeLog, "utf8"), { code: "ENOENT" });
 });
 
@@ -273,15 +233,6 @@ test("a port held by another project is refused before the plan review", async (
   const fx = fixture();
   t.after(() => rmSync(fx.dir, { recursive: true, force: true }));
 
-  // Stand in for a sibling checkout's dashboard: the same `/health` shape the
-  // runner serves, answering for a different root. It has to be a separate
-  // PROCESS — the `spawnSync` below blocks this one's event loop, so an
-  // in-process server would never accept the probe's connection and the test
-  // would pass for the wrong reason.
-  // The SAME port `runEpic` hands its child, because the point of the test is
-  // that the child finds this one occupied. The two used to agree by both
-  // spelling out `46000 + (process.pid % 1000)`; they now share the constant,
-  // so the coupling is visible instead of being two copies of a formula.
   const port = Number(SPAWNED_CHILD_PORT);
   const other = spawn(
     process.execPath,
@@ -299,7 +250,6 @@ test("a port held by another project is refused before the plan review", async (
   const result = runEpic(fx);
   const output = `${result.stdout}\n${result.stderr}`;
   assert.equal(result.status, 1, output);
-  // Named on STDOUT/STDERR with its remedy, not buried in `.afk/agent-auto.log`.
   assert.match(result.stderr, /already serving a different project/);
   assert.match(result.stderr, /\/some\/other\/checkout/);
   assert.match(result.stderr, /PORT=<n>/);
@@ -308,18 +258,6 @@ test("a port held by another project is refused before the plan review", async (
   assert.throws(() => readFileSync(fx.claudeLog, "utf8"), { code: "ENOENT" });
 });
 
-
-// ---------------------------------------------------------------------------
-// The run's non-lane agents — verifier, supervisor, fixer, reflector — are
-// reachable from the page. Each writes `.afk/<dir>/<id>/stream.jsonl`, and the
-// scan is structural so a role added later needs no edit here. The id comes
-// from the client, so the traversal guard is pinned beside the happy path.
-// ---------------------------------------------------------------------------
-
-// Node startup plus a listen is 6-10s on an idle machine and worse under the
-// full suite, so readiness is waited out generously and its failure is stated.
-// A 3s budget here failed roughly one full-suite run in two, and the failure
-// read as a broken endpoint rather than a tight clock.
 const SERVER_READY_MS = 60_000;
 
 const waitForServer = async (port) => {
@@ -348,29 +286,17 @@ test("the dashboard lists a run's non-lane agents and serves their logs", async 
     );
   };
   stream("verifier", "56");
-  // The plan reviewer numbers its stream by attempt. Matching only the plain
-  // name made every plan review invisible to the page.
   mkdirSync(join(root, ".afk", "plan-review", "56"), { recursive: true });
   writeFileSync(join(root, ".afk", "plan-review", "56", "stream-1.jsonl"), "{}\n");
-  // A role this file has never heard of. The whole point of scanning by shape:
-  // it is listed anyway.
   stream("role-invented-tomorrow", "56");
-  // A lane's own stream lives one level deeper and belongs to its ticket; an
-  // archived run is a previous epic. Neither is an agent of THIS run.
   stream("runs", "57", "builder-1");
   stream("archive", "epic-55", "verifier");
-  // A supervisor call decided deterministically never spawns an agent: it
-  // writes `decision.json` and no stream. Scanning for streams alone hid every
-  // one of them, along with the epic-close agent's prose — the rulings an
-  // operator most wants to read were the ones with no chip.
   mkdirSync(join(root, ".afk", "supervisor", "58-ab12"), { recursive: true });
   writeFileSync(
     join(root, ".afk", "supervisor", "58-ab12", "decision.json"),
     JSON.stringify({ recommendation: "wake-human", reasoning: "a gate is the human's" }),
   );
-  // Its prompt is input, not output, and is the biggest file in the directory.
   writeFileSync(join(root, ".afk", "supervisor", "58-ab12", "prompt.md"), "x".repeat(2000));
-  // Still nothing here: an empty directory is not an agent.
   mkdirSync(join(root, ".afk", "supervisor", "59-empty"), { recursive: true });
 
   isolateEnv(t, root);
@@ -393,12 +319,9 @@ test("the dashboard lists a run's non-lane agents and serves their logs", async 
 
   const log = await getJson(port, "/agent-log?id=verifier%2F56");
   assert.equal(log.status, 200);
-  // The stream carries a result line, so the agent answered — `recent` is a
-  // claim about the file's mtime and this is the one about the agent.
   assert.equal(log.body.finished, true);
   assert.match(log.body.summary, /verifier\/56/);
 
-  // The streamless one serves its artifacts, and not its prompt.
   const decision = await getJson(port, "/agent-log?id=supervisor%2F58-ab12");
   assert.equal(decision.status, 200);
   assert.match(decision.body.timeline, /decision\.json/);
@@ -407,7 +330,6 @@ test("the dashboard lists a run's non-lane agents and serves their logs", async 
   const empty = await getJson(port, "/agent-log?id=supervisor%2F59-empty");
   assert.equal(empty.status, 404);
 
-  // The id is client input. None of these may 200.
   for (const bad of [
     "..%2F..%2Fetc",
     "runs%2F57",
@@ -418,23 +340,15 @@ test("the dashboard lists a run's non-lane agents and serves their logs", async 
     const refused = await getJson(port, `/agent-log?id=${bad}`);
     assert.equal(refused.status, 400, `${bad} was not refused`);
   }
-  // Well-formed, just not there.
   const missing = await getJson(port, "/agent-log?id=verifier%2F99");
   assert.equal(missing.status, 404);
 });
-
-// ---------------------------------------------------------------------------
-// Several runs, one page. Discovery is the same `/health` probe the port scan
-// trusts — no registry file, which would go stale the first time a dashboard
-// was killed with -9.
-// ---------------------------------------------------------------------------
 
 test("every dashboard in the range is discovered, in a stable order", async () => {
   const listening = {
     4102: { ok: true, root: "/code/beta", project: "beta", port: 4102 },
     4101: { ok: true, root: "/code/alpha", project: "alpha", port: 4101 },
     4103: { ok: true, root: "/code/alpha-two", project: "alpha", port: 4103 },
-    // Something that answers 200 but is not a dashboard, and a dead one.
     4104: { status: "fine" },
   };
   const probed = [];
@@ -452,7 +366,6 @@ test("every dashboard in the range is discovered, in a stable order", async () =
     ],
     "by project then port, so tabs do not reshuffle under the cursor",
   );
-  // Every port in the window, chunked — none skipped, none probed twice.
   assert.deepEqual(probed.sort((a, b) => a - b), [
     4100, 4101, 4102, 4103, 4104, 4105, 4106, 4107,
   ]);
@@ -465,8 +378,6 @@ test("a dashboard's health names its run, and its liveness is the run's", async 
   writeFileSync(
     join(root, ".afk", "state.json"),
     JSON.stringify({
-      // A pid that cannot be alive: the dashboard answering says nothing about
-      // whether the RUN is still going, and the tab must not claim otherwise.
       orchestratorPid: 2_147_483_600,
       dag: {
         epic: { id: "654", title: "Reduce the filter menu" },
@@ -475,7 +386,6 @@ test("a dashboard's health names its run, and its liveness is the run's", async 
       },
       tasks: {
         655: { lifecycle: "passed" },
-        // `no-op` is finished work — `renderCloseout` marks it ✅ beside passed.
         656: { lifecycle: "no-op" },
         657: { lifecycle: "running" },
       },
@@ -491,22 +401,17 @@ test("a dashboard's health names its run, and its liveness is the run's", async 
   );
   t.after(() => server.kill("SIGTERM"));
   const health = await waitForServer(port);
-  // The fields the port scan already depends on are untouched.
   assert.equal(health.ok, true);
   assert.equal(health.port, port);
   assert.ok(health.root);
   assert.equal(health.project, root.split("/").filter(Boolean).at(-1));
   assert.equal(health.epic.id, "654");
   assert.equal(health.branch, "feat/654");
-  // A frozen state file with `running` tasks in it is STALE, not idle, and not
-  // running: a live web server is not a live run.
   assert.equal(health.status, "stale");
   assert.deepEqual(health.progress, { total: 3, passed: 2 });
-  // #244: the per-phase counts sit beside progress, never inside it.
   assert.deepEqual(health.counts, { done: 2, active: 0, review: 0, gate: 0, failed: 0, stale: 1, waiting: 0 });
 });
 
-// A dashboard serving this state, on a free port. Returns its health.
 const serveState = async (t, state) => {
   const root = mkdtempSync(join(tmpdir(), "afk-dashboard-counts-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -526,7 +431,6 @@ const serveState = async (t, state) => {
 test("#244: /health counts each task's phase the way the dashboard's bar does", async (t) => {
   const ids = ["1", "2", "3", "4", "5", "6", "7", "8"];
   const { health } = await serveState(t, {
-    // This test process: alive, so `running` is active, not stale.
     orchestratorPid: process.pid,
     dag: {
       epic: { id: "9", title: "x" },
@@ -560,28 +464,14 @@ test("#243: `/?embed=1` serves the dashboard marked as embedded, which hides its
   assert.equal(embedded.status, 200, "the query string must not 404 the page");
   const html = await embedded.text();
   assert.match(html, /<body data-embed>/);
-  // The strip is hidden by CSS, so the JS that shows it after a sweep cannot bring it back.
   assert.match(html, /body\[data-embed\] \.peers \{\s*display: none !important;/);
 });
 
 test("the hub port is fixed and outside the range", () => {
-  // Below the derived window on purpose: no checkout can hash onto it, so
-  // holding it never costs a run the port it needed. `afk hub` holds it; no
-  // dashboard listens there (#237 H4, checked in hub.test.mjs).
   assert.ok(HUB_PORT < derivedDashboardPort("/any/checkout"));
   assert.ok(HUB_PORT < 4100);
 });
 
-// ---------------------------------------------------------------------------
-// The dashboard is off the launch path. Its lanes warm-up read every Claude
-// transcript on this machine synchronously inside the listen callback (~15k
-// files, 2 s warm to 23 s cold), so `/health` missed startDashboard's 3 s
-// deadline and the epic died before its baseline.
-// ---------------------------------------------------------------------------
-
-// A transcripts root whose scan never finishes: `.jsonl` files that are FIFOs
-// with no writer, so opening one to read its head blocks until killed. One sits
-// in a atlas-workspace folder, the only folders /lanes/compare reads.
 const blockingTranscripts = (t) => {
   const r = mkdtempSync(join(tmpdir(), "afk-transcripts-fifo-"));
   t.after(() => rmSync(r, { recursive: true, force: true }));
@@ -593,7 +483,6 @@ const blockingTranscripts = (t) => {
   return r;
 };
 
-// A dashboard over `blockingTranscripts`, on a free port.
 const serveBlocked = async (t) => {
   const root = mkdtempSync(join(tmpdir(), "afk-dash-scan-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -604,7 +493,6 @@ const serveBlocked = async (t) => {
     [fileURLToPath(new URL("./dashboard-server.mjs", import.meta.url))],
     { cwd: root, env: { ...process.env, PORT: String(port) }, stdio: "ignore" },
   );
-  // SIGKILL: a thread blocked opening a FIFO does not wait for SIGTERM's turn.
   t.after(() => server.kill("SIGKILL"));
   return port;
 };
@@ -620,8 +508,6 @@ test("/health answers while the lanes warm-up scan is still reading transcripts"
   assert.ok(answer?.ok, "/health did not answer within 3 s while the scan was blocked");
 });
 
-// /lanes and /lanes/compare scan on a cold cache too. On the request thread
-// that scan held every other request, /health included, until it finished.
 for (const path of ["/lanes", "/lanes/compare"]) {
   test(`/health answers while a ${path} request is still reading transcripts`, async (t) => {
     const port = await serveBlocked(t);
@@ -630,7 +516,6 @@ for (const path of ["/lanes", "/lanes/compare"]) {
     t.after(() => outstanding.abort());
     let answered = false;
     fetch(`http://127.0.0.1:${port}${path}`, { signal: outstanding.signal }).then(() => { answered = true; }, () => {});
-    // Long enough for the server to take the request before /health is sent.
     await new Promise((done) => setTimeout(done, 300));
     const started = Date.now();
     const health = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(1000) })
@@ -644,10 +529,8 @@ test("a dashboard that does not answer /health in time is named as that, and no 
   const dir = mkdtempSync(join(tmpdir(), "afk-dash-slow-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const logPath = join(dir, "dashboard.log");
-  isolateEnv(t, dir, { PORT: undefined }); // derived port: the case that used to walk 20 ports
+  isolateEnv(t, dir, { PORT: undefined });
   const started = Date.now();
-  // 50 ms is shorter than node takes to boot, so the child is alive and silent.
-  // A start that wrongly succeeds is stopped, so a red run does not hang.
   const outcome = await startDashboard({ root: dir, logPath, healthTimeoutMs: 50 }).then(
     (dashboard) => { dashboard.stop(); return dashboard; },
     (error) => error,
@@ -660,10 +543,6 @@ test("a dashboard that does not answer /health in time is named as that, and no 
 });
 
 test("a non-dashboard on 127.0.0.1 at the derived port is a taken port: the dashboard starts on the next one", async (t) => {
-  // A dev server bound to 127.0.0.1 answers the probe's /health with a 404, so
-  // the probe calls the port free. The dashboard must then fail to bind (exit
-  // 98) and walk on. Bound to `::`, it bound beside the squatter on macOS, the
-  // probe kept reaching the 404, and the start died as a /health timeout.
   const dir = mkdtempSync(join(tmpdir(), "afk-dash-squat-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const logPath = join(dir, "dashboard.log");
@@ -682,9 +561,6 @@ test("a non-dashboard on 127.0.0.1 at the derived port is a taken port: the dash
 });
 
 test("a process on `::` at the dashboard's port does not get the printed link: the URL names 127.0.0.1", async (t) => {
-  // Node's default listen (no host) is `::`, e.g. a Next dev server. The
-  // dashboard binds 127.0.0.1 beside it on macOS, and `localhost` resolves to
-  // ::1 first, so a printed `http://localhost:P` opened the other process.
   const dir = mkdtempSync(join(tmpdir(), "afk-dash-v6-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const logPath = join(dir, "dashboard.log");
@@ -697,7 +573,6 @@ test("a process on `::` at the dashboard's port does not get the printed link: t
   const dashboard = await startDashboard({ root: dir, logPath, port });
   t.after(() => dashboard.stop());
   assert.equal(dashboard.port, port, "fixture precondition: the dashboard bound beside the `::` squatter");
-  // The link the dashboard prints, and the one the runner prints from the start.
   let printed = null;
   for (const deadline = Date.now() + 2000; !printed && Date.now() < deadline;) {
     printed = readFileSync(logPath, "utf8").match(/Dashboard: (\S+)/)?.[1] ?? null;

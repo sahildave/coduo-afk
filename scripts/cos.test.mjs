@@ -1,7 +1,3 @@
-// scripts/cos.test.mjs — `afk cos`: the store, the register, the check-in and
-// the stop summary (#227). Every test drives the `afk` CLI against a temporary
-// HOME and AFK_COS_ROOT, with fakes for launchctl, herdr, gh,
-// vercel-deploys-left and terminal-notifier on PATH. Nothing real is touched.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -14,7 +10,6 @@ import { fileURLToPath } from "node:url";
 
 const afk = fileURLToPath(new URL("../afk.mjs", import.meta.url));
 
-// Every allow line the probe asks for, so `cos start` passes it.
 const ALLOW_ALL = [
   "Running `afk cos` (any subcommand) is allowed.",
   "Running `afk cos stop` is allowed.",
@@ -23,7 +18,6 @@ const ALLOW_ALL = [
 
 const fakeBin = (dir, name, body) => writeFileSync(join(dir, "bin", name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
 
-// A temp machine: HOME, a store root, and a bin dir of fakes ahead of PATH.
 const machine = ({ allow = ALLOW_ALL, deploysLeft = "echo 7", gh = "echo '{}'", agents = "[]" } = {}) => {
   const home = mkdtempSync(join(tmpdir(), "afk-cos-"));
   mkdirSync(join(home, "bin"), { recursive: true });
@@ -56,7 +50,6 @@ const machine = ({ allow = ALLOW_ALL, deploysLeft = "echo 7", gh = "echo '{}'", 
 
 const alive = (pid) => {
   try { process.kill(pid, 0); } catch { return false; }
-  // A killed child of a non-reaping pid 1 lingers as a zombie: dead, not alive.
   const stat = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" }).stdout.trim();
   return stat !== "" && !stat.startsWith("Z");
 };
@@ -73,7 +66,6 @@ test("start opens a run, installs the check-in agent and prints the hub URL", ()
   const run = JSON.parse(readFileSync(join(m.runDir(), "run.json"), "utf8"));
   assert.equal(run.mode, "night");
   assert.deepEqual(run.epics, ["226"]);
-  // A second start while one is open is refused.
   const again = m.cos("start", "--mode=day");
   assert.equal(again.status, 1);
   assert.match(again.stdout, /already open/);
@@ -86,12 +78,9 @@ test("day mode checks in every 25 minutes", () => {
   assert.match(plist, /<key>StartInterval<\/key>\s*<integer>1500<\/integer>/);
 });
 
-// Passes without the lock too (one O_APPEND line does not interleave on Linux);
-// the next test is the one that proves the lock is honoured.
 test("store: 20 concurrent `afk cos log` calls never interleave a line", async () => {
   const m = machine();
   assert.equal(m.cos("start", "--mode=day").status, 0);
-  // Long lines, so an unlocked writer would have room to interleave.
   const texts = Array.from({ length: 20 }, (_, i) => String.fromCharCode(97 + i).repeat(8_000));
   const codes = await Promise.all(texts.map((text) => new Promise((done) => {
     const child = spawn(process.execPath, [afk, "cos", "log", "--kind", "note", text], { env: m.env, stdio: "ignore" });
@@ -111,7 +100,6 @@ test("store: an append waits for a live lock holder and takes over a dead one", 
   assert.equal(m.cos("start", "--mode=day").status, 0);
   const lock = join(m.runDir(), "events.lock");
   const count = () => m.events().filter((event) => event.text === "after the lock").length;
-  // Held by this live test process: the append must wait.
   writeFileSync(lock, JSON.stringify({ pid: process.pid, token: "held" }));
   const child = spawn(process.execPath, [afk, "cos", "log", "--kind=note", "after the lock"], { env: m.env, stdio: "ignore" });
   const exited = new Promise((done) => child.on("exit", done));
@@ -120,7 +108,6 @@ test("store: an append waits for a live lock holder and takes over a dead one", 
   rmSync(lock);
   assert.equal(await exited, 0);
   assert.equal(count(), 1);
-  // Held by a pid that no longer exists: taken over, not waited on.
   writeFileSync(lock, JSON.stringify({ pid: 2 ** 22 + 7, token: "dead" }));
   assert.equal(m.cos("log", "--kind=note", "after the lock").status, 0);
   assert.equal(count(), 2);
@@ -129,8 +116,6 @@ test("store: an append waits for a live lock holder and takes over a dead one", 
 test("store: a lock whose holder pid was reused is taken over, not waited on", () => {
   const m = machine();
   assert.equal(m.cos("start", "--mode=day").status, 0);
-  // A live pid (this test) whose recorded start is an hour before its real one:
-  // the writer that held the lock died and its pid went to another process.
   writeFileSync(join(m.runDir(), "events.lock"), JSON.stringify({
     pid: process.pid, token: "reused", pidStartedAt: new Date(Date.now() - process.uptime() * 1000 - 3_600_000).toISOString(),
   }));
@@ -196,7 +181,6 @@ test("register: a pid whose start time changed is not killed", (t) => {
   const r = m.cos("run", "--ttl=5", "--purpose=timer", "--", "sleep", "300");
   const pid = Number(r.stdout.match(/registered pid (\d+)/)[1]);
   t.after(() => { try { process.kill(pid, "SIGKILL"); } catch {} });
-  // The recorded process started an hour before the live one: a reused pid.
   const path = join(m.runDir(), "events.jsonl");
   const rewritten = readFileSync(path, "utf8").split("\n").map((line) => {
     if (!line.includes('"kind":"process"')) return line;
@@ -237,8 +221,6 @@ test("register: a `cos run` that loses the race to `cos stop` kills its process 
   const tag = String(4000 + Math.floor(Math.random() * 900000));
   t.after(() => { for (const pid of sleepers(tag)) { try { process.kill(pid, "SIGKILL"); } catch {} } });
   const lock = join(m.runDir(), "events.lock");
-  // Hold the store lock, start `cos run`, and close the run while it waits:
-  // exactly what a `cos stop` landing between its spawn and its append does.
   writeFileSync(lock, JSON.stringify({ pid: process.pid, token: "held" }));
   const child = spawn(process.execPath, [afk, "cos", "run", "--ttl=5", "--purpose=late", "--", "sleep", tag], { env: m.env });
   let out = "";
@@ -265,7 +247,6 @@ test("register: a process registered while `cos stop` waits for the lock is stil
   let out = "";
   stop.stdout.on("data", (chunk) => { out += chunk; });
   const exited = new Promise((done) => stop.on("exit", done));
-  // Let stop read the (empty) register and block on the lock.
   await new Promise((done) => setTimeout(done, 3_000));
   const late = spawn("sleep", [tag], { detached: true, stdio: "ignore" });
   late.unref();
@@ -316,10 +297,6 @@ test("start refuses when a planned verb has no standing allow line", () => {
   assert.ok(!existsSync(m.env.AFK_COS_ROOT) || readdirSync(m.env.AFK_COS_ROOT).length === 0, "no run is opened");
 });
 
-// --- check-in -------------------------------------------------------------
-
-// Five runs: one at a gate, one finished, one stalled, one with a red Vercel
-// deploy, one healthy. Each is a checkout with its own .afk/state.json.
 const fixtureRuns = (m) => {
   const run = (name, state, { status = "running", logAgeMin = 1 } = {}) => {
     const root = join(m.home, "runs", name);
@@ -379,16 +356,11 @@ test("check-in: one checkin event with the expected fields, and notifications on
   );
   const notified = m.calls().split("\n").filter((line) => line.startsWith("terminal-notifier"));
   assert.equal(notified.length, 4, m.calls());
-  // The check-in never messages a session.
   assert.ok(!/herdr agent prompt/.test(m.calls()), m.calls());
-  // Nothing changed: the next check-in notifies nothing new.
   assert.equal(m.cos("checkin").status, 0);
   assert.equal(m.calls().split("\n").filter((line) => line.startsWith("terminal-notifier")).length, 4);
 });
 
-// #277: a run whose dashboard failed to start is listed "no dashboard", not
-// "running". It is a live run all the same, and a log that stopped moving is a
-// stall, which the check-in only checked for "running".
 test("check-in: a \"no dashboard\" run whose log stopped moving raises the stall trigger", () => {
   const m = machine({ deploysLeft: "echo 12" });
   assert.equal(m.cos("start", "--mode=day").status, 0);
@@ -415,9 +387,6 @@ test("check-in: a \"no dashboard\" run whose log stopped moving raises the stall
   assert.deepEqual(event.triggers.map((trigger) => `${trigger.kind}:${trigger.epic}`), ["stall:311"]);
 });
 
-// The hub demo, scenario 3: atlas#1232's dashboard died after the night
-// began. The hub listed it (from the store's roots) as not answering; the
-// check-in read only the sweep, counted 2 runs, and never said a word.
 test("check-in: a run the store knows whose dashboard does not answer is counted and flagged not_answering, once", async () => {
   const m = machine({ deploysLeft: "echo 12" });
   const { freePort } = await import("./free-port.mjs");
@@ -429,10 +398,8 @@ test("check-in: a run the store knows whose dashboard does not answer is counted
   };
   const down = known("atlas1232", await freePort());
   const closed = known("done777", await freePort(), { epicClose: { lifecycle: "closed", outcome: "completed" } });
-  // Both answered when the night started, so `cos start` adopted them.
   writeFileSync(m.env.AFK_COS_PEERS, JSON.stringify([down, closed]));
   assert.equal(m.cos("start", "--mode=night").status, 0);
-  // Then both dashboards stopped: the sweep no longer finds either.
   writeFileSync(m.env.AFK_COS_PEERS, "[]");
   const r = m.cos("checkin");
   assert.equal(r.status, 0, r.stdout + r.stderr);
@@ -499,7 +466,6 @@ test("check-in: a failing vercel-deploys-left is recorded as unknown and the che
   const event = m.events().at(-1);
   assert.equal(event.kind, "checkin");
   assert.equal(event.deploysLeft, "unknown");
-  // Unknown is not a cap: a red deploy stays red.
   assert.equal(event.runs.find((run) => run.epic === "304").deploy, "red");
 });
 
@@ -524,14 +490,6 @@ test("check-in: each Orchestrator's idle age comes from herdr and its transcript
   ]);
 });
 
-// --- verbs owned by later tickets ---------------------------------------------
-
-// `fate` (#228), `land` (#228) and `hub` (#229) are built; their own test files
-// cover them. Here only the dispatcher's side: each is registered with the flags
-// #227 gave it, and none still says "not built yet". Every call takes a path
-// that exits before the script does any work: `--help` and an unknown flag are
-// answered by afk.mjs itself, and the usage paths stop before `gh` or a port.
-// A bare `afk hub` would serve on the real 4099 and never exit.
 test("`afk fate`, `afk land` and `afk hub` are built and registered with their flags", () => {
   const m = machine({ gh: "exit 1" });
   const run = (...args) => spawnSync(process.execPath, [afk, ...args], { env: m.env, encoding: "utf8", timeout: 20_000 });
@@ -541,8 +499,6 @@ test("`afk fate`, `afk land` and `afk hub` are built and registered with their f
     hub: ["port", "out", "url", "in", "snapshot"],
   };
   for (const [verb, flags] of Object.entries(registered)) {
-    // `--port=0` makes hub.mjs refuse before it listens, should afk.mjs ever
-    // stop refusing the unknown flag first.
     const refused = run(verb, ...(verb === "hub" ? ["--port=0"] : []), "--not-a-flag");
     assert.equal(refused.status, 1, `${verb}: ${refused.stdout}${refused.stderr}`);
     const accepted = refused.stdout.match(/Accepted: (.*)\./)?.[1].split(", ").map((flag) => flag.replace(/^--/, ""));
@@ -562,8 +518,6 @@ test("`afk fate`, `afk land` and `afk hub` are built and registered with their f
   assert.doesNotMatch(m.calls(), /^gh /m, "no path above reached gh");
 });
 
-// cos-night-2026-10-13: the morning report lived only in chat, and an
-// Orchestrator waiting on the chief of staff read as idle for 67 minutes.
 test("report: --file stores report.md in the open run, a second call replaces it, --append adds an Addendum heading", () => {
   const m = machine();
   assert.equal(m.cos("start", "--mode=night").status, 0);
@@ -581,7 +535,6 @@ test("report: --file stores report.md in the open run, a second call replaces it
   assert.equal(report.length, 2);
   assert.equal(report[0].append, false);
   assert.deepEqual(report[0].sections, ["atlas#1232"]);
-  // After stop the run is closed; an addendum still lands in it, the most recent run.
   assert.equal(m.cos("stop").status, 0);
   writeFileSync(md, "stopped: still alive 0\n");
   const later = m.cos("report", `--file=${md}`, "--append");
@@ -619,7 +572,6 @@ test("report: refuses without --file, with an empty file, and when no run was ev
 test("ask --from: an Orchestrator's open question needs no options, checkin prints it first with its age, and answer closes it", () => {
   const m = machine();
   assert.equal(m.cos("start", "--mode=night").status, 0);
-  // The owner-ask rule is unchanged: no --from, no two options, no ask.
   assert.match(m.cos("ask", "--id=owner-q", "--title=Merge?").stdout, /at least two --option/);
   const at = (iso, ...args) => spawnSync(process.execPath, [afk, "cos", ...args], { env: { ...m.env, AFK_COS_NOW: iso }, encoding: "utf8" });
   const asked = at("2026-10-14T00:03:00Z", "ask", "--id=go-1232", "--title=Is #1237 settled, may I launch?", "--from=orch-1232");
@@ -679,8 +631,6 @@ test("epicRoot: a single recorded root counts only when its project, basename or
   assert.equal(epicRoot(atlas, { repo: "harbour", epic: "1232" }), null);
 });
 
-// Fable review of feat/cos-report-hub: a heading with a colon after the epic
-// or an owner prefix fell into the summary, so its epic got no card.
 test("parseReport: a heading may put a colon, dash or bracket after the epic, or an owner/ prefix before the repo", async () => {
   const { parseReport } = await import("./cos/report.mjs");
   const parsed = parseReport([
@@ -705,7 +655,6 @@ test("parseReport: a heading may put a colon, dash or bracket after the epic, or
   assert.equal(parsed.sections[0].text, "## atlas#1232: parked at #1238\na");
   assert.equal(parsed.summary, "Summary.\n## Advisor trial\ne");
   assert.deepEqual(parsed.stray, []);
-  // A word character after the number is not an epic: atlas#12a stays text.
   assert.deepEqual(parseReport("## atlas#12a\n").sections, []);
 });
 
@@ -747,7 +696,6 @@ test("#274: start prints the saved hub artifact URL, and the not-set line when n
   const url = "https://claude.ai/artifact/VFXc9gP9P2QUeDpjA9YMe2";
   const saved = spawnSync(process.execPath, [afk, "hub", "artifact", "--url", url], { env: m.env, encoding: "utf8" });
   assert.equal(saved.status, 0, saved.stdout + saved.stderr);
-  // Machine-wide, beside the runs, not inside one.
   assert.equal(JSON.parse(readFileSync(join(m.env.AFK_COS_ROOT, "hub-artifact.json"), "utf8")).url, url);
   const second = m.cos("start", "--mode=night");
   assert.equal(second.status, 0, second.stdout + second.stderr);

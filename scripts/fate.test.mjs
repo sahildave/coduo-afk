@@ -1,9 +1,3 @@
-// `afk fate` and the reviewer's memory of it (#228).
-//
-// The ledger is driven through the `afk` CLI, in a throwaway checkout with a
-// hand-written run state and closeout review. The reviewer is `runVerifier`
-// with an injected agent, so the prompt it would have been handed is read off
-// disk and no model runs.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -25,7 +19,6 @@ const writeJson = (path, value) => {
   writeFileSync(path, JSON.stringify(value, null, 2));
 };
 
-/** A checkout whose last closeout review raised two must-fix items. */
 const checkout = (t) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "afk-fate-")));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -41,7 +34,6 @@ const checkout = (t) => {
       { axis: "standards", severity: "minor", title: "a helper is named badly", file: "src/util.js:3", detail: "", howToShowItFails: null },
     ],
   });
-  // A fake `gh` that answers `gh api <path>` from api/<path with / as _>.json.
   mkdirSync(join(root, "bin"), { recursive: true });
   mkdirSync(join(root, "api"), { recursive: true });
   writeFileSync(join(root, "bin", "gh"), `#!/bin/sh
@@ -60,7 +52,6 @@ if [ "$1" = api ] && [ -f "$f" ]; then cat "$f"; else echo "gh: not found: $*" >
 const fate = (root, ...args) => spawnSync(process.execPath, [afk, "fate", ...args], {
   cwd: root, encoding: "utf8", env: { ...process.env, PATH: `${join(root, "bin")}:${process.env.PATH}` },
 });
-/** Comment `id` on acme/app, as `gh api` returns it; its URL is what an owner fate cites. */
 const ownerSaid = (root, id, comment) => writeJson(join(root, "api", `repos_acme_app_issues_comments_${id}.json`), comment);
 const said = (id) => `https://github.com/acme/app/pull/260#issuecomment-${id}`;
 const idOf = (listing, title) => listing.split("\n").find((row) => row.includes(title))?.match(/CF-[0-9a-f]{8}/)?.[0] ?? null;
@@ -74,7 +65,6 @@ test("afk fate lists the closeout's findings with ids, and records a fate per fi
   assert.ok(id, listed.stdout);
   assert.ok(idOf(listed.stdout, OPEN), "every must-fix line is listed");
 
-  // The flag forms the dispatcher registered, and the fixer's own item id.
   const byFlags = fate(root, `--epic=${EPIC}`, "--finding=F1", "--accepted", "--reason", `by design until v3, ${said(1)}`, "--by", "owner");
   assert.equal(byFlags.status, 0, byFlags.stdout + byFlags.stderr);
   assert.match(byFlags.stdout, new RegExp(`FATE: epic ${EPIC} ${id} accepted by owner`));
@@ -106,9 +96,7 @@ test("afk fate refuses an unknown finding, no reason, two fates, a wrong --by, a
     assert.notEqual(result.status, 0, args.join(" "));
     assert.match(result.stdout, message, args.join(" "));
   }
-  // Nothing was written by any refusal.
   assert.throws(() => readFileSync(join(root, ".afk", "fates", `${EPIC}.jsonl`)));
-  // Unattributed is the chief of staff's, never the owner's.
   assert.equal(fate(root, EPIC, id, "--fixed", "--reason=fixed in 1a2b3c").status, 0);
   assert.match(readFileSync(join(root, ".afk", "fates", `${EPIC}.jsonl`), "utf8"), /"by":"cos"/);
 });
@@ -145,10 +133,6 @@ test("the reviewer prompt carries the previous findings and their fates", async 
   assert.match(prompt, /whole branch/i);
   assert.doesNotMatch(prompt, /@@[A-Z_]+@@/);
 });
-
-// ---------------------------------------------------------------------------
-// Fix pass (#235 review S3): an owner fate cites the owner's own words
-// ---------------------------------------------------------------------------
 
 test("S3: --by=owner needs a link to a comment the owner wrote, which gh confirms; an agent's comment does not do", (t) => {
   const root = checkout(t);

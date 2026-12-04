@@ -1,17 +1,3 @@
-// scripts/measure-report.mjs — read the docs/measure rows back (#182).
-//
-//   afk measure dashboard           one static HTML file, docs/measure/dashboard.html,
-//                                   inline SVG, no dependency, regenerated every run
-//   afk measure report [--days=N]   the last N days against the N before, text or --json
-//
-// Both read every `<project>.jsonl` under `measureRoot()` (AFK_MEASURE_ROOT
-// overrides it, as for scripts/measure.mjs, which writes the rows). One point
-// per epic: the newest close row for each project and epic id.
-//
-// FAIL DIRECTION: OPEN. These commands report; they never gate. A corrupt line
-// is skipped, a number a row cannot answer is null, and null is drawn as a gap
-// and compared as "not comparable", never as zero. The exit code is 0 unless
-// the command itself was mistyped.
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { ensureDir, isMainModule, parseArgv } from "./lib.mjs";
@@ -23,16 +9,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const sum = (values) => values.reduce((total, value) => total + value, 0);
 const known = (value) => typeof value === "number" && Number.isFinite(value);
 
-// `null` in, `null` out: a sum over parts is only known when every part is.
 const allKnown = (...values) => (values.every(known) ? sum(values) : null);
 
-/**
- * Every number the dashboard draws and the report compares, in graph order.
- * `better` says which direction is an improvement. `of(row)` reads one close
- * row and returns a number or null. Gate minutes read the close row's
- * `gateMs`, lane minutes its lanes' `durationMs`; rows written before those
- * fields existed answer null, drawn as a gap.
- */
 export const NUMBERS = [
   {
     key: "timesNeeded", label: "times needed", better: "lower", graph: "needed",
@@ -69,7 +47,6 @@ export const NUMBERS = [
   },
   { key: "mustFixFound", label: "must-fix found", better: "lower", graph: "mustFix", of: (row) => (known(row.closeout?.found) ? row.closeout.found : null) },
   {
-    // Cleared is fixed plus dropped: everything that no longer stands open.
     key: "mustFixCleared", label: "must-fix cleared", better: "higher", graph: "mustFix",
     of: (row) => allKnown(row.closeout?.fixed, row.closeout?.dropped),
   },
@@ -92,11 +69,6 @@ export const GRAPHS = [
   { id: "cost", title: "Cost units per lane" },
 ];
 
-// ---------------------------------------------------------------------------
-// Rows
-// ---------------------------------------------------------------------------
-
-/** Every row in every `<project>.jsonl` under `root`. A corrupt line is skipped. */
 export const readRows = (root = measureRoot()) => {
   if (!existsSync(root)) return [];
   return readdirSync(root).filter((name) => name.endsWith(".jsonl")).sort().flatMap((name) =>
@@ -111,11 +83,6 @@ export const readRows = (root = measureRoot()) => {
     }));
 };
 
-/**
- * One entry per epic: its newest close row, read into the numbers above.
- * Sorted by close time. A close row with no parseable `at` is dropped — it
- * cannot sit on a time axis or in a window.
- */
 export const epicPoints = (rows, { project = null } = {}) => {
   const latest = new Map();
   for (const row of rows) {
@@ -135,10 +102,6 @@ export const epicPoints = (rows, { project = null } = {}) => {
     }));
 };
 
-// ---------------------------------------------------------------------------
-// Report
-// ---------------------------------------------------------------------------
-
 const mean = (values) => (values.length ? sum(values) / values.length : null);
 const round = (value) => (value == null ? null : Math.round(value * 1000) / 1000);
 
@@ -148,12 +111,6 @@ const directionOf = (number, previous, current) => {
   return (current < previous) === (number.better === "lower") ? "improvement" : "degradation";
 };
 
-/**
- * The last `days` days, (now - days, now], against the `days` before them.
- * A window's value for a number is the mean over its epics that have one.
- * A window with no epics compares nothing: every change is null and `note`
- * says which window was empty.
- */
 export const buildReport = (rows, { days = 7, now = Date.now(), project = null } = {}) => {
   const points = epicPoints(rows, { project });
   const end = now;
@@ -216,10 +173,6 @@ export const formatReport = (report) => {
   return lines.join("\n");
 };
 
-// ---------------------------------------------------------------------------
-// Dashboard
-// ---------------------------------------------------------------------------
-
 const escapeHtml = (text) => String(text).replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
 const COLORS = ["#2563eb", "#dc2626"];
 const DASHES = ["", "6 4", "2 3", "10 3 2 3"];
@@ -229,12 +182,6 @@ const PAD = { left: 48, right: 16, top: 16, bottom: 40 };
 
 const formatValue = (value) => (Math.abs(value) >= 100 ? Math.round(value).toLocaleString("en-US") : String(round(value)));
 
-/**
- * One graph as inline SVG. X is close time, Y is shared by the graph's
- * numbers. Each project draws its own series (a `<g data-project>`, which the
- * filter hides), each number its own colour. A null value has no point, and
- * the line breaks there: a gap, never a zero.
- */
 const graphSvg = (graph, points, projects) => {
   const numbers = NUMBERS.filter((number) => number.graph === graph.id);
   const values = points.flatMap((point) => numbers.map((number) => point.values[number.key])).filter(known);
@@ -263,8 +210,6 @@ const graphSvg = (graph, points, projects) => {
       parts.push(`<text x="${x(point.at)}" y="${HEIGHT - 22}" text-anchor="middle" font-size="10">#${escapeHtml(point.epicId)}</text>`);
     }
     numbers.forEach((number, numberIndex) => {
-      // Split the series at every null so the line has a gap where the value
-      // is unknown, and draw a point only where it is known.
       const runs = [[]];
       for (const point of mine) {
         const value = point.values[number.key];
@@ -334,10 +279,6 @@ export const writeDashboard = (root = measureRoot()) => {
   writeFileSync(path, buildDashboard(readRows(root)));
   return path;
 };
-
-// ---------------------------------------------------------------------------
-// CLI: `afk measure dashboard` | `afk measure report [--days=N] [--json]`
-// ---------------------------------------------------------------------------
 
 const USAGE = "usage: afk measure dashboard | afk measure report [--days=N] [--json] [--project=<name>]";
 

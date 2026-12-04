@@ -1,16 +1,3 @@
-// scripts/pr.test.mjs — the epic's draft PR.
-//
-// Two things are under test, and the split matters:
-//
-//   1. `renderPrBody` — pure. State and DAG in, markdown out. Exhaustively
-//      testable with no process, which is the point of keeping the `gh` half thin.
-//   2. `ensureDraftPr` — the `gh` half, driven entirely through its injected
-//      `exec` seam. **No test in this file touches the network.** Every `gh` and
-//      `git` invocation is either a recorded fake function or a fake `gh` script
-//      on PATH in a throwaway repo with a local bare remote.
-//
-// The load-bearing property is direction: run state renders *into* the PR body
-// and never back out. `never asks GitHub for a PR body` below is what holds it.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -38,13 +25,7 @@ import { parseVerifierOutput } from "./verifier.mjs";
 import { prMode, PR_OFF, PR_ONCE, PR_EACH } from "./pr.mjs";
 import { freePort } from "./free-port.mjs";
 
-// One port for this file's spawned children, taken from the OS at load.
-// The call sites are synchronous `spawnSync` helpers, so the await is hoisted.
 const SPAWNED_CHILD_PORT = String(await freePort());
-
-// ---------------------------------------------------------------------------
-// prMode — the `pr:` config knob (#130)
-// ---------------------------------------------------------------------------
 
 test("prMode defaults to once when absent", () => {
   assert.equal(prMode({}), "once");
@@ -62,8 +43,6 @@ test("prMode rejects unknown values with a named error", () => {
   assert.throws(() => prMode({ pr: "always" }), /`pr: always` .* is not a valid mode/);
   assert.throws(() => prMode({ pr: true }), /is not a valid mode/);
 });
-
-// ---------------------------------------------------------------------------
 
 const EPIC = { id: "255", title: "Keymap" };
 const DAG = {
@@ -89,10 +68,6 @@ const body = (overrides = {}) =>
     renderedAt: AT,
     ...overrides,
   });
-
-// ---------------------------------------------------------------------------
-// Seam 1 — the renderer, pure
-// ---------------------------------------------------------------------------
 
 test("the body renders the DAG's shape and state.json's lifecycles", () => {
   const text = body();
@@ -135,12 +110,6 @@ test("an empty epic renders a body rather than a crash", () => {
   assert.equal(renderPrTitle({ epic: {}, branch: "feat/x" }), "Epic — feat/x");
 });
 
-// ---------------------------------------------------------------------------
-// Seam 2 — create-or-update, through the injected exec
-// ---------------------------------------------------------------------------
-
-// Records every command and answers from a table of [matcher, result] pairs.
-// Anything unmatched succeeds silently, so a test only states what it cares about.
 const fakeExec = (answers = []) => {
   const calls = [];
   const exec = (command) => {
@@ -193,10 +162,6 @@ test("with no PR and commits on the branch, it opens a draft PR", () => {
   assert.deepEqual(outcome.warnings, []);
   assert.ok(exec.saw(/gh pr create .*--draft/), "draft, never a ready PR");
   assert.ok(exec.saw(/--base 'main' --head 'feat\/255-keymap'/));
-  // Was `!exec.saw(/git push/)` — "the branch was already on the remote". That
-  // is exactly the assumption that let epic #4 close six commits behind: a
-  // remote branch existing says nothing about it being current. The push is now
-  // unconditional whenever the branch is ahead of its base.
   assert.ok(exec.saw(/git push -u origin 'feat\/255-keymap'/), "pushed anyway");
 });
 
@@ -229,8 +194,6 @@ test("an existing open PR is re-rendered, never duplicated", () => {
 });
 
 test("'does it exist' is asked of GitHub, so no PR number is ever persisted", () => {
-  // The restart story: `.afk/` could be wiped entirely and the second call still
-  // finds the same PR, because the branch → number mapping is GitHub's, not ours.
   const first = ensure([
     [/gh pr list/, ok(JSON.stringify([{ number: 42, state: "OPEN", isDraft: true }]))],
   ]);
@@ -248,7 +211,6 @@ test("never asks GitHub for a PR body — the flow is one-directional", () => {
   findEpicPr({ repo: "owner/afk", branch: "feat/255-keymap", exec });
   assert.match(exec.calls[0], /--json number,state,isDraft\b/);
   assert.doesNotMatch(exec.calls[0], /body/);
-  // And the module as a whole never reads one back.
   const source = readFileSync(fileURLToPath(new URL("./pr.mjs", import.meta.url)), "utf8");
   assert.doesNotMatch(source, /gh pr view/);
 });
@@ -258,10 +220,6 @@ test("a freshly branched epic with no commits is a note, not a warning", () => {
   assert.equal(outcome.action, "skipped");
   assert.deepEqual(outcome.warnings, []);
   assert.match(outcome.notes[0], /no commits on `feat\/255-keymap` yet/);
-  // Not "on the next run": since the close-time refresh, the PR opens as soon as
-  // a lane integrates and at the latest when this epic closes. The old wording
-  // sent an operator away to wait for a run that, for a single-run epic, was
-  // never coming (docs/findings.md 3.9).
   assert.match(outcome.notes[0], /at the latest when the epic closes/);
   assert.doesNotMatch(outcome.notes[0], /next `afk epic` run/);
   assert.ok(!exec.saw(/gh pr create/));
@@ -279,8 +237,6 @@ test("a branch missing from the remote is pushed before the PR is opened", () =>
   assert.ok(exec.saw(/git push -u origin 'feat\/255-keymap'/));
   assert.match(outcome.notes[0], /pushed `feat\/255-keymap` to origin/);
 });
-
-// --- failure is always a warning, never a halt ------------------------------
 
 test("an unauthenticated gh warns and names the fix; the run is not failed", () => {
   const { outcome } = ensure([
@@ -344,10 +300,6 @@ test("renderPrOutcome prints something for every outcome that has news", () => {
   assert.equal(renderPrOutcome({ action: "skipped", number: null, notes: [], warnings: [] }), "");
 });
 
-// ---------------------------------------------------------------------------
-// End to end, offline: `afk validate` creates nothing; `afk epic` opens the PR
-// ---------------------------------------------------------------------------
-
 const EPIC_BODY = [
   "```yaml",
   "afk:",
@@ -371,8 +323,6 @@ const GH_PAYLOAD = JSON.stringify({
         body: EPIC_BODY,
         subIssues: {
           totalCount: 1,
-          // A child without criteria is a `no_acceptance_criteria` error, so this
-          // fixture states them or nothing here validates.
           nodes: [{ number: 256, title: "Parser", state: "OPEN", body: "spec\n\n## Acceptance criteria\n\n- The parser reads the block\n" }],
         },
       },
@@ -380,9 +330,6 @@ const GH_PAYLOAD = JSON.stringify({
   },
 });
 
-// A fake `gh` and a fake `claude`, both on PATH ahead of anything real. Nothing
-// in this fixture can reach the network: `gh` is a shell script, and `origin` is
-// a bare repository on the local filesystem.
 const fixture = () => {
   const dir = mkdtempSync(join(tmpdir(), "afk-pr-"));
   const repo = join(dir, "work");
@@ -407,10 +354,6 @@ const fixture = () => {
     ].join("\n"),
     { mode: 0o755 },
   );
-  // `afk epic` runs the read-only plan-reviewer before it creates the branch
-  // (scripts/plan-review.mjs), and a reviewer that returns nothing refuses the
-  // run. So the fake agent emits the one thing that contract accepts as "clean":
-  // an empty findings array. Still a shell script; still offline.
   writeFileSync(
     join(bin, "claude"),
     `#!/bin/sh\ncat > /dev/null\ncat ${JSON.stringify(join(dir, "clean-review.jsonl"))}\nexit 0\n`,
@@ -466,7 +409,6 @@ test("`afk validate` opens no PR, and creates nothing at all", () => {
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
   assert.match(result.stdout, /VALIDATE: ok\. Nothing was created\./);
 
-  // The proof, not the assertion: every `gh` invocation validate made, in full.
   const calls = ghCalls(fx);
   assert.ok(calls.length > 0, "validate did call gh — this fake is really in use");
   for (const call of calls) {
@@ -477,7 +419,6 @@ test("`afk validate` opens no PR, and creates nothing at all", () => {
   }
   assert.ok(!calls.some((call) => /^pr /.test(call)), "no pull-request call at all");
 
-  // And nothing on disk moved either.
   assert.equal(fx.git("branch", "--list").stdout, before, "no branch was created");
   assert.equal(existsSync(join(fx.repo, ".afk")), false, "no .afk/ was created");
   assert.equal(
@@ -490,12 +431,9 @@ test("`afk validate` opens no PR, and creates nothing at all", () => {
 
 test("`afk epic` opens the draft PR once the branch has a commit, then runs", () => {
   const fx = fixture();
-  // `pr: each` reproduces the old push-at-start behaviour this test checks.
   writeConfig(fx.repo, { maxParallel: 1, defaultChecks: ["true"], pr: "each" });
   fx.git("add", ".");
   fx.git("commit", "-m", "pr-each config");
-  // A branch with a commit main lacks: the shape a real epic reaches after its
-  // first lane integrates, and the only shape GitHub will open a PR for.
   fx.git("checkout", "-b", "feat/255-keymap");
   writeFileSync(join(fx.repo, "note.txt"), "work\n");
   fx.git("add", ".");
@@ -511,23 +449,14 @@ test("`afk epic` opens the draft PR once the branch has a commit, then runs", ()
   assert.match(created, /--draft/);
   assert.match(created, /--base main --head feat\/255-keymap/);
 
-  // The PR is opened before the run starts, not after it ends.
   assert.ok(
     result.stdout.indexOf("opened draft PR") < result.stdout.indexOf("AUTO:"),
     "the hook runs at branch creation, ahead of the handover to runAuto",
   );
-  // Regression, found by this test: scripts/auto.mjs imports scripts/epic.mjs,
-  // so a top-level `await` in epic.mjs's CLI deadlocked the dynamic import back
-  // into it — `afk epic` died with ERR_UNSETTLED_TOP_LEVEL_AWAIT (exit 13) and
-  // runAuto never ran a line. Exit 0 with AUTO output is what proves it fixed.
   assert.match(result.stdout, /AUTO: continuous scheduler started/);
   assert.doesNotMatch(result.stderr, /unsettled top-level await/);
   rmSync(fx.dir, { recursive: true, force: true });
 });
-
-// ---------------------------------------------------------------------------
-// `pr:` config — minimal pushes to origin (#130)
-// ---------------------------------------------------------------------------
 
 test("default config (pr: once) skips the start push, the run still starts", () => {
   const fx = fixture();
@@ -558,27 +487,12 @@ test("an invalid pr: value refuses the run at epic time", () => {
   rmSync(fx.dir, { recursive: true, force: true });
 });
 
-// ---------------------------------------------------------------------------
-// `afk epic <id> --task=<id>` — releasing a human gate from the epic path
-// ---------------------------------------------------------------------------
-//
-// These live here rather than in epic.test.mjs because this is where the fake
-// `gh` and fake `claude` fixture is, and `cliEpic` cannot be exercised without
-// both. The gap they close: `afk epic` never passed `explicitTaskId` to
-// `runAuto`, so releasing a gate meant dumping `afk validate --json`'s `dag` key
-// to a temp file and running `afk run --task= --dag=` against it — a workaround
-// for the fact that the epic path deliberately writes no spec file to disk.
-
 test("`afk epic --task=` releases that one gate, having re-validated the epic", () => {
   const fx = fixture();
   const result = afk(fx, ["epic", "255", "--repo=owner/afk", "--runtime=direct", "--task=256"]);
   const output = `${result.stdout}\n${result.stderr}`;
 
-  // Re-validated: the epic was fetched and its graph printed before anything ran.
   assert.match(result.stdout, /Graph \(1 tasks\)/, output);
-  // And handed to runAuto narrowed to the released task. Task 256 is `gate:
-  // before` in this fixture, so without the flag the scheduler refuses to run it
-  // at all — this line is only reachable when explicitTaskId arrives.
   assert.match(output, /explicit task 256/, output);
   rmSync(fx.dir, { recursive: true, force: true });
 });
@@ -590,22 +504,11 @@ test("`afk epic --task=` naming a task the epic does not have creates nothing", 
 
   assert.equal(result.status, 1);
   assert.match(result.stderr, /--task=999 is not a task in epic #255 \(256\)/);
-  // Refused before the plan review spends a session and before anything exists.
   assert.equal(fx.git("branch", "--list").stdout, before, "no branch");
   assert.equal(existsSync(join(fx.repo, ".afk")), false, "no .afk/");
   assert.ok(!ghCalls(fx).some((call) => /^pr /.test(call)), "no pull-request call");
   rmSync(fx.dir, { recursive: true, force: true });
 });
-
-// ---------------------------------------------------------------------------
-// Seam 4 — the verifier's report, rendered into the body
-// ---------------------------------------------------------------------------
-//
-// Lane H built `renderVerifierMarkdown` and Lane K built this body; neither lane
-// owned both files, so the two halves shipped unconnected. The wiring is a data
-// change: a `verifierReport` argument and one `lines.push`. What needs testing
-// is not the markdown — verifier.test.mjs owns that — but the two ends of the
-// argument: absent renders nothing at all, and present reaches `gh` from disk.
 
 const verifierFixture = () =>
   parseVerifierOutput({
@@ -637,10 +540,6 @@ test("with no verifier report the body is byte-identical to before the wiring", 
   const text = body();
   assert.ok(!text.includes("## Verifier"), "no empty section");
   assert.ok(!text.includes("No verifier report"), "and no placeholder either");
-  // `renderVerifierMarkdown(null)` renders a placeholder on purpose, for
-  // `afk verify --markdown`. The PR body must not inherit it: for most of a
-  // run's life there is nothing to say, and a placeholder reads as a verifier
-  // that ran and found nothing rather than one that never ran.
   assert.equal(body({ verifierReport: null }), text);
   assert.equal(body({ verifierReport: undefined }), text);
 });
@@ -655,7 +554,6 @@ test("a verifier report renders into the body, after the progress a human scans"
     text.indexOf("## Progress") < text.indexOf("## Verifier"),
     "the closeout goes last; mid-run, progress is what the human is looking for",
   );
-  // Still one trailing newline and no run of blank lines, like every other body.
   assert.ok(text.endsWith("\n") && !text.includes("\n\n\n"));
 });
 
@@ -687,7 +585,6 @@ test("ensureDraftPr picks the report up off disk, so no caller has to know the p
   };
   assert.match(bodyWrittenTo(dir), /## Verifier/);
   assert.match(bodyWrittenTo(dir), /Recommendation: `must-fix`/);
-  // A root with no report writes exactly the body it always did.
   assert.equal(bodyWrittenTo(join(dir, "empty")), body());
   rmSync(dir, { recursive: true, force: true });
 });

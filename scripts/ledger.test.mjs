@@ -1,10 +1,3 @@
-// scripts/ledger.test.mjs — regression tests for `.afk/epic-ledger.yaml`.
-// Run: node --test scripts/ledger.test.mjs
-//
-// The ledger steers later lanes' prompts, so every test here guards a way an
-// entry could reach the wrong lane, silently vanish, or be silently rewritten:
-// a round-trip that loses a field, an `applies_to` filter that leaks, a
-// concurrent append that overwrites, a malformed file that gets "repaired".
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
@@ -36,8 +29,6 @@ const write = (root, text) => {
   writeFileSync(ledgerPath(root), text);
 };
 
-// --- round-trip -------------------------------------------------------------
-
 test("serialise → parse round-trips every field, including a multi-line text", () => {
   const entries = [
     {
@@ -46,9 +37,6 @@ test("serialise → parse round-trips every field, including a multi-line text",
       source: "205",
       applies_to: ["209", "210"],
       created_at: "2026-08-18T09:00:00.000Z",
-      // The three characters that would break a naive writer: a colon-space
-      // (reads as a mapping), a `#` (reads as a comment), a newline (the
-      // reader's subset has no block scalars).
       text: 'checkout resolves Price by lookup_key: do not accept raw IDs # ever\nsee lane 205',
     },
     {
@@ -62,8 +50,6 @@ test("serialise → parse round-trips every field, including a multi-line text",
   ];
   const text = serializeLedger({ version: 1, entries });
   assert.deepEqual(parseLedger(text).entries, entries);
-  // Byte-stable: re-serialising the parse produces the same file, so a
-  // read-modify-write never churns the diff.
   assert.equal(serializeLedger(parseLedger(text)), text);
 });
 
@@ -75,8 +61,6 @@ test("the on-disk text parses under the epic-block YAML subset (no second parser
   assert.match(raw, /^ {4}1:$/m);
   assert.equal(parseLedger(raw).entries.length, 1);
 });
-
-// --- add --------------------------------------------------------------------
 
 test("add creates a missing ledger and assigns monotonic ids", () => {
   const root = sandbox();
@@ -108,7 +92,6 @@ test("add refuses a bad type, source, blank text, or a junk applies_to", () => {
     { type: "constraint", source: "205", text: "x", appliesTo: ["209 210"] },
     /--applies-to takes a comma-separated list/,
   );
-  // Nothing was written by any of the refusals.
   assert.equal(readLedger(root).exists, false);
 });
 
@@ -124,8 +107,6 @@ test("add normalises numeric ids to strings and de-duplicates tags", () => {
   assert.deepEqual(entry.applies_to, ["209", "210"]);
 });
 
-// --- the applies_to read path ----------------------------------------------
-
 test("entriesFor selects only entries tagged for that task, and never untagged ones", () => {
   const root = sandbox();
   addEntry(root, { type: "constraint", source: "205", text: "for 209+210", appliesTo: ["209", "210"] });
@@ -134,7 +115,6 @@ test("entriesFor selects only entries tagged for that task, and never untagged o
   const { entries } = readLedger(root);
   assert.deepEqual(entriesFor(entries, "209").map((e) => e.id), ["1"]);
   assert.deepEqual(entriesFor(entries, 210).map((e) => e.id), ["1", "2"]);
-  // An untagged entry enters no lane's prompt — not even a lane it mentions.
   assert.deepEqual(entriesFor(entries, "207"), []);
   assert.deepEqual(entriesFor(entries, "999"), []);
 });
@@ -155,8 +135,6 @@ test("filterEntries stacks applies_to with type and source", () => {
   );
   assert.equal(filterEntries(entries, {}).length, 3);
 });
-
-// --- malformed input: refuse, never repair ---------------------------------
 
 test("a malformed ledger is refused by name with the fix, and never rewritten", () => {
   const cases = [
@@ -186,7 +164,6 @@ test("a malformed ledger is refused by name with the fix, and never rewritten", 
       assert.match(error.message, /never repaired automatically/);
       return true;
     }, `expected refusal for: ${text}`);
-    // An `add` on top of a malformed file refuses too, leaving the bytes alone.
     assert.throws(() => addEntry(root, { type: "x", source: "1", text: "y" }));
     assert.equal(readFileSync(ledgerPath(root), "utf8"), text);
   }
@@ -199,15 +176,10 @@ test("an empty ledger has no on-disk representation and is refused, not written"
   );
 });
 
-// --- concurrency ------------------------------------------------------------
-
 test("concurrent appends from separate processes all land (no lost update)", async () => {
   const root = sandbox();
   const N = 8;
   const script = resolve(here, "ledger.mjs");
-  // Genuinely in flight at the same time — all N spawned before any is awaited.
-  // Without the on-disk lock these read the same N and write N+1, and the file
-  // ends up with one entry instead of eight.
   const children = await Promise.all(
     Array.from({ length: N }, (_, i) =>
       execFileAsync(
@@ -226,8 +198,6 @@ test("concurrent appends from separate processes all land (no lost update)", asy
   );
   assert.equal(entriesFor(entries, "210").length, N);
 });
-
-// --- CLI --------------------------------------------------------------------
 
 test("cliLedger add then list --applies-to, plain and --json", () => {
   const root = sandbox();
@@ -277,10 +247,6 @@ test("`afk ledger` dispatches to this module and exits non-zero on a bad add", (
   assert.equal(readLedger(root).entries.length, 1);
 });
 
-// ---------------------------------------------------------------------------
-// The read path into a lane prompt
-// ---------------------------------------------------------------------------
-
 test("renderLedgerForPrompt carries only what is tagged for the lane, with provenance", () => {
   const entries = [
     { id: "1", type: "constraint", source: "205", applies_to: ["209", "210"], text: "resolve Price by lookup_key" },
@@ -296,8 +262,6 @@ test("renderLedgerForPrompt carries only what is tagged for the lane, with prove
 });
 
 test("a lane with nothing tagged for it gets null, not an empty heading", () => {
-  // An empty "Cross-lane findings" section reads as "the other lanes found
-  // nothing", which the runner cannot claim — it only knows nothing was tagged.
   assert.equal(renderLedgerForPrompt([], "209"), null);
   assert.equal(
     renderLedgerForPrompt([{ id: "1", type: "note", source: "205", applies_to: ["210"], text: "x" }], "209"),
@@ -306,9 +270,6 @@ test("a lane with nothing tagged for it gets null, not an empty heading", () => 
 });
 
 test("the lane prompt states the ledger cannot relax a rule, and states it before the override sentence", () => {
-  // Same position rule as --instructions: the block is made inert by where it
-  // sits, not by filtering English. A finding is context; it cannot release a
-  // gate, because a lane cannot mark its own work passed either way.
   const task = { id: "209", title: "Checkout", allowedPaths: ["**"], checks: ["true"] };
   const notes = renderLedgerForPrompt(
     [{ id: "1", type: "constraint", source: "205", applies_to: ["209"], text: "use lookup_key" }],
@@ -329,8 +290,6 @@ test("the lane prompt states the ledger cannot relax a rule, and states it befor
   );
 });
 
-// A run's ledger grows without bound and `afk ledger list` pasted all of it into
-// whatever session called it, flooding a context window that had one question.
 test("ledger list truncates by default and names the flag", () => {
   const root = sandbox();
   const extra = 5;
@@ -343,7 +302,6 @@ test("ledger list truncates by default and names the flag", () => {
   const printed = lines.join("\n");
   assert.match(printed, /--full/, "the truncation line must name the flag that undoes it");
   assert.match(printed, new RegExp(`${extra} older entries withheld`));
-  // It kept the newest, and dropped exactly the oldest `extra`.
   assert.doesNotMatch(printed, /finding 0\b/);
   assert.match(printed, new RegExp(`finding ${LIST_BUDGET + extra - 1}\\b`));
 

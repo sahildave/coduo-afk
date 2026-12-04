@@ -1,19 +1,3 @@
-// scripts/cos/checkin.mjs — the check-in, with no model and no session
-// messages (#227).
-//
-// It reads: every run the hub lists (`listRuns`: the `/peers` sweep, which the
-// AFK_COS_PEERS file stands in for in tests, plus each checkout the store knows
-// whose dashboard the sweep missed), each run's .afk/state.json and
-// agent-auto.log age, the machine gate lock, each Orchestrator's transcript age
-// (herdr agent list), each run's PR and its Vercel check (`gh pr view`), and
-// `vercel-deploys-left`. It appends one `checkin` event and notifies through
-// the runner's notify path only on a stall, an open gate, a red deploy, a
-// finished run or a dashboard not answering, and only when that trigger is new
-// since the last check-in.
-//
-// Fail direction: OPEN for every input. A source that cannot be read is
-// recorded as `unknown` and the check-in still writes its event; a check-in
-// that dies on one bad source leaves the whole picture blank.
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -24,7 +8,6 @@ import { notify } from "../lib.mjs";
 import { transcriptAgeMin } from "../orchestrator-herdr.mjs";
 import { appendEvent, nowMs } from "./store.mjs";
 
-// heartbeat.mjs's default: the builder timeout (45 min) plus 10.
 export const STALL_MIN = 55;
 
 const readJson = (path) => {
@@ -36,16 +19,10 @@ const command = (cmd, args, options = {}) => {
   return result.error || result.status !== 0 ? null : result.stdout;
 };
 
-// The hub's run list (`listRuns`): the sweep, plus every checkout the store has
-// seen whose dashboard the sweep did not find, probed on its recorded port and
-// listed as `not answering` when nothing answers. The check-in and the hub
-// therefore count the same runs.
 const peers = (env) => listRuns(env);
 
-// `openGates` lives in runs.mjs, which this module imports; re-exported so its callers are unchanged.
 export { openGates };
 
-/** green, red, pending or none, from a PR's status rollup. */
 export const vercelState = (rollup) => {
   const checks = (rollup ?? []).filter((check) => /vercel/i.test(`${check.context ?? ""} ${check.name ?? ""}`));
   if (checks.length === 0) return "none";
@@ -55,7 +32,6 @@ export const vercelState = (rollup) => {
   return "pending";
 };
 
-/** A number, or `unknown` when the tool is missing, fails or prints no number. */
 export const deploysLeft = () => {
   const out = command("vercel-deploys-left", []);
   const match = out?.match(/-?\d+/);
@@ -91,14 +67,11 @@ const readRun = (peer, { now, left }) => {
   const branch = state?.dag?.branch ?? peer.branch ?? null;
   const finished = state?.epicClose?.lifecycle === "closed";
   let logAgeMin = null;
-  try { logAgeMin = Math.round((now - statSync(join(peer.root, ".afk", "agent-auto.log")).mtimeMs) / 60_000); } catch { /* no log yet */ }
-  // "no dashboard" is a live run whose dashboard failed to start (#277): it can
-  // stall exactly like a "running" one.
+  try { logAgeMin = Math.round((now - statSync(join(peer.root, ".afk", "agent-auto.log")).mtimeMs) / 60_000); } catch {}
   const live = isLive(peer);
   const stalled = !finished && (peer.status === "stale" || (live && logAgeMin !== null && logAgeMin >= STALL_MIN));
   const pr = pullRequest(peer.root, branch);
   let deploy = pr && pr !== "unknown" ? vercelState(pr.rollup) : "unknown";
-  // A red build on a capped day is the cap, not the code (story 15).
   if (deploy === "red" && left === 0) deploy = "deploy_cap";
   return {
     root: peer.root,
@@ -122,7 +95,6 @@ export const triggersOf = (runs) => runs.flatMap((run) => [
   ...run.gates.map((task) => ({ kind: "gate", epic: run.epic, root: run.root, task })),
   ...(run.deploy === "red" ? [{ kind: "red_deploy", epic: run.epic, root: run.root }] : []),
   ...(run.finished ? [{ kind: "finished", epic: run.epic, root: run.root }] : []),
-  // A closed epic's dashboard is expected to stop; any other is not.
   ...(run.status === "not answering" && !run.finished ? [{ kind: "not_answering", epic: run.epic, root: run.root }] : []),
 ]);
 
@@ -136,10 +108,6 @@ const MESSAGE = {
   not_answering: (t) => [`#${t.epic} dashboard not answering`, "warn", "Its recorded dashboard port does not answer; the run may still be going."],
 };
 
-// An ask that names its epic (`epic: {project, epic}`) closes by itself once
-// that epic's PR is merged or closed, or its run closed: an `answer` event, which
-// every reader of open asks already honours, marked `auto`. Idempotent: an
-// ask with an answer is skipped, so a second check-in appends nothing.
 export const closeFinishedAsks = (run, runs, env) => {
   const lines = [];
   for (const ask of run.events.filter((event) => event.kind === "ask" && event.epic?.epic != null)) {
@@ -159,7 +127,6 @@ export const closeFinishedAsks = (run, runs, env) => {
   return lines;
 };
 
-/** Run one check-in against the open `run`. Returns the appended event. */
 export const checkin = async (run, env = process.env) => {
   const now = nowMs(env);
   const left = deploysLeft();

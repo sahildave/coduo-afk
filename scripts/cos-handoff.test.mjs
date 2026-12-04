@@ -1,7 +1,3 @@
-// scripts/cos-handoff.test.mjs — the derived handoff (#229). A fixture store,
-// fixture checkouts and a fixture `/peers` list; the handoff must name every
-// pointer a fresh session needs, as literal values, and nothing it would have
-// to search for. Fakes for herdr on PATH; no real store, session or dashboard.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -15,6 +11,9 @@ import { fileURLToPath } from "node:url";
 const script = fileURLToPath(new URL("./cos-handoff.mjs", import.meta.url));
 const afk = fileURLToPath(new URL("../afk.mjs", import.meta.url));
 
+const killUnlessGone = (pid) => {
+  try { process.kill(pid); } catch { return; }
+};
 const git = (cwd, ...args) => spawnSync("git", args, { cwd, encoding: "utf8" }).stdout.trim();
 
 const fixture = async ({ openRun = true, finished = false, queue = true, register = true } = {}) => {
@@ -34,7 +33,6 @@ case "$1 $2" in
   *) echo '{}';;
 esac
 `, { mode: 0o755 });
-  // Two epic checkouts. 226 has a gate open and a git head; 300 is on a deploy cap.
   const repo = (name, epic, state) => {
     const root = join(home, "repos", name);
     mkdirSync(join(root, ".afk"), { recursive: true });
@@ -78,7 +76,6 @@ esac
       notified: [],
     });
   }
-  // A queued comment for orch-226, written through the hub's inbox.
   const { queueComment } = await import("./hub/inbox.mjs");
   const queued = queue && queueComment({ target: "orch-226", anchor: { run: "alpha#226", field: "gates" }, text: "accept 229 only after the smoke test" }, env);
   const handoff = (args, input) => spawnSync(process.execPath, [script, ...args], { env, encoding: "utf8", input });
@@ -87,13 +84,11 @@ esac
 
 test("afk cos handoff from a fixture store prints every listed pointer and no Grep-dependent prose", async (t) => {
   const f = await fixture();
-  t.after(() => { try { process.kill(f.sleeper.pid); } catch { /* gone */ } });
+  t.after(() => killUnlessGone(f.sleeper.pid));
   const r = f.handoff(["cos"]);
   assert.equal(r.status, 0, r.stdout + r.stderr);
   const out = r.stdout;
-  // The run.
   assert.match(out, new RegExp(`Run: ${f.run.id}`));
-  // Per epic: Orchestrator, dashboard port, state.json path, PR, head, Vercel.
   assert.match(out, /## Epic #226/);
   assert.match(out, /Orchestrator: orch-226 \(warm 4m\)/);
   assert.match(out, /Dashboard: http:\/\/127\.0\.0\.1:4123/);
@@ -106,23 +101,17 @@ test("afk cos handoff from a fixture store prints every listed pointer and no Gr
   assert.match(out, /Dashboard: http:\/\/127\.0\.0\.1:4188/);
   assert.ok(out.includes(`Head: ${f.headB} (feat/300)`), out);
   assert.match(out, /Vercel: deploy_cap/);
-  // Open gates.
   assert.match(out, /Open gates: 229/);
-  // Pending relays, with the commands that read and acknowledge them.
   assert.ok(out.includes(f.queued.id), out);
   assert.match(out, /afk hub queue orch-226/);
   assert.ok(out.includes(`afk hub ack orch-226 ${f.queued.id}`), out);
-  // The events tail and the register.
   assert.match(out, /decision: salvage 548/);
   assert.ok(out.includes(`pid ${f.sleeper.pid} alive`), out);
   assert.match(out, /watch PR 12 checks/);
-  // One next action per epic.
   assert.equal(out.match(/^- Next: /gm)?.length, 2, out);
   assert.match(out, /Next: read `afk hub queue orch-226` first/);
   assert.match(out, /Next: .*deploy cap/i);
-  // Pointers, not instructions to go looking.
   assert.doesNotMatch(out, /\bgrep\b|\bsearch\b|look (for|up|through)|find (the|out)|explore/i);
-  // Written to the store, and a handoff event names the file.
   const handoffs = join(f.run.dir, "handoffs");
   const files = readdirSync(handoffs);
   assert.equal(files.length, 1);
@@ -135,7 +124,7 @@ test("afk cos handoff from a fixture store prints every listed pointer and no Gr
 
 test("handoff notes are capped at about 2k tokens", async (t) => {
   const f = await fixture();
-  t.after(() => { try { process.kill(f.sleeper.pid); } catch { /* gone */ } });
+  t.after(() => killUnlessGone(f.sleeper.pid));
   const notes = join(f.home, "notes.md");
   writeFileSync(notes, "The owner prefers the salvage over a rebuild.\n");
   const ok = f.handoff(["cos", `--notes-file=${notes}`]);
@@ -147,7 +136,6 @@ test("handoff notes are capped at about 2k tokens", async (t) => {
   assert.match(tooLong.stdout, /notes are 8001 characters; the cap is 8000/);
 });
 
-// The Stop hook: Claude Code hands it {session_id, transcript_path} on stdin.
 const transcriptAt = (home, tokens) => {
   const path = join(home, `t-${tokens}.jsonl`);
   writeFileSync(path, [
@@ -159,7 +147,7 @@ const transcriptAt = (home, tokens) => {
 
 test("the end-of-turn handoff is written only at 150k context or more, and only with work open", async (t) => {
   const f = await fixture();
-  t.after(() => { try { process.kill(f.sleeper.pid); } catch { /* gone */ } });
+  t.after(() => killUnlessGone(f.sleeper.pid));
   const handoffs = join(f.run.dir, "handoffs");
   const below = f.handoff(["--auto", "cos"], transcriptAt(f.home, 149_999));
   assert.equal(below.status, 0, below.stdout + below.stderr);
@@ -171,28 +159,25 @@ test("the end-of-turn handoff is written only at 150k context or more, and only 
   assert.equal(readdirSync(handoffs).length, 1);
 
   const done = await fixture({ finished: true });
-  t.after(() => { try { process.kill(done.sleeper.pid); } catch { /* gone */ } });
-  // Finished epics, but a queued comment is still open work: written.
+  t.after(() => killUnlessGone(done.sleeper.pid));
   assert.match(done.handoff(["--auto", "cos"], transcriptAt(done.home, 200_000)).stdout, /HANDOFF: wrote /);
 
   const idle = await fixture({ finished: true, queue: false, register: false });
-  t.after(() => { try { process.kill(idle.sleeper.pid); } catch { /* gone */ } });
+  t.after(() => killUnlessGone(idle.sleeper.pid));
   const idleRun = idle.handoff(["--auto", "cos"], transcriptAt(idle.home, 200_000));
   assert.match(idleRun.stdout, /HANDOFF: skipped, no open work/);
   assert.ok(!existsSync(join(idle.run.dir, "handoffs")));
 
   const none = await fixture({ openRun: false });
-  t.after(() => { try { process.kill(none.sleeper.pid); } catch { /* gone */ } });
+  t.after(() => killUnlessGone(none.sleeper.pid));
   const skipped = none.handoff(["--auto", "cos"], transcriptAt(none.home, 200_000));
   assert.equal(skipped.status, 0);
   assert.match(skipped.stdout, /HANDOFF: skipped, no afk cos run is open/);
 });
 
-// The same handoff through the operator's command, `afk cos handoff`: afk.mjs
-// checks the flags, scripts/cos.mjs routes the verb, and both flags arrive.
 test("`afk cos handoff` routes to the derived handoff with its flags", async (t) => {
   const f = await fixture();
-  t.after(() => { try { process.kill(f.sleeper.pid); } catch { /* gone */ } });
+  t.after(() => killUnlessGone(f.sleeper.pid));
   const viaAfk = (args, input) => spawnSync(process.execPath, [afk, "cos", "handoff", ...args], { env: f.env, encoding: "utf8", input, timeout: 30_000 });
   const notes = join(f.home, "notes.md");
   writeFileSync(notes, "The owner prefers the salvage over a rebuild.\n");
@@ -208,12 +193,10 @@ test("`afk cos handoff` routes to the derived handoff with its flags", async (t)
   assert.ok(r.stdout.includes(`pid ${f.sleeper.pid} alive`), r.stdout);
   assert.match(r.stdout, /## Notes\n\nThe owner prefers the salvage/);
   assert.match(r.stdout, /HANDOFF: wrote /);
-  // The space form of --notes-file carries the notes too.
   const spaced = viaAfk(["cos", "--notes-file", notes]);
   assert.equal(spaced.status, 0, spaced.stdout + spaced.stderr);
   assert.match(spaced.stdout, /## Notes\n\nThe owner prefers the salvage/);
   assert.match(spaced.stdout, /HANDOFF: wrote .*\/cos-/);
-  // The Stop-hook form: --auto, with the hook's JSON on stdin.
   const auto = viaAfk(["--auto", "cos"], transcriptAt(f.home, 149_999));
   assert.equal(auto.status, 0, auto.stdout + auto.stderr);
   assert.match(auto.stdout, /HANDOFF: skipped, context 149999 tokens is under 150000/);

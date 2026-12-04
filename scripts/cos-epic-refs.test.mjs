@@ -1,5 +1,3 @@
-// scripts/cos-epic-refs.test.mjs — `afk cos ask --epic` and `start owner/repo#n`
-// store normalised epic refs. Temp HOME and AFK_COS_ROOT, fake launchctl.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -16,7 +14,6 @@ const ALLOW_ALL = [
   "Running `afk land` is allowed.",
 ];
 
-// A hub stand-in answering 200 on /favicon.ico, in this process.
 const fakeHub = async () => {
   const server = createServer((req, res) => { res.writeHead(req.url === "/favicon.ico" ? 200 : 404); res.end(); });
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
@@ -39,7 +36,6 @@ const machine = (hubUrl) => {
     AFK_HUB_URL: hubUrl,
     PATH: `${join(home, "bin")}:${process.env.PATH}`,
   };
-  // Async spawn: the fake hub lives in this process and must keep answering.
   const sh = (args) => new Promise((done) => {
     const child = spawn(process.execPath, [afk, ...args], { env, cwd: home });
     let stdout = "";

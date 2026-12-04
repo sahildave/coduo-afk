@@ -1,12 +1,3 @@
-// scripts/start.test.mjs — `afk start`, the one-terminal-per-epic launcher.
-//
-// **No test here spawns a real `claude` session or a real orchestrator.** The
-// two things that would are seams on `startCommand`: `openSession` and
-// `spawnEpic`, both injected. The one test that spawns a real process is
-// `the orchestrator outlives the process that started it`, which is the whole
-// point of the command and cannot be faked — it runs a throwaway Node script as
-// the stand-in orchestrator and asserts on the process table after its parent
-// has exited.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -34,10 +25,6 @@ const scratch = () => {
 const writeState = (root, state) =>
   writeFileSync(join(root, ".afk", "state.json"), JSON.stringify(state));
 
-// A `spawnEpic` that pretends the orchestrator started and stayed up. `reports`
-// is what that orchestrator writes to `.afk/state.json` once it is up — written
-// at spawn time, after `startCommand` has taken its launch timestamp, exactly
-// as a real run does.
 const fakeSpawn = (calls, { alive = () => true, reports = null } = {}) => (options) => {
   calls.push(options);
   if (reports) writeState(options.root, reports());
@@ -110,7 +97,6 @@ test("refuses on STDOUT when a live orchestrator already holds this checkout", a
 
 test("a lock held by a dead pid does not block a start", () => {
   const root = scratch();
-  // A pid that cannot exist: exceeds every platform's pid_max.
   writeFileSync(join(root, ".afk", "orchestrator.lock"), "999999999\n");
   assert.equal(liveLockPid(root), null);
   rmSync(root, { recursive: true, force: true });
@@ -129,7 +115,6 @@ test("the dashboard URL and branch come from the run's own state, never a defaul
       reports: () => ({
         branch: "feat/255-lifecycle",
         epic: { id: "255", title: "Session lifecycle" },
-        // The port the dashboard layer resolved — not one this command chose.
         dashboard: { port: 4137, pid: 9, startedAt: new Date().toISOString() },
       }),
     }),
@@ -159,8 +144,6 @@ test("a dashboard block left by a previous run is not reported as this run's", a
   });
   const stale = readRunIdentity(root, Date.now());
   assert.equal(stale.dashboard, null);
-  // And with no fresh report, the wait times out as "pending" rather than
-  // printing the old port as if the new run had claimed it.
   const outcome = await awaitRun({
     root,
     alive: () => true,
@@ -173,10 +156,6 @@ test("a dashboard block left by a previous run is not reported as this run's", a
   rmSync(root, { recursive: true, force: true });
 });
 
-// A run whose dashboard failed to start carries on without one (#277). It
-// reports that in `dashboardSkipped`, and `afk start` must read it as started:
-// not wait out its 120 s as STILL STARTING, and not call a run that has since
-// finished "exited before it reported a dashboard ... It refused or failed".
 const skippedReport = () => ({
   branch: "feat/277-no-dash",
   epic: { id: "277", title: "No dashboard" },
@@ -253,8 +232,6 @@ test("an orchestrator that dies before reporting is refused on STDOUT with its l
 test("the orchestrator outlives the process that started it", async () => {
   const root = scratch();
   const fake = join(root, "fake-epic.mjs");
-  // Stands in for epic.mjs: records that it ran, then stays up long enough to
-  // be observed after its parent is gone.
   writeFileSync(
     fake,
     `import { writeFileSync } from "node:fs";
@@ -264,7 +241,6 @@ setTimeout(() => {}, 30_000);
   );
   const mark = join(root, "ran.txt");
   const pidFile = join(root, "pid.txt");
-  // The parent: spawns the orchestrator through the real seam and exits at once.
   const parent = join(root, "parent.mjs");
   writeFileSync(
     parent,
@@ -288,12 +264,8 @@ writeFileSync(${JSON.stringify(pidFile)}, String(child.pid));
   assert.equal(result.status, 0, result.stderr);
 
   const pid = Number(readFileSync(pidFile, "utf8"));
-  // The parent has exited (spawnSync returned) and the child is still there.
   assert.doesNotThrow(() => process.kill(pid, 0), "the orchestrator died with its parent");
-  // And it is in its own process group, so the terminal's SIGHUP misses it.
   assert.notEqual(pgid(pid), pgid(process.pid));
-  // The parent exits without waiting, so the orphan may still be booting Node.
-  // Give it a deadline rather than reading the marker on the first tick.
   const deadline = Date.now() + 10_000;
   while (!existsSync(mark) && Date.now() < deadline)
     await new Promise((done) => setTimeout(done, 25));
@@ -306,18 +278,9 @@ writeFileSync(${JSON.stringify(pidFile)}, String(child.pid));
   rmSync(root, { recursive: true, force: true });
 });
 
-
-// --- the two entry points ---------------------------------------------------
-//
-// `afk start` and `afk-codex start` are this same file. Which CLI it checks for
-// and opens is the whole difference, and it arrives in `AFK_BACKEND` — set by
-// afk.mjs on every subcommand it spawns. Before this, `afk-codex start` refused
-// on a missing `claude` and then opened a Claude session to watch a Codex run.
-
 test("the session CLI is the one the entry point selected", () => {
   assert.equal(sessionCli("claude"), "claude");
   assert.equal(sessionCli("codex"), "codex");
-  // Absent means Claude, like every other backend read in this runner.
   assert.equal(sessionCli(undefined), "claude");
   assert.throws(() => sessionCli("gemini"), /Unknown agent backend/);
 });
@@ -331,8 +294,6 @@ test("afk-codex start checks for and opens `codex`, not `claude`", async () => {
     argv: ["77"],
     cli: "codex",
     out: () => {},
-    // The recorded argument is what makes this a real assertion: a check that
-    // only counted calls would pass with `claude` hardcoded.
     onPath: (command) => { calls.push(command); return command === "codex"; },
     spawnEpic: () => ({ pid: 42, alive: () => true }),
     openSession: (cwd, command) => { opened.push(command); return 0; },

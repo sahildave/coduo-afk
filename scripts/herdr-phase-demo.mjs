@@ -1,12 +1,4 @@
 #!/usr/bin/env node
-// Live phase-DX demo: one real claude agent in a visible herdr pane, walking
-// the 7-phase lane script and reporting each phase via scripts/report.mjs.
-// Proves the sidebar row ("N/7 · Phase") updates while the agent works —
-// no AFK scheduler, no worktree, no config.
-//
-//   node scripts/herdr-phase-demo.mjs [--model sonnet] [--keep]
-//
-// Costs real tokens (a tiny task). Workspace closes at the end unless --keep.
 
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -46,18 +38,11 @@ async function main() {
   mkdirSync(SCRATCH, { recursive: true });
 
   const ws = await herdr('workspace', 'create', '--cwd', SCRATCH,
-    // Same shape a real lane gets from the DAG's epic: <epic>/#<ticket>.
     '--label', 'DEMO/#000 · fizzbuzz', '--no-focus');
   const workspaceId = ws.result.workspace.workspace_id;
   const paneId = ws.result.root_pane.pane_id;
   log(`workspace ${workspaceId} pane ${paneId} — watch the herdr agent sidebar`);
 
-  // A fresh workspace's shell is not an interactive prompt yet; agent start
-  // rejects instantly until it is (slice-1 lesson). Retry with backoff.
-  // --strict-mcp-config with an empty config: outside a project the global
-  // MCP servers load (and one needs auth), which pushes claude past herdr's
-  // readiness timeout and the start silently retries forever. The demo needs
-  // no MCP at all, so skip them and start in seconds.
   for (let wait = 2000; ; wait *= 2) {
     try {
       await herdr('agent', 'start', 'phase-demo', '--kind', 'claude', '--pane', paneId,

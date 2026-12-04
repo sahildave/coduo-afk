@@ -1,5 +1,3 @@
-// scripts/ask-autoclose.test.mjs — `afk cos checkin` closes an ask whose epic
-// finished: an `answer` event marked `auto`, which the hub already reads as closed.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -10,7 +8,6 @@ import { fileURLToPath } from "node:url";
 
 const afk = fileURLToPath(new URL("../afk.mjs", import.meta.url));
 
-// A temp machine with a fake gh whose PR state is `prState`, and one peer run (sticky-notes #33).
 const machine = (prState) => {
   const home = mkdtempSync(join(tmpdir(), "afk-autoclose-"));
   mkdirSync(join(home, "bin"), { recursive: true });
@@ -37,7 +34,6 @@ const machine = (prState) => {
   const runs = readdirSync(env.AFK_COS_ROOT).filter((n) => existsSync(join(env.AFK_COS_ROOT, n, "run.json")));
   const file = join(env.AFK_COS_ROOT, runs.sort().at(-1), "events.jsonl");
   const events = () => readFileSync(file, "utf8").trim().split("\n").map((l) => JSON.parse(l));
-  // Asks are written as events, with the `epic` field the ask verb records.
   const ask = (id, epic) => appendFileSync(file, `${JSON.stringify({ ts: new Date().toISOString(), kind: "ask", id, title: `Q ${id}`, why: "", options: [], rec: null, from: "orch-33", ...(epic ? { epic } : {}) })}\n`);
   return { env, cos, events, ask };
 };

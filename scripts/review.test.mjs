@@ -1,9 +1,3 @@
-// scripts/review.test.mjs — the fifth plan-review question (`inconsistent_ticket`)
-// and the `afk review plan` / `afk review ticket` verbs.
-//
-// No test here calls a real model or reaches the network. The fakes are the two
-// scripts/plan-review.test.mjs uses: the injected `exec` seam on `runPlanReview`,
-// and a fake `claude` and `gh` on PATH in a throwaway directory.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -24,9 +18,6 @@ import {
   verdictOf,
 } from "./plan-review.mjs";
 
-// Modelled on atlas#1237 after the 2026-10-13 edit: The owner withdrew "refuse
-// past 50", the chief of staff changed the ruling line, and two acceptance
-// criteria still say the seat add "fails closed".
 const RULING = "Ruling (owner, 2026-10-13): past 50 seats the account keeps working and each extra seat is billed; nothing is refused.";
 const STALE_A = "Adding a 51st seat fails closed: the request is refused with 402 and nothing is billed.";
 const STALE_B = "If the seat-count check errors, the seat add fails closed and no invoice line is written.";
@@ -71,10 +62,6 @@ const BOTH = report([
   { kind: "inconsistent_ticket", tasks: ["1237"], evidence: RULING, contradicts: STALE_B, message: "the ruling refuses nothing; this criterion fails closed" },
 ]);
 
-// ---------------------------------------------------------------------------
-// The question is asked
-// ---------------------------------------------------------------------------
-
 test("the plan review asks the fifth question, and the contract carries `contradicts`", () => {
   const text = planReviewPrompt({ epic: { id: "1", body: "" }, dag: DAG, metrics: { rows: [] } });
   assert.match(text, /Answer exactly five questions/);
@@ -101,10 +88,6 @@ test("extractFindings reads the second passage", () => {
   const [found] = extractFindings(report([{ kind: "inconsistent_ticket", tasks: [1237], evidence: RULING, contradicts: STALE_A, message: "m" }]));
   assert.equal(found.contradicts, STALE_A);
 });
-
-// ---------------------------------------------------------------------------
-// Code verifies what it can
-// ---------------------------------------------------------------------------
 
 test("a conflict whose two passages are both in the ticket survives the audit", () => {
   const { kept, dropped } = auditFindings({ findings: [inconsistent()], dag: DAG });
@@ -138,10 +121,6 @@ test("the same passage quoted twice cannot disagree with itself", () => {
   assert.match(dropped[0].reason, /same text/);
 });
 
-// ---------------------------------------------------------------------------
-// The verdict
-// ---------------------------------------------------------------------------
-
 test("an inconsistent ticket refuses while its task has not started", () => {
   assert.equal(severityOf(inconsistent()), "contradiction");
   assert.equal(verdictOf([inconsistent()]).abort, true);
@@ -160,7 +139,6 @@ test("one edited ruling against two stale criteria is two findings, not one", ()
 });
 
 test("a stored inconsistent_ticket is not carried: only a fresh review raising it again refuses", () => {
-  // A store written before this rule, holding one, must not refuse either.
   const stored = [{ ...inconsistent(), raisedAt: "2026-10-13T22:00:00.000Z" }];
   assert.equal(carriedFindings({ stored, dag: DAG }).length, 0);
 });
@@ -185,10 +163,6 @@ test("a refusal raised by this review is still not written to the carry-forward 
     rmSync(dir, { recursive: true, force: true });
   }
 });
-
-// ---------------------------------------------------------------------------
-// runPlanReview through its `exec` seam
-// ---------------------------------------------------------------------------
 
 const fakeAgent = (text) => {
   const calls = [];
@@ -242,10 +216,6 @@ test("the ticket review drops every finding of a kind it did not ask about", asy
   }
 });
 
-// ---------------------------------------------------------------------------
-// The verbs, end to end through afk.mjs, with a fake gh and a fake claude
-// ---------------------------------------------------------------------------
-
 const EPIC_BODY = [
   "## Acceptance criteria",
   "- The Team plan caps seats.",
@@ -273,7 +243,6 @@ const cli = (reviewOutput) => {
   spawnSync("mkdir", ["-p", bin, repo]);
   writeFileSync(join(dir, "1230.json"), issueJson(1230, "Seats", EPIC_BODY, DAG.tasks.map((task) => ({ number: Number(task.id), title: task.title, state: "OPEN", body: task.body }))));
   writeFileSync(join(dir, "1237.json"), issueJson(1237, "Seat cap", TICKET_1237));
-  // The GraphQL query names the issue number; answer with that issue's file.
   writeFileSync(
     join(bin, "gh"),
     [
@@ -361,8 +330,6 @@ test("`afk review plan` runs the whole plan review standalone and refuses on the
     assert.match(result.stdout, /Plan review \(semantic tier\):/);
     assert.match(result.stdout, /✗ inconsistent_ticket \[#1237\]/);
     assert.ok(readFileSync(join(fx.dir, "claude.log"), "utf8").length > 0);
-    // A model-only claim refuses only when a fresh review raises it again: one
-    // sample must not refuse every later launch, so nothing is stored for it.
     assert.equal(existsSync(join(fx.dir, "store", "owner-atlas", "1230.json")), false, "an inconsistent_ticket refusal is not carried to the next launch");
     fx.untouched();
   } finally {
@@ -370,9 +337,6 @@ test("`afk review plan` runs the whole plan review standalone and refuses on the
   }
 });
 
-// The normal multi-epic night: the epic's branch was cut, then another epic
-// merged into main. Base is no longer an ancestor of the branch, which refuses a
-// launch (branch_divergent) but must not stop a mid-run plan review.
 const mainMovedOn = (fx) => {
   fx.git("branch", "trunk");
   fx.git("branch", "feat/1230-seats");

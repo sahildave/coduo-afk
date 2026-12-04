@@ -1,14 +1,3 @@
-// scripts/herdr-epic-close.test.mjs — an epic's last integrator pane is closed
-// when the epic closes (issue #111).
-//
-// `closeHerdrLane` closes a LANE's workspace at integration; the parent
-// workspace hosting the integrator was never closed by anything. The only thing
-// that returned its pane's agent to the shell prompt was the NEXT integrator to
-// reuse it, so the epic's final integrator — with no successor — sat at its
-// claude prompt forever: one orphan TUI (+ permission broker, ~420 MB) per
-// closed epic, eight of them after one night on atlas-central.
-//
-// No live herdr: a fake `herdr` on PATH records every invocation.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -64,14 +53,9 @@ test("the integrator pane is interrupted twice and its workspace closed", async 
     "agent send-keys wP1:p1 ctrl+c",
     "workspace close wP1",
   ]);
-  // The registry is launch state for THIS epic's panes; once they are gone a
-  // restart must not adopt ids that no longer exist.
   assert.equal(existsSync(join(fx.dir, ".afk", "herdr.json")), false);
 });
 
-// A failed or blocked lane keeps its pane beside its retained worktree so a
-// human can read it (auto.mjs task cleanup). The epic close leaves it and keeps
-// its registry entry; `afk finish` — which prunes the worktree — takes it too.
 const WITH_LANE = { ...REGISTRY, tasks: { 7: { workspaceId: "wT7", paneId: "wT7:p1" } } };
 
 test("the epic close leaves a retained lane's workspace and remembers it", async () => {
@@ -91,16 +75,12 @@ test("afk finish closes retained lane workspaces with the parent", async () => {
   assert.equal(existsSync(join(fx.dir, ".afk", "herdr.json")), false);
 });
 
-// Null, not zeros: a direct-runtime epic has nothing herdr-side, and the
-// runner's log should not mention herdr at all.
 test("no registry means nothing to reap and no herdr call", async () => {
   const fx = fixture();
   assert.equal(await withFake(fx, () => closeHerdrEpic(fx.dir)), null);
   assert.deepEqual(calls(fx), []);
 });
 
-// A herdr that refuses (server gone, workspace already closed by hand) must not
-// fail the close, and must not be reported as reaped.
 test("a refused close is counted as not closed and never throws", async () => {
   const fx = fixture({ registry: REGISTRY, failClose: true });
   const reaped = await withFake(fx, () => closeHerdrEpic(fx.dir));
