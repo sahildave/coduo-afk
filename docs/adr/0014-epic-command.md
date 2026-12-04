@@ -385,7 +385,7 @@ phases with. Null rather than '' when neither is there, because "named in the
 criteria" and "we cannot see any criteria" carry different weight — only the
 first is worth refusing a whole epic over.
 
-### `scripts/epic.mjs`: `return section.replace(/^\*+/, "").trim() ? section : null;`
+### `scripts/epic.mjs`: `return section.replace(DANGLING_BOLD_CLOSER, "").trim() ? section : null;`
 
 A heading with nothing under it states no criteria as surely as a missing
 one — the #29 guard keys on `=== null`, so a whitespace-only section has to
@@ -952,7 +952,7 @@ already satisfied.
 Found by Lane K while proving the draft-PR hook runs before the handover; the
 hook was the first thing to observe anything downstream of it.
 
-### `scripts/epic.mjs`: `const rawNumber = positional.slice(1).find((arg) => /^#?\d+$/.test(arg));`
+### `scripts/epic.mjs`: `const rawNumber = positional.slice(1).find((arg) => ISSUE_NUMBER_ARG.test(arg));`
 
 The issue number is the one positional that looks like an issue number, so a
 space-form flag value (`--repo owner/name`) cannot be mistaken for it.

@@ -580,7 +580,7 @@ A failure is a warning, as every GitHub call here is.
 Said when a re-entry does NOT retry an owed checklist because the branch
 moved under it, so the debt is visible rather than silently parked.
 
-### `scripts/auto.mjs`: `` if (editUrl && posted?.status !== 0 && /\b404\b|not found/i.test(`${posted?.stderr ?? ""}${posted?.stdout ?? ""}`)) { ``
+### `scripts/auto.mjs`: `` if (editUrl && posted?.status !== 0 && COMMENT_GONE.test(`${posted?.stderr ?? ""}${posted?.stdout ?? ""}`)) { ``
 
 The comment to edit was deleted: post a fresh one rather than lose it.
 

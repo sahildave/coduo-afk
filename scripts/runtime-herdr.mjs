@@ -523,6 +523,10 @@ export const reapTarget = (message, ourWorkspace) => {
   return orphan;
 };
 
+const LADDER_RESTART_MS = 1_000;
+
+const AGENT_GONE = /agent_not_running|agent_not_found|no such agent/i;
+
 const runHerdrAgent = async ({ role, key, taskId, cwd, paneId, workspaceId, agent, promptPath, say, onPid, attempt, recoverPane = null, checklistPath = null, idleUnreportedMs = IDLE_UNREPORTED_MS }) => {
   let pane = paneId;
   let workspace = workspaceId;
@@ -581,7 +585,7 @@ const runHerdrAgent = async ({ role, key, taskId, cwd, paneId, workspaceId, agen
           say(`HERDR: lane ${key} pane ${pane} is held by a stale agent; moving to a fresh pane.`);
           ({ paneId: pane, workspaceId: workspace } = await recoverPane());
           paneBaseline = await readPaneOutput(pane);
-          wait = 1_000;
+          wait = LADDER_RESTART_MS;
           continue;
         }
         const orphan = reaped ? null : reapTarget(err.message, workspace);
@@ -590,7 +594,7 @@ const runHerdrAgent = async ({ role, key, taskId, cwd, paneId, workspaceId, agen
           if (!orphan.paneId || !await paneAlive(orphan.paneId)) {
             say(`HERDR: lane ${key} name ${name} held by stale workspace ${orphan.workspaceId}; reaping it.`);
             try { await herdr('workspace', 'close', orphan.workspaceId); } catch {}
-            wait = 1_000;
+            wait = LADDER_RESTART_MS;
             continue;
           }
         }
@@ -653,7 +657,7 @@ const runHerdrAgent = async ({ role, key, taskId, cwd, paneId, workspaceId, agen
       state = waited.result?.agent?.status ?? 'idle';
       deadTicks = 0;
     } catch (err) {
-      if (/agent_not_running|agent_not_found|no such agent/i.test(err.message)) {
+      if (AGENT_GONE.test(err.message)) {
         deadTicks += 1;
         if (deadTicks >= 3) {
           const last = readReport(cwd);

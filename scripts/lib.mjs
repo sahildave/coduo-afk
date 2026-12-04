@@ -490,9 +490,11 @@ export const mergeProgress = (existing, dag, state = {}) => {
 export const PROGRESS_FILE = "docs/progress.md";
 export const PROGRESS_DIR = "docs/progress/";
 
+const PROGRESS_ID = /^[A-Za-z0-9_-]+$/;
+
 export const progressPath = (dag) => {
   const id = dag?.epic?.id ?? dag?.epic ?? "";
-  return /^[A-Za-z0-9_-]+$/.test(String(id)) ? `${PROGRESS_DIR}${id}.md` : PROGRESS_FILE;
+  return PROGRESS_ID.test(String(id)) ? `${PROGRESS_DIR}${id}.md` : PROGRESS_FILE;
 };
 
 export const writeProgress = (root, dag, state = {}) => {
@@ -714,7 +716,9 @@ export const readOpenChecklistItems = (path, terminalPhase = null) => {
   return terminal ? open.filter((item) => !terminal.test(item)) : open;
 };
 
-export const continuationFloorMs = (timeoutMs) => Math.min(5 * 60_000, timeoutMs / 4);
+const NORMAL_CHECK_RUN_MS = 5 * 60_000;
+
+export const continuationFloorMs = (timeoutMs) => Math.min(NORMAL_CHECK_RUN_MS, timeoutMs / 4);
 
 export const checklistContinuation = (items) =>
   `Your checklist still has open items: ${items.join("; ")}. Continue with them. If one is blocked, say what is blocking it.`;

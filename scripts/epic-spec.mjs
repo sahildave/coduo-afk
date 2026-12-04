@@ -206,6 +206,8 @@ const splitKey = (line) => {
   return { key, rest };
 };
 
+const MAPPING_IN_LIST_ITEM = /^[^\s"'[]*:( |$)/;
+
 const parseSequence = (lines, start, indent) => {
   const out = [];
   let i = start;
@@ -222,7 +224,7 @@ const parseSequence = (lines, start, indent) => {
     if (item === "" || item.startsWith("#")) {
       throw new EpicSpecError("empty list item", line.lineNo);
     }
-    if (/^[^\s"'[]*:( |$)/.test(item)) {
+    if (MAPPING_IN_LIST_ITEM.test(item)) {
       throw new EpicSpecError(
         "mapping inside a block list — outside this parser's subset",
         line.lineNo,

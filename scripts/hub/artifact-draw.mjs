@@ -2,7 +2,9 @@ export const DAY_MS = 86_400_000;
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
-const part = (v) => String(v ?? "?").replace(/[^A-Za-z0-9_-]+/g, "-");
+const NON_ID_CHARS = /[^A-Za-z0-9_-]+/g;
+
+const part = (v) => String(v ?? "?").replace(NON_ID_CHARS, "-");
 
 export const runCardId = (project, epic) => `run-${part(project)}-${part(epic)}`;
 export const gateCardId = (project, epic, task) => `gate-${part(project)}-${part(epic)}-${part(task)}`;

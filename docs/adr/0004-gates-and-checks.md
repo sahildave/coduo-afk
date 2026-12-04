@@ -485,7 +485,7 @@ deadlock, and running is the open direction.
 
 A holder's start time never changes, so each holder is read by `ps` once.
 
-### `scripts/gate-lock.mjs`: `const retry = async (dead) => { if (!takeOver(path, dead)) await sleep(Math.min(pollMs, 50)); };`
+### `scripts/gate-lock.mjs`: `const retry = async (dead) => { if (!takeOver(path, dead)) await sleep(Math.min(pollMs, TAKEOVER_YIELD_MS)); };`
 
 A takeover blocked by another's breaker yields before retrying, or the
 waiter spins (and runs `ps` every pass) until that breaker is freed.

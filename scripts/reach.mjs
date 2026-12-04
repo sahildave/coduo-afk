@@ -5,8 +5,10 @@ const TASK_SUBJECT = /^(?:Merge )?task (\d+)(?::|$)/;
 const endsFileBlock = (line, next) =>
   next === "" || /^Merge /.test(line) || TASK_SUBJECT.test(line);
 
+const TRAILING_NEWLINES = /\n+$/;
+
 export const filesByTask = (logText) => {
-  const lines = String(logText ?? "").replace(/\n+$/, "").split("\n");
+  const lines = String(logText ?? "").replace(TRAILING_NEWLINES, "").split("\n");
   const byTask = new Map();
   let i = 0;
   while (i < lines.length) {

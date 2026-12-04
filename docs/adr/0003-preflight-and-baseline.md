@@ -224,7 +224,7 @@ The preflight auth probe: true, or the blocker text. Module-level so
 `runAuto` and `afk preflight` run the same probe. Writes its prompt and
 streams under `<afkDir>/preflight/`.
 
-### `scripts/auto.mjs`: `const result = run(command, { cwd: root, timeout: 60_000 });`
+### `scripts/auto.mjs`: `const result = run(command, { cwd: root, timeout: AUTH_PROBE_TIMEOUT_MS });`
 
 A live login answers a trivial prompt in seconds; an expired one exits
 non-zero almost immediately. Bound the wait so a hang cannot stall startup.
@@ -252,7 +252,7 @@ The real seams for the host half of `preflightBlockers`. `herdrStatus` is
 injectable because `herdr status server` exits 0 even when the server is
 down — the blocker reads its `status:` line, not its exit code.
 
-### `scripts/auto.mjs`: `ghAuthProbe: /github\.com/.test(run("git remote get-url origin", { cwd: root }).stdout ?? "")`
+### `scripts/auto.mjs`: `ghAuthProbe: GITHUB_ORIGIN.test(run("git remote get-url origin", { cwd: root }).stdout ?? "")`
 
 Only a checkout with a GitHub origin talks to GitHub through gh.
 

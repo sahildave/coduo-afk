@@ -86,6 +86,8 @@ export const takeOver = (path, dead, between = () => {}) => {
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
+const TAKEOVER_YIELD_MS = 50;
+
 export const acquireGateLock = async ({
   path = gateLockPath(),
   holder = {},
@@ -103,7 +105,7 @@ export const acquireGateLock = async ({
   };
   let lastSpoke = null;
   let checkedToken = null;
-  const retry = async (dead) => { if (!takeOver(path, dead)) await sleep(Math.min(pollMs, 50)); };
+  const retry = async (dead) => { if (!takeOver(path, dead)) await sleep(Math.min(pollMs, TAKEOVER_YIELD_MS)); };
   for (;;) {
     record.since = new Date(now()).toISOString();
     if (tryCreate(path, record)) break;

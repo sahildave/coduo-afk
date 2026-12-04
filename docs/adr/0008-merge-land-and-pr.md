@@ -399,7 +399,7 @@ Fail closed: a config that does not load could hide a misspelt delegation or a m
 
 > (b) every user-facing change is a screenshot baseline that moved by 1% or less.
 
-### `scripts/merge-guards.mjs`: `` const show = (ref) => c.git(`git show ${shellQuote(`${ref}:${path}`)}`, { cwd: c.root, encoding: "buffer", maxBuffer: 256 * 1024 * 1024 }); ``
+### `scripts/merge-guards.mjs`: `` const show = (ref) => c.git(`git show ${shellQuote(`${ref}:${path}`)}`, { cwd: c.root, encoding: "buffer", maxBuffer: SCREENSHOT_MAX_BUFFER }); ``
 
 > A real screenshot is well over spawnSync's 1 MB default buffer.
 

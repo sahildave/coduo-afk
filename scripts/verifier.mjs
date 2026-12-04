@@ -83,6 +83,8 @@ const HEADING_RE = /^(#{1,4})\s+(.+?)\s*$/;
 const CRITERIA_HEADING_RE = /^acceptance\s+criteria\b/i;
 const BULLET_RE = /^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s*)?(.+?)\s*$/;
 
+const INDENTED = /^\s/;
+
 export const criteriaLinesIn = (body) => {
   const lines = String(body ?? "").split("\n");
   const out = [];
@@ -112,7 +114,7 @@ export const criteriaLinesIn = (body) => {
       bulletAcceptsContinuation = false;
       continue;
     }
-    if (!/^\s/.test(line)) bulletAcceptsContinuation = false;
+    if (!INDENTED.test(line)) bulletAcceptsContinuation = false;
     else if (bulletAcceptsContinuation) out[out.length - 1] += ` ${text}`;
   }
   return out;
@@ -1062,6 +1064,8 @@ export const verifierNudge = (reportPath, { waiting = true } = {}) =>
     `You may also write the same block to ${reportPath}, but if the shell refuses that write, do not retry it or work around it: the block in your final message is enough.`,
   ].join("\n");
 
+const OWNER_ONLY_DIR_MODE = 0o700;
+
 export const runVerifier = async ({
   root,
   config,
@@ -1119,7 +1123,7 @@ export const runVerifier = async ({
   rmSync(streamPath, { force: true });
   rmSync(reportPath, { force: true });
   ensureDir(dirname(reportPath));
-  if (derivedScratch) chmodSync(dirname(reportPath), 0o700);
+  if (derivedScratch) chmodSync(dirname(reportPath), OWNER_ONLY_DIR_MODE);
 
   const agent = verifierAgent(role, config);
   const startedAt = Date.now();

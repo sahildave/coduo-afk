@@ -54,11 +54,11 @@ Reset moment (epoch seconds) named in a limit message, or null. Shapes seen:
 Fail direction: null. An unread message falls back to the old 5-minute
 retry, which only wastes time; a wrong far-future reset would fail the lane.
 
-### `scripts/agent-stats.mjs`: `const h = ap ? (Number(hr) % 12) + (ap.toLowerCase() === 'pm' ? 12 : 0) : Number(hr ?? 0);`
+### `scripts/agent-stats.mjs`: `const h = ap ? (Number(hr) % HALF_DAY_HOURS) + (ap.toLowerCase() === 'pm' ? HALF_DAY_HOURS : 0) : Number(hr ?? 0);`
 
 12-hour clock when am/pm is given ("12am" is 0, "12pm" is 12), else 24-hour.
 
-### `scripts/agent-stats.mjs`: `if (!year && ms < now - (hr === undefined ? 24 * 3600_000 : JUST_PASSED_MS)) ms = at(nowDate.getFullYear() + 1, mo, Number(day));`
+### `scripts/agent-stats.mjs`: `if (!year && ms < now - (hr === undefined ? DAY_MS : JUST_PASSED_MS)) ms = at(nowDate.getFullYear() + 1, mo, Number(day));`
 
 A date with no time is midnight: today's date is past by up to a day.
 
@@ -881,7 +881,7 @@ USD for one bucket of tokens; null when the model has no price.
 
 Role (and lane, for a herdr pointer prompt) from a session's first user message.
 
-### `scripts/usage.mjs`: `const task = hit ? /^Task ID: (\S+)/m.exec(body) : null;`
+### `scripts/usage.mjs`: `const task = hit ? TASK_ID_LINE.exec(body) : null;`
 
 A direct (non-herdr) builder or merger prompt names its task on a line of its own.
 

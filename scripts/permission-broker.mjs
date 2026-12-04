@@ -36,12 +36,14 @@ const allow = (matched) => ({
 });
 const deny = (reason) => ({ behavior: "deny", reason, matched: [] });
 
+const SENTENCE_BOUNDARY = /[\n;]+|[.!?]\s+/;
+
 export const brokerRuling = ({ request = {}, ticketText = "" } = {}) => {
   const subjects = actionSubjects(request);
   if (!subjects.length) return deny("no file or path subject the ticket could sanction");
   const corpus = String(ticketText ?? "").toLowerCase();
   if (!corpus.trim()) return deny("no ticket text to rule against");
-  const sentences = corpus.split(/[\n;]+|[.!?]\s+/);
+  const sentences = corpus.split(SENTENCE_BOUNDARY);
   const matched = [];
   for (const subject of subjects) {
     const naming = sentences.filter((s) => s.includes(subject));

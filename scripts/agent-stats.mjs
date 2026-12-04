@@ -130,12 +130,16 @@ export const parseResetTime = (text, now = Date.now()) => {
   return null;
 };
 
+const HALF_DAY_HOURS = 12;
+
+const DAY_MS = 24 * 3600_000;
+
 const resetFromMatch = (m, now) => {
   const [, mon, day, year, hr, min, ap, zone] = m;
   if (!mon && !hr) return null;
   if (!mon && !ap && !min) return null;
   if (ap && (Number(hr) < 1 || Number(hr) > 12)) return null;
-  const h = ap ? (Number(hr) % 12) + (ap.toLowerCase() === 'pm' ? 12 : 0) : Number(hr ?? 0);
+  const h = ap ? (Number(hr) % HALF_DAY_HOURS) + (ap.toLowerCase() === 'pm' ? HALF_DAY_HOURS : 0) : Number(hr ?? 0);
   const mi = Number(min ?? 0);
   if (h > 23 || mi > 59) return null;
   try {
@@ -146,10 +150,10 @@ const resetFromMatch = (m, now) => {
       const mo = MONTHS.indexOf(mon.toLowerCase());
       if (mo < 0) return null;
       ms = at(year ? Number(year) : nowDate.getFullYear(), mo, Number(day));
-      if (!year && ms < now - (hr === undefined ? 24 * 3600_000 : JUST_PASSED_MS)) ms = at(nowDate.getFullYear() + 1, mo, Number(day));
+      if (!year && ms < now - (hr === undefined ? DAY_MS : JUST_PASSED_MS)) ms = at(nowDate.getFullYear() + 1, mo, Number(day));
     } else {
       ms = at(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate());
-      if (ms < now - JUST_PASSED_MS) ms += 24 * 3600_000;
+      if (ms < now - JUST_PASSED_MS) ms += DAY_MS;
     }
     return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
   } catch {

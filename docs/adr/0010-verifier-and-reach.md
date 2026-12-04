@@ -74,7 +74,7 @@ wrote this".
   (a Map, not an object: numeric-looking object keys reorder themselves, and
   the order the log attributed the lanes in is the order the seam list shows)
 
-### `scripts/reach.mjs`: `const lines = String(logText ?? "").replace(/\n+$/, "").split("\n");`
+### `scripts/reach.mjs`: `const lines = String(logText ?? "").replace(TRAILING_NEWLINES, "").split("\n");`
 
 The trailing newline goes first, and it is not cosmetic: it would make the
 last file of the last commit a line "followed by a blank", which is rule 1
@@ -360,7 +360,7 @@ from the bullet is prose about the section, not the rest of the criterion.
 
 @returns {string[]}
 
-### `scripts/verifier.mjs`: `if (!/^\s/.test(line)) open = false;`
+### `scripts/verifier.mjs`: `if (!INDENTED.test(line)) bulletAcceptsContinuation = false;`
 
 Indented, so it is inside the bullet's block per Markdown's own rule.
 A flush-left paragraph is a preamble: still ignored as before, and it
@@ -1253,7 +1253,7 @@ Same rule for the scratch report, and it matters more: a leftover file is a
 whole previous verdict, and preferring the file over the prose would make
 this run report the last run's review.
 
-### `scripts/verifier.mjs`: `if (derivedScratch) chmodSync(dirname(reportPath), 0o700);`
+### `scripts/verifier.mjs`: `if (derivedScratch) chmodSync(dirname(reportPath), OWNER_ONLY_DIR_MODE);`
 
 The report becomes the verdict, so nobody else on the host gets to write it.
 

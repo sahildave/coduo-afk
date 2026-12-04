@@ -55,12 +55,14 @@ const ROLE_OPENINGS = [
 ];
 const LANE_POINTER = /Read the file (\S*?)\/\.afk\/runs\/([^/\s]+)\/([a-z-]+)-(\d+)\/prompt\.md/;
 
+const TASK_ID_LINE = /^Task ID: (\S+)/m;
+
 export const roleOf = (text) => {
   const body = String(text ?? "").replace(/<\/?pasted_content[^>]*>/g, "").trim();
   const lane = LANE_POINTER.exec(body);
   if (lane) return { role: lane[3], taskId: lane[2], attempt: Number(lane[4]), promptRoot: lane[1] };
   const hit = ROLE_OPENINGS.find(([re]) => re.test(body));
-  const task = hit ? /^Task ID: (\S+)/m.exec(body) : null;
+  const task = hit ? TASK_ID_LINE.exec(body) : null;
   return { role: hit ? hit[1] : "unknown", taskId: task ? task[1] : null, attempt: null, promptRoot: null };
 };
 

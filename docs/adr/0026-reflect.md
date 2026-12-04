@@ -175,7 +175,7 @@ The only mechanical question is whether the file exists and has content.
 Read from the WORKSPACE, which is where the agent could write. Placing it in
 the reflections folder is the runner's move, and only happens if this passes.
 
-### `scripts/reflect.mjs`: `untrackedProposals = (text.match(/^\s*-\s+untracked\b/gim) ?? []).length;`
+### `scripts/reflect.mjs`: `untrackedProposals = (text.match(UNTRACKED_PROPOSAL) ?? []).length;`
 
 The prompt requires every runner-change proposal to open with a tracker
 disposition bullet; the untracked ones are the audit's finding — a week

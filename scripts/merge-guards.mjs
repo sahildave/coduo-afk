@@ -487,6 +487,8 @@ const oneWayDoorPaths = (c) => {
     : pass(name, `none of ${paths.length} changed path(s)`);
 };
 
+const SCREENSHOT_MAX_BUFFER = 256 * 1024 * 1024;
+
 const launchStatus = (c) => {
   const name = "launch-status";
   const status = c.config?.launchStatus;
@@ -506,7 +508,7 @@ const launchStatus = (c) => {
       problems.push(`${path} is user-facing and not a screenshot baseline`);
       continue;
     }
-    const show = (ref) => c.git(`git show ${shellQuote(`${ref}:${path}`)}`, { cwd: c.root, encoding: "buffer", maxBuffer: 256 * 1024 * 1024 });
+    const show = (ref) => c.git(`git show ${shellQuote(`${ref}:${path}`)}`, { cwd: c.root, encoding: "buffer", maxBuffer: SCREENSHOT_MAX_BUFFER });
     const before = show(c.baseRef().ref);
     const after = show(c.head());
     const broken = before.error ?? after.error;

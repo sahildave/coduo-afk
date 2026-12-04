@@ -195,6 +195,8 @@ export const branchStatusOf = ({ root, branch, baseBranch = "main", exec = run }
 const quotePaths = (paths) => paths.map((path) => `\`${path}\``).join(", ");
 
 const CRITERIA_HEADING = /^[ \t]*(?:#{1,6}[ \t]*|\*\*)(?:acceptance criteria|done when)\b/im;
+const DANGLING_BOLD_CLOSER = /^\*+/;
+
 export const criteriaSection = (body) => {
   const text = String(body ?? "");
   const start = text.match(CRITERIA_HEADING);
@@ -202,7 +204,7 @@ export const criteriaSection = (body) => {
   const rest = text.slice(start.index + start[0].length);
   const next = rest.match(/^[ \t]*#{1,6}[ \t]/m);
   const section = next ? rest.slice(0, next.index) : rest;
-  return section.replace(/^\*+/, "").trim() ? section : null;
+  return section.replace(DANGLING_BOLD_CLOSER, "").trim() ? section : null;
 };
 
 export const protectedPathsNamed = (text, protectedEdits = DEFAULT_PROTECTED_EDITS) => {
@@ -969,11 +971,13 @@ const cliEpic = async ({
   }
 };
 
+const ISSUE_NUMBER_ARG = /^#?\d+$/;
+
 const main = async () => {
   const args = process.argv.slice(2);
   const positional = args.filter((arg) => !arg.startsWith("--"));
   const [mode] = positional;
-  const rawNumber = positional.slice(1).find((arg) => /^#?\d+$/.test(arg));
+  const rawNumber = positional.slice(1).find((arg) => ISSUE_NUMBER_ARG.test(arg));
   const flag = (name) => {
     const hit = args.find((arg) => arg.startsWith(`--${name}=`));
     if (hit !== undefined) return hit.slice(name.length + 3);

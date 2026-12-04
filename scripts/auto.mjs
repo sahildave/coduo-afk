@@ -694,6 +694,8 @@ export const preflightLine = (blocker, backend = resolveBackend()) =>
     ? `${blocker} — run \`${authCommands(backend).login}\``
     : blocker;
 
+const AUTH_PROBE_TIMEOUT_MS = 60_000;
+
 export const runAuthProbe = ({ root, afkDir, config }) => {
   const probeDir = resolve(afkDir, "preflight");
   ensureDir(probeDir);
@@ -707,7 +709,7 @@ export const runAuthProbe = ({ root, afkDir, config }) => {
       promptPath,
       streamPath,
     });
-    const result = run(command, { cwd: root, timeout: 60_000 });
+    const result = run(command, { cwd: root, timeout: AUTH_PROBE_TIMEOUT_MS });
     let stream = "";
     try { stream = readFileSync(streamPath, "utf8").split("\n").filter((line) => !line.includes('"type":"system"')).join("\n"); } catch {}
     results.push({ ok: result.status === 0, output: `${result.stdout ?? ""}\n${result.stderr ?? ""}\n${stream}` });
@@ -731,13 +733,15 @@ export const lsofPortHolders = (port) => {
   return `lsof exited ${result.status}: ${(result.stderr ?? "").trim().split("\n").pop()}`;
 };
 
+const GITHUB_ORIGIN = /github\.com/;
+
 export const hostProbes = ({ root, herdrStatus = null, portHolders = lsofPortHolders }) => ({
   runCommand: (command) => run(command, { cwd: root, timeout: PROBE_TIMEOUT_MS }),
   herdrStatus: herdrStatus ?? (() => run("herdr status server", { cwd: root, timeout: 10_000 })),
   portHolders,
   infisicalProbe: () => run("infisical user get token --silent", { cwd: root, timeout: 15_000, stdio: ["ignore", "pipe", "pipe"] }),
   macAutomationProbe: () => macAutomationSession({ root }),
-  ghAuthProbe: /github\.com/.test(run("git remote get-url origin", { cwd: root }).stdout ?? "")
+  ghAuthProbe: GITHUB_ORIGIN.test(run("git remote get-url origin", { cwd: root }).stdout ?? "")
     ? () => run("gh auth status", { cwd: root, timeout: 15_000, stdio: ["ignore", "pipe", "pipe"] })
     : null,
 });
@@ -810,6 +814,10 @@ export const redoCloseRefusal = ({ root, state, gateHolder = readGateHolder(), a
   }
   return null;
 };
+
+const ALREADY_EXITED = /ESRCH/;
+
+const COMMENT_GONE = /\b404\b|not found/i;
 
 export const runAuto = async ({
   config,
@@ -2158,7 +2166,7 @@ export const runAuto = async ({
 
   const stopRecordedAgent = (lanes, label) => {
     for (const fate of teardownRecordedLanes(lanes)) {
-      if (/ESRCH/.test(fate.fate)) {
+      if (ALREADY_EXITED.test(fate.fate)) {
         say(`AUTO: ${label} pid ${fate.pid} had already exited.`);
         continue;
       }
@@ -2887,7 +2895,7 @@ export const runAuto = async ({
     const body = readFileSync(owed.path, "utf8").replace(/^<!-- afk:minors:[^>]*-->\n\n/, "");
     let editUrl = owed.editUrl ?? null;
     let posted = postComment({ epicId: String(epicId), path: owed.path, body, root, editUrl });
-    if (editUrl && posted?.status !== 0 && /\b404\b|not found/i.test(`${posted?.stderr ?? ""}${posted?.stdout ?? ""}`)) {
+    if (editUrl && posted?.status !== 0 && COMMENT_GONE.test(`${posted?.stderr ?? ""}${posted?.stdout ?? ""}`)) {
       say(`AUTO: the minor findings comment ${editUrl} is gone; posting a new one.`);
       editUrl = null;
       posted = postComment({ epicId: String(epicId), path: owed.path, body, root, editUrl: null });

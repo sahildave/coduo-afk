@@ -185,7 +185,7 @@ validation loudly, not become the number 7 and quietly retarget a task.
 
 a sibling mapping key ends the sequence
 
-### `scripts/epic-spec.mjs`: `if (/^[^\s"'[]*:( |$)/.test(item)) {`
+### `scripts/epic-spec.mjs`: `if (MAPPING_IN_LIST_ITEM.test(item)) {`
 
 `key: value` inside a list item is a mapping in a sequence — the one YAML
 shape this subset does not model, so it must be refused rather than

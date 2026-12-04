@@ -128,6 +128,8 @@ export const renderEvidence = (evidence) =>
 export const reflectionWorkspace = (root, epicId) =>
   resolve(root, ".afk", "reflect", String(epicId ?? "epic"), "workspace");
 
+const UNTRACKED_PROPOSAL = /^\s*-\s+untracked\b/gim;
+
 export const reflectionOutcome = ({ root, epicId, status = 0, timedOut = false }) => {
   const path = resolve(reflectionWorkspace(root, epicId), `epic-${epicId ?? "unknown"}.md`);
   let bytes = 0;
@@ -135,7 +137,7 @@ export const reflectionOutcome = ({ root, epicId, status = 0, timedOut = false }
   try {
     const text = readFileSync(path, "utf8");
     bytes = text.trim().length;
-    untrackedProposals = (text.match(/^\s*-\s+untracked\b/gim) ?? []).length;
+    untrackedProposals = (text.match(UNTRACKED_PROPOSAL) ?? []).length;
   } catch {
     bytes = 0;
   }

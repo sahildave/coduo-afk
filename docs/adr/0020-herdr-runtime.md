@@ -1093,7 +1093,7 @@ this fault, and only once.
 Fail closed: refusing to launch does not prove the previous
 writer stopped. Keep worker reset/teardown blocked as well.
 
-### `scripts/runtime-herdr.mjs`: `wait = 1_000;`
+### `scripts/runtime-herdr.mjs`: `wait = LADDER_RESTART_MS;`
 
 the doubling below restores the full 2s ladder
 
@@ -1106,7 +1106,7 @@ reaping our own workspace, and never close a pane that is still alive:
 a live holder is real work, not an orphan, and losing it is the worse
 error, so leave the start to fail rather than kill it.
 
-### `scripts/runtime-herdr.mjs`: `wait = 1_000;`
+### `scripts/runtime-herdr.mjs`: `wait = LADDER_RESTART_MS;`
 
 the doubling below restores the full 2s ladder
 
@@ -1140,7 +1140,7 @@ The attempt's own directory, which is where its prompt was rendered. Taken
 from the prompt rather than rebuilt from ids so it cannot drift from what
 worker.mjs and integrate.mjs already chose.
 
-### `scripts/runtime-herdr.mjs`: `if (/agent_not_running|agent_not_found|no such agent/i.test(err.message)) {`
+### `scripts/runtime-herdr.mjs`: `if (AGENT_GONE.test(err.message)) {`
 
 The alias is cleared when the process exits: a vanished agent means
 the claude process died. Fail fast instead of waiting out the clock.

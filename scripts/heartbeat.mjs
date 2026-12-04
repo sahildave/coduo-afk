@@ -4,6 +4,8 @@ import { resolve } from 'node:path';
 import { configPath, lifecycleOf, notify as baseNotify } from './lib.mjs';
 import { parseYamlSubset } from './epic-spec.mjs';
 
+const RUNNER_STOPPED = /stalled|NOT running/i;
+
 const root = process.cwd();
 const afkDir = resolve(root, '.afk');
 const lockPath = resolve(afkDir, 'orchestrator.lock');
@@ -125,7 +127,7 @@ function check() {
 }
 
 function notify(title, detail) {
-  const level = /stalled|NOT running/i.test(title) ? 'error' : 'warn';
+  const level = RUNNER_STOPPED.test(title) ? 'error' : 'warn';
   const kind = level === 'error' ? 'runner_stalled' : 'gate_reached';
   baseNotify({
     kind,

@@ -124,7 +124,7 @@ A `gate: after` task sits in `awaiting_acceptance`, which is not `pending` — s
 
 The stall/health alert. No `-execute`: the heartbeat watches the run from outside and has no lane in hand, so there is no single pane a click should land in — unlike scripts/runtime-herdr.mjs, which knows exactly which lane is asking. An inert notification is the honest one here.
 
-### `scripts/heartbeat.mjs`: `const level = /stalled|NOT running/i.test(title) ? 'error' : 'warn';`
+### `scripts/heartbeat.mjs`: `const level = RUNNER_STOPPED.test(title) ? 'error' : 'warn';`
 
 A stall or a dead runner is `error`; a gate is `warn`. Both pierce Do Not Disturb — an unattended run that has stopped is the whole reason this watcher exists — but they sound different, so "it wants you" and "it is broken" are distinguishable without reading the banner.
 
@@ -239,7 +239,7 @@ the shared file — which is the collision this whole change exists to stop, so
 two runs landing there is a bug report, not a quiet success. Writing outside
 `docs/` is the worse of the two failures, which is why it fails this way.
 
-### `scripts/lib.mjs`: `return /^[A-Za-z0-9_-]+$/.test(String(id)) ? '${PROGRESS_DIR}${id}.md' : PROGRESS_FILE;`
+### `scripts/lib.mjs`: `` return PROGRESS_ID.test(String(id)) ? `${PROGRESS_DIR}${id}.md` : PROGRESS_FILE; ``
 
 No dot in the class: it is what would let `.` through as `docs/progress/..md`
 and it buys nothing — an issue number has none.

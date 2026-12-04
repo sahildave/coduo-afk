@@ -325,8 +325,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export const PROBE_COMMAND = 'printf "AFK_PROBE=%s\\n" "${HERDR_ENV:-unset}"';
 
+const PROBE_ECHO = /AFK_PROBE=([^\s"\\]+)/g;
+
 export const paneProbeValue = (scrollback) => {
-  const matches = [...String(scrollback).matchAll(/AFK_PROBE=([^\s"\\]+)/g)]
+  const matches = [...String(scrollback).matchAll(PROBE_ECHO)]
     .map((m) => m[1])
     .filter((v) => v !== "%s");
   return matches.length ? matches[matches.length - 1] : null;
@@ -520,8 +522,10 @@ export const codexStreamShape = (text) => {
 
 const CODEX_AUTH_RE = /401 Unauthorized|Missing bearer|not logged in|no credentials|unauthorized/i;
 
+const HTTP_TOO_MANY_REQUESTS = 429;
+
 export const codexFailureKind = (stats, failureText = "") => {
-  if (stats?.rateLimit || stats?.apiErrorStatus === 429) return "rate-limit";
+  if (stats?.rateLimit || stats?.apiErrorStatus === HTTP_TOO_MANY_REQUESTS) return "rate-limit";
   return CODEX_AUTH_RE.test(failureText) ? "auth" : null;
 };
 

@@ -145,7 +145,7 @@ which is what stops a dead harness burning every remaining lane.
 Stop the agent a recorded lane (or integrator) still has running, before
 its record is cleared. Throws when it will not stop; see the callers.
 
-### `scripts/auto.mjs`: `if (/ESRCH/.test(fate.fate)) {`
+### `scripts/auto.mjs`: `if (ALREADY_EXITED.test(fate.fate)) {`
 
 ESRCH: it had already exited, which is the outcome wanted.
 

@@ -447,7 +447,7 @@ The allow entries that count, from both files under `home`.
 > plausible-looking string when there is none: an unread probe must not be
 > mistaken for a pane that answered "unset".
 
-### `scripts/live-checks.mjs`: `const matches = [...String(scrollback).matchAll(/AFK_PROBE=([^\s"\\]+)/g)]`
+### `scripts/live-checks.mjs`: `const matches = [...String(scrollback).matchAll(PROBE_ECHO)]`
 
 > `[^\s"\\]+` and not `\S+`: the echoed command is `AFK_PROBE=%s\n"`, whose
 > `\S+` run swallows the escape and the quote, so the `%s` guard below would
@@ -636,7 +636,7 @@ The allow entries that count, from both files under `home`.
 > parsed stats rather than off raw text, so this cannot drift from what the
 > scheduler's own rate-limit handling sees.
 
-### `scripts/live-checks.mjs`: `if (stats?.rateLimit || stats?.apiErrorStatus === 429) return "rate-limit";`
+### `scripts/live-checks.mjs`: `if (stats?.rateLimit || stats?.apiErrorStatus === HTTP_TOO_MANY_REQUESTS) return "rate-limit";`
 
 > A quota rejection wins over an auth-looking word in the same text: waiting
 > fixes it and logging in again does not.
@@ -1258,7 +1258,7 @@ why an action with no path subject is unrulable and therefore denied.
 
 Drop tokens too short or too generic to identify anything (a bare `.md`).
 
-### `scripts/permission-broker.mjs`: `const sentences = corpus.split(/[\n;]+|[.!?]\s+/);`
+### `scripts/permission-broker.mjs`: `const sentences = corpus.split(SENTENCE_BOUNDARY);`
 
 Sentence boundaries are coarse on purpose: the sanction and its subject must
 co-occur closely, so a boundary keeps "revert" from reaching across

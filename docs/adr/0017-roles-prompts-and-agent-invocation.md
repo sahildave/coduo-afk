@@ -258,7 +258,7 @@ behaviour: the lane is not continued. The role's terminal phase (`Report`) is
 left out: it is ticked by writing the report, which is the text a healthy lane
 ends on, so an open `Report` alone is a finished lane.
 
-### `scripts/lib.mjs`: `export const continuationFloorMs = (timeoutMs) => Math.min(5 * 60_000, timeoutMs / 4);`
+### `scripts/lib.mjs`: `export const continuationFloorMs = (timeoutMs) => Math.min(NORMAL_CHECK_RUN_MS, timeoutMs / 4);`
 
 Below this much budget a continuation is not worth sending: the agent would
 need the time to finish the item AND run the checks and report, and one that
@@ -709,7 +709,7 @@ Lazy on purpose: see the import comment at the top of this file.
 One read of the tickets and one report. It never touches a worktree, so
 the lane phase walk would be a lie in the herdr sidebar.
 
-### `scripts/roles.mjs`: `timeoutMs: 300_000,`
+### `scripts/roles.mjs`: `timeoutMs: PLAN_REVIEW_TIMEOUT_MS,`
 
 Pinned rather than inherited: this is a single bounded judgment over text
 already in its prompt, and it stands between the human and the run
@@ -770,7 +770,7 @@ document is worth reading later: one-off, or a shape that will bite again.
 Not LANE_PHASES: it implements nothing, tests nothing and reports on a
 run rather than on a diff.
 
-### `scripts/roles.mjs`: `timeoutMs: 180_000,`
+### `scripts/roles.mjs`: `timeoutMs: SUPERVISOR_TIMEOUT_MS,`
 
 Pinned, and short. This fires while a run is in flight; every second of it
 is a second the scheduler's next decision waits behind. A supervisor still

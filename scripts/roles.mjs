@@ -217,6 +217,10 @@ export const supervisorPrompt = ({
   actions: actions.join(', ') || 'none',
 }, REQUIRES_LAST_JSON_BLOCK);
 
+const PLAN_REVIEW_TIMEOUT_MS = 300_000;
+
+const SUPERVISOR_TIMEOUT_MS = 180_000;
+
 export const ROLES = {
   implementer: {
     name: 'implementer',
@@ -266,7 +270,7 @@ export const ROLES = {
     },
     phases: ['Read', 'Review', 'Report'],
     pane: 'parent',
-    timeoutMs: 300_000,
+    timeoutMs: PLAN_REVIEW_TIMEOUT_MS,
     processName: (epicId) => `agent-plan-review-${epicId}`,
     laneKey: (epicId) => `plan-review-${epicId}`,
   },
@@ -367,7 +371,7 @@ export const ROLES = {
     },
     phases: ['Read', 'Judge', 'Answer'],
     pane: 'parent',
-    timeoutMs: 180_000,
+    timeoutMs: SUPERVISOR_TIMEOUT_MS,
     processName: (key) => `agent-supervise-${key}`,
     laneKey: (key) => `supervise-${key}`,
   },
