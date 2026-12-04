@@ -2,6 +2,15 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **The verifier asks whether new agent prose could be a check (2026-12-04).**
+  Step 1e of `prompts/verifier.md`: when a diff adds a rule to `AGENTS.md`,
+  `CLAUDE.md`, a `SKILL.md`, an ADR or another doc agents read, and a grep, lint,
+  type, test or check-script line could enforce it, the verifier files a `major`
+  standards finding titled `Turn into a check:` that names the check and says to
+  drop the prose. Prose a check already enforces is a `minor` finding to delete
+  it. A project that overrides `.afk-setup/prompts/verifier.md` does not get
+  this step until it copies it in. No config change.
+
 - **A baseline that hits `baselineTimeoutMs` says so (2026-11-30).** It used to
   print "baseline check failed before scheduling" and a tail that ended on
   whatever the killed command printed last; it now prints `baseline check timed

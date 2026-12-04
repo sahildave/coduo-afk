@@ -685,6 +685,16 @@ test("the runner's Reach evidence reaches the prompt the verifier reads", () => 
   assert.match(prompt, /#658: `src\/features\/board\/\*\*`/);
 });
 
+test("the verifier asks of every diff whether its agent prose could be a check", () => {
+  const prompt = rolePrompt(roleFor("verifier"), null, {
+    epic: { id: 654 }, branch: "feat/654", schema: "{}", criteria: [], tasks: [],
+  });
+  assert.match(prompt, /Step 1e — Prose that could be a check/);
+  assert.match(prompt, /`AGENTS\.md`, `CLAUDE\.md`, a `SKILL\.md`, an ADR/);
+  assert.match(prompt, /`axis: "standards"`, severity `major`, a title that starts `Turn into a check:`/);
+  assert.match(prompt, /delete the prose/);
+});
+
 test("the computed unwired list reaches the prompt as fact, and its absence as absence", () => {
   // The list is a set-diff the runner already made. Handing the model the same
   // question by grep AND the answer invites it to argue with the answer, so the
