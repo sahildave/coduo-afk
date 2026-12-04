@@ -423,9 +423,7 @@ export const lastJsonBlock = (text) => {
     try {
       const value = JSON.parse(blocks[index]);
       if (value && typeof value === "object" && !Array.isArray(value)) return value;
-    } catch {
-      continue;
-    }
+    } catch {}
   }
   return null;
 };
@@ -792,9 +790,7 @@ export const runSupervisor = async ({
       budgetPath(root),
       `${JSON.stringify({ calls: budget.calls + 1, seen: { ...budget.seen, [signature]: key } }, null, 2)}\n`,
     );
-  } catch {
-    return finish(decision);
-  }
+  } catch {}
   return finish(decision);
 };
 
