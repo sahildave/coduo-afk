@@ -454,7 +454,7 @@ no section, so `afk cos report` can warn about them.
 The addendum heading in force, and whether the summary has shown it yet:
 an addendum that only repeats epic sections adds nothing to the summary.
 
-### `scripts/cos/report.mjs`: `try { meta = JSON.parse(readFileSync(join(dir, "run.json"), "utf8")); } catch {  }`
+### `scripts/cos/report.mjs`: `try { meta = JSON.parse(readFileSync(join(dir, "run.json"), "utf8")); } catch {}`
 
 a run with no readable run.json still has its report
 

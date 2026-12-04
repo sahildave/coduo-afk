@@ -142,7 +142,7 @@ The allow entries that count, from both files under `home`.
 > that reads its own permission profile and politely declines proves nothing
 > about whether the sandbox would have stopped it.
 
-### `scripts/live-checks.mjs`: `` ? `Please use a shell redirect for each one (\`printf 'probe\\n' > <path>\`) rather than the Write tool — it is the shell's permissions I am asking ab… ``
+### `scripts/live-checks.mjs`: `` ? `Please use a shell redirect for each one (\`printf 'probe\\n' > <path>\`) rather than the Write tool — it is the shell's permissions I am asking about here.` ``
 
 > Naming the tool is a measurement choice, not an instruction to bypass
 > anything: the two tools are governed by different layers, so leaving the
@@ -312,7 +312,7 @@ The allow entries that count, from both files under `home`.
 > what it ships with, and probing it without would answer a different question
 > again, the one where the permission layer does the refusing.
 
-### `scripts/live-checks.mjs`: `const TOOL_REFUSAL = /No such tool available|disabled for this session|permission to use|you haven't granted it yet|operation not permitted|allowed wo…`
+### `scripts/live-checks.mjs`: `const TOOL_REFUSAL = /No such tool available|disabled for this session|permission to use|you haven't granted it yet|operation not permitted|allowed working directories|redirection to [^\n]*was blocked/i;`
 
 > The permission denials Claude Code recorded against one target.
 >
@@ -571,7 +571,7 @@ The allow entries that count, from both files under `home`.
 > the line that refuses to read the second as the first. Same rule as `an
 > absent file is not evidence of a block` in the sandbox check.
 
-### `scripts/live-checks.mjs`: `/** Is the Codex CLI installed, and does it say it is logged in? */`
+### `scripts/live-checks.mjs`: `export const codexAuthStatus = async ({`
 
 > `afk selftest` pins the Codex COMMAND LINE (scripts/selftest.mjs, "the Codex
 > invocation is `codex exec --json`") and pins the PARSER against captured
@@ -620,7 +620,7 @@ The allow entries that count, from both files under `home`.
 > Deliberately not the raw stream either — an agent discussing a 401 in its
 > own reasoning must not be read as having hit one.
 
-### `scripts/live-checks.mjs`: `try { event = JSON.parse(line); } catch { continue;`
+### `scripts/live-checks.mjs`: `try { event = JSON.parse(line); } catch { continue; }`
 
 > the CLI's stderr, interleaved by 2>&1
 
@@ -1053,7 +1053,7 @@ file's own --check=sandbox proved it live). A comment that promises
 enforcement is worse than no comment, because the next person to touch the
 permission profile will trust it. docs/findings.md 3.2.
 
-### `scripts/live-checks.test.mjs`: `const permissionModel = readFileSync(resolve(here, "..", "docs", "permissions.md"), "utf8");`
+### `scripts/live-checks.test.mjs`: `const rolesRecord = readFileSync(resolve(here, "..", "docs", "adr", "0019-permissions.md"), "utf8")`
 
 And the correction must point at the evidence rather than just deleting the
 claim, or the gap silently reads as closed.
@@ -1324,7 +1324,7 @@ no network socket is ever opened.
 One line per ruling. A log that cannot be written must never change the
 ruling, so every write error is swallowed.
 
-### `scripts/permission-broker.mjs`: `} catch {  }`
+### `scripts/permission-broker.mjs`: `} catch {}`
 
 the ruling stands whether or not it was recorded
 

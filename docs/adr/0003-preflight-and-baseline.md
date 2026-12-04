@@ -516,7 +516,7 @@ closed and a short bound, killed if it waits on a prompt. True on exit 0.
 The preflight blocker line, or null: null when no check runs `infisical run`
 (the probe is skipped) or when the session answers.
 
-### `scripts/model-check.mjs`: file header, above `const SYNTHETIC = /^<.*>$/;`
+### `scripts/model-check.mjs`: `const SYNTHETIC = /^<.*>$/;`
 
 scripts/model-check.mjs — did a role's session stay on the model it started on?
 
@@ -769,7 +769,7 @@ Harbour derives its ports from a hash of the path.
 
 And the run itself refuses on it, before any lane.
 
-### `scripts/preflight.test.mjs`: `` // A stub `infisical` on PATH: `user get token` answers as a CLI with no ``
+### `scripts/preflight.test.mjs`: `const stubInfisical = (t, { loggedIn }) => {`
 
 The Infisical session (#210)
 
@@ -801,7 +801,7 @@ no test runs the real infisical or agent-device.
 
 Skipped: no UI ticket, a non-darwin host, or switched off in config.
 
-### `scripts/preflight.test.mjs`: `if (/pgrep/.test(command)) return { status: 1, stdout: "" }; // TextEdit not running before the probe`
+### `scripts/preflight.test.mjs`: `if (/pgrep/.test(command)) return { status: 1, stdout: "" };`
 
 TextEdit not running before the probe
 

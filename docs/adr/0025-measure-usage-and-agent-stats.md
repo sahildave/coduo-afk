@@ -690,7 +690,7 @@ or deferred) and a no-op are dropped; only distinct fixes are fixed.
 A lane's wall time: the sum of its stream's `result.duration_ms`, one per
 turn. A stream with no result event (a transcript, a lane that died) is null.
 
-### `scripts/measure.mjs`: `} catch {}` (in `streamDurationMs`)
+### `scripts/measure.mjs`: `} catch {}`
 
 a torn line is not a turn
 
@@ -744,7 +744,7 @@ Append the close row. `once` is for the late writers (`afk archive`, the
 wave driver): they skip a close the runner already recorded. `mark: false`
 leaves the run folder untouched — backfill reads a run, it does not edit it.
 
-### `scripts/measure.mjs`: `} catch {}` (after `appendRow(closeMarkerPath(afkDir), { closedAt });`)
+### `scripts/measure.mjs`: `} catch {}`
 
 the marker only prevents a duplicate row
 
@@ -783,7 +783,7 @@ A different command list on the same tree is not a repeat.
 
 A FILE where the root directory should be: no mkdir under it can succeed.
 
-### `scripts/measure.test.mjs`: `t.after(() => { try { chmodSync(join(afk, "runs"), 0o700); } catch { /* removed */ } });`
+### `scripts/measure.test.mjs`: `t.after(() => { try { chmodSync(join(afk, "runs"), 0o700); } catch {} });`
 
 The fixture's own cleanup is registered first and runs first; an empty
 read-only directory still removes, so this restore may find nothing.
@@ -926,7 +926,7 @@ on save: a month's scan never reads them.
 
 Fill the parse cache from disk. A missing or unreadable file starts empty.
 
-### `scripts/usage.mjs`: `} catch {}` (in `loadUsageCache`, and the same in `saveUsageCache`)
+### `scripts/usage.mjs`: `} catch {}`
 
 no cache yet, or unreadable: start empty
 
@@ -1024,7 +1024,7 @@ of last week's Claude Code usage; both are optional.
 
 Cheapest first: roles, then non-UI builders, each group ascending.
 
-### `scripts/usage.mjs`: `/** Root of the all-transcripts scan. Falls back to AFK_TRANSCRIPTS_ROOT so a pinned test never reads real data. */`
+### `scripts/usage.mjs`: `export const allTranscriptsRoot = () => resolve(process.env.AFK_ALL_TRANSCRIPTS_ROOT || process.env.AFK_TRANSCRIPTS_ROOT || join(homedir(), ".claude", "projects"));`
 
 ---- Claude Code usage over the last week, every transcript on the machine --
 

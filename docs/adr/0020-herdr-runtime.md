@@ -59,7 +59,7 @@ Integration is serialized: each merge chains onto the previous one.
 > Lanes here write workspace trust into Claude Code's global config; keep it
 > out of the real ~/.claude.json.
 
-### `scripts/herdr-handshake.test.mjs`: `const fixture = ({ status = "working", busyPanes = [], liveBusy = false, unknownBusy = false, stopOnCtrlC = true, slowOpenMs = 0, reportOnPrompt = 1, …`
+### `scripts/herdr-handshake.test.mjs`: `const fixture = ({ status = "working", busyPanes = [], liveBusy = false, unknownBusy = false, stopOnCtrlC = true, slowOpenMs = 0, reportOnPrompt = 1, reportStatus = "done", workingFromPrompt = 0 } = {}) => {`
 
 > `status` is what `herdr agent get` reports after the first prompt: "working"
 > is an agent that heard us, "idle" is one that did not.

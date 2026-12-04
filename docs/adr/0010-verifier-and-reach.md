@@ -442,7 +442,7 @@ content, because a clean review of an epic with no criteria has none.
 
 A dedicated report file may be the JSON object itself, with no Markdown.
 
-### `scripts/verifier.mjs`: `` // `build` and `test` are ordinary English verbs, and a review OF this repo is ``
+### `scripts/verifier.mjs`: `const RUN_VERB = "(?:re-?)?(?:run|runs|ran|running|execute[sd]?|executing|invoke[sd]?|invoking)";`
 
 ---------------------------------------------------------------------------
 Gates that could not run
@@ -807,7 +807,7 @@ populated when the review happened because the epic STOPPED — failed,
 never-ran or parked on a human's acceptance. A review of a partial branch
 is still worth having, but it must say so on its face.
 
-### `scripts/verifier.mjs`: `/**`
+### `scripts/verifier.mjs`: `export const verifierDecision = (report) => {`
 
 ---------------------------------------------------------------------------
 Report → decision. In code. This is the whole authority split.
@@ -1146,7 +1146,7 @@ produce a list, because a missing base reads as "knip found nothing there"
 and would charge this epic with every unused export the repository already
 had (495 of them on atlas-workspace).
 
-### `scripts/verifier.mjs`: `// Waiting on a COMMAND: something is running and the agent means to come back.`
+### `scripts/verifier.mjs`: `const WAITING_RE = new RegExp(`
 
 ---------------------------------------------------------------------------
 The one nudge, for a transcript that ended waiting or ended with no report

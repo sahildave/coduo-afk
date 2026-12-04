@@ -626,7 +626,7 @@ it — the same shape as every other "Nothing was created" in `afk epic`.
 > Seam 5 — read-only enforcement, as rendered onto the invocation
 > ---------------------------------------------------------------------------
 
-### `scripts/plan-review.test.mjs`: `// A fake agent: writes the transcript the real command would have written, then`
+### `scripts/plan-review.test.mjs`: `const fakeAgent = (turns) => {`
 
 > Seam 6 — runPlanReview, driven entirely through its injected `exec`
 > ---------------------------------------------------------------------------
@@ -675,7 +675,7 @@ it — the same shape as every other "Nothing was created" in `afk epic`.
 > remote — but the branch is the first thing downstream of the review, and its
 > existence is what proves the gate opened rather than silently held.
 
-### `scripts/plan-review.test.mjs`: `` const NEEDS_HUMAN_BODY = `Create the Price table.\n\nAsk the owner to paste the live Stripe secret key into Infisical before running the migration.\n\… ``
+### `scripts/plan-review.test.mjs`: `` const NEEDS_HUMAN_BODY = `Create the Price table.\n\nAsk the owner to paste the live Stripe secret key into Infisical before running the migration.\n\n## Acceptance criteria\n\n- The Price table exists\n`; ``
 
 > Seam 8 — needs_human: a forecast stop, never a refusal of its own
 > ---------------------------------------------------------------------------

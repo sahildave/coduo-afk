@@ -259,7 +259,7 @@ so the coupling is visible instead of being two copies of a formula.
 
 Named on STDOUT/STDERR with its remedy, not buried in `.afk/agent-auto.log`.
 
-### `scripts/dashboard-port.test.mjs`: `// Node startup plus a listen is 6-10s on an idle machine and worse under the`
+### `scripts/dashboard-port.test.mjs`: `const SERVER_READY_MS = 60_000;`
 
 ---------------------------------------------------------------------------
 The run's non-lane agents — verifier, supervisor, fixer, reflector — are
@@ -374,7 +374,7 @@ Below the derived window on purpose: no checkout can hash onto it, so
 holding it never costs a run the port it needed. `afk hub` holds it; no
 dashboard listens there (#237 H4, checked in hub.test.mjs).
 
-### `scripts/dashboard-port.test.mjs`: `` // A transcripts root whose scan never finishes: `.jsonl` files that are FIFOs ``
+### `scripts/dashboard-port.test.mjs`: `const blockingTranscripts = (t) => {`
 
 ---------------------------------------------------------------------------
 The dashboard is off the launch path. Its lanes warm-up read every Claude
@@ -577,7 +577,7 @@ How long THIS attempt has been going. The runner records no start time
 per attempt, but the attempt's own stream file was created when its agent
 was spawned, which is the same instant to the second.
 
-### `scripts/dashboard-server.mjs`: `} catch {  }`
+### `scripts/dashboard-server.mjs`: `} catch {}`
 
 a stream we cannot stat still reports its counters
 

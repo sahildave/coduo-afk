@@ -270,6 +270,6 @@ The LANE click, not a hand-rolled one: it is the half that fails silently (a
 dead `-execute` and an inert notification look identical), so the tool that
 exists to be clicked must send exactly what a blocked lane sends.
 
-### `scripts/notify-test.mjs`: `(after) execute,`
+### `scripts/notify-test.mjs`: `})]);`
 
 Deliberately NOT grouped: the point is to see them side by side.

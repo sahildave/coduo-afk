@@ -719,7 +719,7 @@ A real lane keeps working after its first turn; outlive the gate's poll.
 
 The run's preflight auth probe is the one real `claude` call here.
 
-### `scripts/lane-context.test.mjs`: `// harbour's AGENTS.md, lines 148-153: a push that touches screen inputs needs`
+### `scripts/lane-context.test.mjs`: `` const E2E_RULE = "Never push a change that touches screen inputs unless `pnpm test:e2e` passed on that exact tree."; ``
 
 6. CLAUDE.md off; the repo's instruction files handed back once (#173)
 
@@ -1174,7 +1174,7 @@ lane writes no stream.jsonl, so this line is the only place its quota shows.
 > `realpathSync` needs the path to exist, and a blocked write's target does
 > not, so resolve the deepest ancestor that does and re-append the rest.
 
-### `scripts/worker.mjs`: `const REFUSED = /operation not permitted|permission|not allowed|denied|no such tool|disabled for this session|allowed working directories|was blocked/…`
+### `scripts/worker.mjs`: `const REFUSED = /operation not permitted|permission|not allowed|denied|no such tool|disabled for this session|allowed working directories|was blocked/i;`
 
 > A tool_result the runtime marked as an error, or whose text reads like one.
 > Under bypass a Write outside the lane simply succeeds (docs/findings.md
@@ -1780,7 +1780,7 @@ lane writes no stream.jsonl, so this line is the only place its quota shows.
 > from `blocked` (which still means "produced nothing") because auto.mjs
 > reads both, and a reader has to be able to tell the two apart.
 
-### `scripts/worker.mjs`: `// Two surfaces, because the JSON line was the failure. The orchestrator log`
+### `scripts/worker.mjs`: `if (needsHumanAction.length) {`
 
 > The copy auto.mjs reads back to decide whether a branch is safe to
 > integrate is attached to the task commit as a git note, below, once the

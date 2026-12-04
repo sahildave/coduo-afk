@@ -194,7 +194,7 @@ protects against — a finding that is simply wrong — does not get better on a
 second pass. What it cannot fix is `deferred` with a reason, which is exactly
 the list that used to be the whole closeout.
 
-### `scripts/fixer.mjs`: `/**`
+### `scripts/fixer.mjs`: `const FILE_LINE = /[\w./\\-]+\.[A-Za-z]\w*:\d+/;`
 
 ---------------------------------------------------------------------------
 Seam 1 — the work list, derived from the verifier's report
@@ -499,7 +499,7 @@ report is written this is already the PREVIOUS commit.
 Absent when nothing was dropped, so a report from before this field
 existed and a report with nothing to report are byte-identical.
 
-### `scripts/fixer.mjs`: `/**`
+### `scripts/fixer.mjs`: `const unattemptedNote = (report) => {`
 
 ---------------------------------------------------------------------------
 Seam 3 — rendering, in code, token-free
@@ -639,7 +639,7 @@ each sat in.
 Seam 4 — the one impure function
 ---------------------------------------------------------------------------
 
-### `scripts/fixer.mjs`: `/**`
+### `scripts/fixer.mjs`: `export const CLOSEOUT_GATE_VERSION = 1;`
 
 ---------------------------------------------------------------------------
 Seam 5 — the gate over the fix pass's own commit

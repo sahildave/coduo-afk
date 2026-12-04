@@ -307,7 +307,7 @@ Counted from the gate's entry, the bound would fire before the check ran.
 > (#78 review) A delegate's acceptance is a condition met, not a person who did
 > each check, so its boxes stay unticked.
 
-### `scripts/gate-criteria.test.mjs`: `` const stale = { criteria: [{ id: "3.1", taskId: "3", verdict: "unknown", text: "`afk epic 1 --accept=3` has run", evidence: "a person does this" }], f… ``
+### `scripts/gate-criteria.test.mjs`: `` const stale = { criteria: [{ id: "3.1", taskId: "3", verdict: "unknown", text: "`afk epic 1 --accept=3` has run", evidence: "a person does this" }], findings: [], mustFix: [] }; ``
 
 > A pre-#78 report that scored the gate's criteria queues none of them.
 
@@ -589,7 +589,7 @@ serialisation there is the lock's doing.
 
 A pid that certainly exited: a child we waited for.
 
-### `scripts/gate-lock.test.mjs`: `const holder = holdGateLock(path); // holds forever`
+### `scripts/gate-lock.test.mjs`: `const holder = holdGateLock(path);`
 
 holds forever
 
@@ -628,7 +628,7 @@ pid check alone would wait behind it for good.
 A taker crashed holding `<lock>.break`. Until the breaker goes stale the
 waiter cannot take over; it must sleep between tries, not spin.
 
-### `scripts/gate-lock.test.mjs`: `const aged = (Date.now() - 9_600) / 1000; // stale in about 400 ms`
+### `scripts/gate-lock.test.mjs`: `const aged = (Date.now() - 9_600) / 1000;`
 
 stale in about 400 ms
 
@@ -680,7 +680,7 @@ Both runs went through the gate lock and are recorded as gate events.
 coduo-games #65: the baseline was killed at 600s, and the log's last line was
 a harmless Dart build notice that read as the cause.
 
-### `scripts/gate-rerun.test.mjs`: `` // harbour #545 launch-545f, verbatim: a roadmap read during `next build`. ``
+### `scripts/gate-rerun.test.mjs`: `const GITHUB_502 = "[roadmap] owner/brightpath open: Roadmap read failed (http): GitHub returned HTTP 502";`
 
 \#223: GitHub 5xx and timeouts outside the epic's diff, read as the environment
 
@@ -712,7 +712,7 @@ Quiet for the first run; busy for three reads after it, then quiet.
 
 The epic's branch adds the very spec that timed out.
 
-### `scripts/gate-rerun.test.mjs`: `/**`
+### `scripts/gate-rerun.test.mjs`: `const closeoutWith = ({ failRuns, failOutput, laterFailOutput = null, beforeRun = null }) => {`
 
 The closeout gate (#77)
 

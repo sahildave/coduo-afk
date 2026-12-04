@@ -473,7 +473,7 @@ over a tip that ran a pass and gated none of it — the one case #78's
 criterion names, silent on the unsafe side. `runCloseoutGate` persists
 its own unavailable verdict; reaching here means it never got that far.
 
-### `scripts/auto.mjs`: `.catch(() => null);` (after `await import("./fixer.mjs")` in `gateCloseoutFix`)
+### `scripts/auto.mjs`: `.catch(() => null);`
 
 fixer.mjs will not load; `close.fixGate` below is all that is left
 
@@ -1005,7 +1005,7 @@ a test the epic touched is the ticket, not the environment, on a redo too.
 > red on a held port; its rerun is run 3. The rerun only reaches state when
 > runAuto hands the gate its state and saver.
 
-### `scripts/closeout-gate.test.mjs`: `// The run branch as Lumina's Futari v2 close found it: this epic's lane`
+### `scripts/closeout-gate.test.mjs`: `const seedArtefacts = ({ repo, git }) => {`
 
 > 2b. The artefact sweep at close (#110)
 > ---------------------------------------------------------------------------
@@ -1434,7 +1434,7 @@ a test the epic touched is the ticket, not the environment, on a redo too.
 
 > No `kind`: a report written before the field existed must still count right.
 
-### `scripts/epic-close.test.mjs`: `` /** The `_Fix pass: …_` line of a rendered closeout, or "" when none. */ ``
+### `scripts/epic-close.test.mjs`: `const fixPassLine = (markdown) =>`
 
 > The fix-pass line and `renderFixerOutcome` count the same run
 > ---------------------------------------------------------------------------
@@ -1581,7 +1581,7 @@ a test the epic touched is the ticket, not the environment, on a redo too.
 
 > Another project's gate is not this epic's, and a dead holder holds nothing.
 
-### `scripts/epic-close.test.mjs`: `` // A `gh` that names a repo, so the reflector has a project to file under, and ``
+### `scripts/epic-close.test.mjs`: `const reflectorBin = (() => {`
 
 > #57 — the reflection reads whether the closeout and the minors were posted
 > ---------------------------------------------------------------------------

@@ -152,6 +152,13 @@ read them back (measure-report.mjs). One verb group, two scripts.
 `afk selftest` runs the whole suite: the main harness plus every
 scripts/*.test.mjs file, so a new test file is picked up by adding the file.
 
+### `afk.mjs`: `` ? ["--test", `--test-concurrency=${Math.max(2, Math.floor(availableParallelism() / 2))}`, ...testFiles, ...args] ``
+
+Cap file-level parallelism at half the cores: 26 of the 39 files spawn
+child processes, so at the default (one file per core) the suite over-
+subscribes and tests with tight deadlines (herdr 8s, fixer 10s) lose
+whichever one is scheduled during a load spike — the #98 flake.
+
 ### `afk.mjs`: `const suiteWorktrees = testFiles`
 
 Lane worktrees live outside the repo (see worktree.mjs `worktreeRoot`), so a
@@ -244,13 +251,6 @@ The tier router (#294) asks Jev about every ticket when this key is set,
 so a suite run on a machine that has it would reach the real service
 and route every test's lanes. The suite stays offline; a test that
 exercises the router passes its own key and a fake transport.
-
-### `afk.mjs`: `["--test", '--test-concurrency=${Math.max(2, Math.floor(availableParallelism() / 2))}', ...testFiles, ...args]`
-
-Cap file-level parallelism at half the cores: 26 of the 39 files spawn
-child processes, so at the default (one file per core) the suite over-
-subscribes and tests with tight deadlines (herdr 8s, fixer 10s) lose
-whichever one is scheduled during a load spike — the #98 flake.
 
 ### `scripts/argv.test.mjs`: `import test from "node:test";`
 

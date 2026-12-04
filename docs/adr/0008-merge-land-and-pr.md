@@ -207,7 +207,7 @@ Fail closed: a config that does not load could hide a misspelt delegation or a m
 
 > A comment from the owner that approves nothing: a review listing a MUST-FIX finding.
 
-### `scripts/land.test.mjs`: `[{ ...PR, reviews: [{ author: { login: "reviewer" }, authorAssociation: "COLLABORATOR", state: "COMMENTED", body: "this leaks a token", submittedAt: "…`
+### `scripts/land.test.mjs`: `[{ ...PR, reviews: [{ author: { login: "reviewer" }, authorAssociation: "COLLABORATOR", state: "COMMENTED", body: "this leaks a token", submittedAt: "2026-10-13T11:00:00Z" }] }, /COMMENTED review by reviewer .*after/],`
 
 > Approved by comment, then someone else's review that is not an approval.
 
@@ -285,7 +285,7 @@ Fail closed: a config that does not load could hide a misspelt delegation or a m
 > Delegation, recorded at launch
 > ---------------------------------------------------------------------------
 
-### `scripts/merge-guards.mjs`: `export const mergeDelegations = ({ dag, supplied = [], existing = {}, waiver = null, existingWaiver = null, inLane = null, at = new Date().toISOString…`
+### `scripts/merge-guards.mjs`: `export const mergeDelegations = ({ dag, supplied = [], existing = {}, waiver = null, existingWaiver = null, inLane = null, at = new Date().toISOString() }) => {`
 
 > Merge the delegations a launch supplies into the ones state holds. Pure.
 > Additive, like `--instructions`: a new id is added, the same id with the
@@ -299,7 +299,7 @@ Fail closed: a config that does not load could hide a misspelt delegation or a m
 
 > Delegations and the waiver as log lines, for the launch and `afk status`.
 
-### `scripts/merge-guards.mjs`: `/**`
+### `scripts/merge-guards.mjs`: `export const evaluateMergeGuards = (ctx) => {`
 
 > The guardrails
 > ---------------------------------------------------------------------------
@@ -647,7 +647,7 @@ A delegated gate that needed walkthrough evidence is re-checked here, at the hea
 
 One comment per distinct refusal: the same verdict and lines as the verb's own last comment on the PR is not posted again.
 
-### `scripts/merge.mjs`: `} catch {}` (in `postVerdict`)
+### `scripts/merge.mjs`: `} catch {}`
 
 unreadable: post
 

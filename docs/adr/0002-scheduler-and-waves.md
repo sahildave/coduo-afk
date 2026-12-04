@@ -1948,7 +1948,7 @@ name. What it must still never do is print usage and exit as if the verb were
 a typo: its refusals name what is missing. Its own behaviour is covered in
 scripts/wave-driver.test.mjs.
 
-### `scripts/wave-loader.test.mjs`: `` /** A copy of the `accepted` fixture with `names` moved into `tasks-done/`. */ ``
+### `scripts/wave-loader.test.mjs`: `const splitFixture = (names) => {`
 
 The todo/done split (§1, "the split is status, not membership")
 
@@ -2068,7 +2068,7 @@ lets a dependent start (CONTEXT.md). Everything else is recorded verbatim so
 the digest can say `blocked` rather than flatten it to "failed", but only
 `passed` counts anywhere a decision is made.
 
-### `scripts/wave.mjs`: `} catch {  }`
+### `scripts/wave.mjs`: `} catch {}`
 
 no state: the run never started, and every task reads as unattempted
 
