@@ -374,8 +374,11 @@ test("no role claims the sandbox is what stops the write", () => {
   const roles = readFileSync(resolve(here, "roles.mjs"), "utf8");
   for (const claim of [/the write syscall fails/, /permits no\s+write anywhere/])
     assert.doesNotMatch(roles, claim, "roles.mjs claims the sandbox caps writes; it does not");
-  const permissionModel = readFileSync(resolve(here, "..", "docs", "permissions.md"), "utf8");
-  assert.match(permissionModel, /findings\.md`? 3\.2/);
+  const rolesRecord = readFileSync(resolve(here, "..", "docs", "adr", "0019-permissions.md"), "utf8")
+    .split(/^(?=### )/m)
+    .filter((entry) => entry.startsWith("### `scripts/roles.mjs`"))
+    .join("");
+  assert.match(rolesRecord, /findings\.md 3\.2/);
 });
 
 test("only lib.mjs reads process.argv[1]", () => {
