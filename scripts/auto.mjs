@@ -33,6 +33,7 @@ import {
   baselineExcerpt,
   builderFailureReason,
   baselineCommands,
+  DEFAULT_BASELINE_TIMEOUT_MS,
 } from "./lib.mjs";
 import {
   AWAITING_ACCEPTANCE,
@@ -121,7 +122,7 @@ import { pidAlive as processAlive } from "./dashboard-data.mjs";
 
 const MAX_INTEGRATION_RETRIES = 1;
 const MAX_CONSECUTIVE_FAILURES = 2;
-export const DEFAULT_BASELINE_TIMEOUT_MS = 10 * 60_000;
+export { DEFAULT_BASELINE_TIMEOUT_MS };
 export const BASELINE_HEARTBEAT_MS = GATE_HEARTBEAT_MS;
 
 export const DEFAULT_DISK_PER_LANE_BYTES = 2 * 1024 ** 3;
@@ -2713,15 +2714,17 @@ export const runAuto = async ({
     let setAside = null;
     let unproven = [];
     let ledger = null;
+    let unchecked = null;
     try {
       if (fixReport && headSha(root) !== base) {
-        const settled = await fixer.settleCloseoutFix({ root, config, dag, epicId, headBefore: base, items: fixReport.items, report: fixReport });
+        const settled = await fixer.settleCloseoutFix({ root, config, dag, epicId, headBefore: base, items: fixReport.items, report: fixReport, say });
         unproven = settled.unproven;
         ledger = settled.ledger;
         if (!settled.ok) setAside = fixer.setAsideFixCommits({ root, epicId, headBefore: base, why: settled.problems.join("; ") });
       }
     } catch (error) {
-      say(`AUTO: the closeout fix pass could not be checked (${error.message}); its commit is on the branch unproven.`);
+      unchecked = error.message;
+      say(`AUTO: the closeout fix pass could not be checked or set aside (${error.message}); its commit is on the branch unproven and its findings are open again.`);
     }
     let gate = await gateCloseoutFix(base);
     if (!setAside && gate?.status === "failed" && gate.fixSha && gate.fixSha !== base) {
@@ -2734,21 +2737,22 @@ export const runAuto = async ({
         });
         gate = await gateCloseoutFix(base, { force: true });
       } catch (error) {
+        unchecked = error.message;
         say(`AUTO: the red fix commit could not be set aside (${error.message}); the branch tip is red. Do not push it.`);
       }
     }
-    if (ledger && !setAside) fixer.writeProofLedger(root, epicId, ledger);
+    if (ledger && !setAside && !unchecked) fixer.writeProofLedger(root, epicId, ledger);
     if (setAside) {
       say(`AUTO: closeout fix ${setAside.sha.slice(0, 12)} set aside on ${setAside.ref} — ${setAside.why}. The branch stays at ${base.slice(0, 12)}; its findings are open again.`);
       gate = { ...gate, setAside };
       fixer.writeCloseoutGate(root, epicId, gate);
       close.fixGate = gate;
     }
-    const reopened = fixer.reopenSetAsideReport(fixReport, setAside, { unproven });
+    const reopened = fixer.reopenSetAsideReport(fixReport, setAside, { unproven, unchecked });
     if (reopened !== fixReport) {
       atomicWrite(fixer.fixerReportPath(root, epicId), `${JSON.stringify(reopened, null, 2)}\n`);
       close.fixer = fixer.fixerStateRecord(reopened);
-      if (!setAside) say(`AUTO: ${unproven.join(", ")} claimed fixed with no proof command; left open.`);
+      if (!setAside && !unchecked) say(`AUTO: ${unproven.join(", ")} claimed fixed with no proof command; left open.`);
     }
     saveState(state);
     return reopened;

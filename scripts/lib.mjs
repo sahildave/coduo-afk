@@ -855,6 +855,7 @@ export const checkTimeoutMs = (config = {}) => {
 };
 
 export const CHECK_TIMEOUT_EXIT_CODE = 124;
+export const DEFAULT_BASELINE_TIMEOUT_MS = 10 * 60_000;
 
 export const checkResult = (command, result, timeoutMs) => ({
   command,
