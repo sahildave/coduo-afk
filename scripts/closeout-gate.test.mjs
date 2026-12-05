@@ -782,6 +782,7 @@ test("a fix commit whose gate goes red is set aside, the branch keeps its last g
   assert.equal(report.fixed.length, 0);
   assert.match(report.deferred.find((entry) => entry.id === "F1").reason, /^set aside: the fix gate failed/);
   assert.match(renderCloseoutGateLine(gate), /set aside/);
+  assert.equal(existsSync(join(run.repo, ".afk", "fixer", "203", "proofs.json")), false, "a set-aside fix's proof would read as a regression next pass");
 });
 
 test("a fix pass that edits outside the tickets' paths and the finding's files is set aside with the paths named", async (t) => {

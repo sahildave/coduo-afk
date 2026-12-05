@@ -841,6 +841,9 @@ export const readProofLedger = (root, epicId) => {
   }
 };
 
+export const writeProofLedger = (root, epicId, entries) =>
+  atomicWrite(proofLedgerPath(root, normalizeId(epicId ?? null)), `${JSON.stringify(entries, null, 2)}\n`);
+
 export const SET_ASIDE_REF_PREFIX = "refs/afk/closeout-set-aside";
 
 const namedFiles = (item) => [
@@ -874,7 +877,7 @@ export const settleCloseoutFix = async ({
 }) => {
   const id = normalizeId(epicId ?? null);
   const head = headSha(root);
-  if (!report || !headBefore || !head || head === headBefore) return { ok: true, problems: [], proofs: [], unproven: [] };
+  if (!report || !headBefore || !head || head === headBefore) return { ok: true, problems: [], proofs: [], unproven: [], ledger: null };
 
   const scope = closeoutFixScope({ dag, items, report });
   const outside = changedSince(root, headBefore, head)
@@ -885,6 +888,7 @@ export const settleCloseoutFix = async ({
       problems: [`the fix pass edited ${outside.join(", ")}, outside the paths the epic's tickets allow (${scope.join(", ") || "none"}) and the files its findings name`],
       proofs: [],
       unproven: [],
+      ledger: null,
     };
   }
 
@@ -903,8 +907,7 @@ export const settleCloseoutFix = async ({
   const problems = red.map((proof) => (proof.earlier
     ? `a must-fix fixed in an earlier pass came back: \`${proof.command}\` (${proof.finding}) exited ${proof.exit ?? "non-zero"} at ${head.slice(0, 12)}`
     : `the proof of ${proof.finding}, \`${proof.command}\`, exited ${proof.exit ?? "non-zero"} at ${head.slice(0, 12)}`));
-  if (!red.length) atomicWrite(proofLedgerPath(root, id), `${JSON.stringify(toRun, null, 2)}\n`);
-  return { ok: !red.length, problems, proofs, unproven };
+  return { ok: !red.length, problems, proofs, unproven, ledger: toRun };
 };
 
 export const setAsideFixCommits = ({ root, epicId, headBefore, why }) => {

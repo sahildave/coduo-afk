@@ -548,6 +548,13 @@ export const renderStageHeader = (close = {}, report = null, fixReport = null) =
       "no commit to gate",
       "the fix pass changed nothing, so the branch tip is exactly what the lanes' own gates covered",
     ));
+  } else if (gate.setAside) {
+    rows.push(row(
+      "3. Fix gate",
+      "❌",
+      "**set aside**",
+      `fix commit \`${gate.setAside.sha.slice(0, 8)}\` kept on \`${gate.setAside.ref}\`, not on the branch — ${gate.setAside.why}`,
+    ));
   } else if (gate.status === "passed") {
     const over = gate.fixSha && gate.fixSha === gate.headBefore ? "the tip" : "the fix commit";
     rows.push(row(
@@ -2705,10 +2712,12 @@ export const runAuto = async ({
     const epicId = normalizeId(dag.epic?.id ?? null);
     let setAside = null;
     let unproven = [];
+    let ledger = null;
     try {
       if (fixReport && headSha(root) !== base) {
         const settled = await fixer.settleCloseoutFix({ root, config, dag, epicId, headBefore: base, items: fixReport.items, report: fixReport });
         unproven = settled.unproven;
+        ledger = settled.ledger;
         if (!settled.ok) setAside = fixer.setAsideFixCommits({ root, epicId, headBefore: base, why: settled.problems.join("; ") });
       }
     } catch (error) {
@@ -2728,6 +2737,7 @@ export const runAuto = async ({
         say(`AUTO: the red fix commit could not be set aside (${error.message}); the branch tip is red. Do not push it.`);
       }
     }
+    if (ledger && !setAside) fixer.writeProofLedger(root, epicId, ledger);
     if (setAside) {
       say(`AUTO: closeout fix ${setAside.sha.slice(0, 12)} set aside on ${setAside.ref} — ${setAside.why}. The branch stays at ${base.slice(0, 12)}; its findings are open again.`);
       gate = { ...gate, setAside };
