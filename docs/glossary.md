@@ -16,12 +16,13 @@ The Claude session that runs one epic: it validates the epic, starts the
 runner, checks in on it and closes the run out, following the `coduo-afk`
 skill. It sits outside the runner and makes none of the runner's decisions.
 
-A chief of staff starts each Orchestrator as a full interactive `claude` in a
-herdr pane (`scripts/orchestrator-herdr.mjs start`), with `--remote-control`
-so it also shows in the Claude Desktop sidebar. `start` refuses unless an
-`afk cos` run is open. `prompt` and `relay` refuse a session idle 55 minutes or
-more, or whose idle age cannot be read, and print the `restart --prompt-file <handoff>` line instead, with no
-override: past that age a message re-sends the whole transcript uncached. A
+A chief of staff starts each Orchestrator with `start_session` in the Code tab,
+after `afk preflight --epic=<n> --cos` passes in the epic's checkout. herdr no
+longer starts one: `scripts/orchestrator-herdr.mjs start` and `restart` refuse
+(2026-12-05). Its `read`, `relay`, `prompt` and `stop` remain for Orchestrators
+already running in herdr. `prompt` and `relay` refuse a session idle 55 minutes
+or more, or whose idle age cannot be read, with no override: past that age a
+message re-sends the whole transcript uncached. A
 solo `/coduo-afk` run needs no Orchestrator process of this kind.
 
 ### Naming convention and history

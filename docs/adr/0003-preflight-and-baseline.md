@@ -824,3 +824,13 @@ epic launched five times. These hold the preflight that runs them all.
 ### `scripts/preflight.test.mjs`: `git(repo, "checkout", "-qb", "feat/x");`
 
 The checkout sits on a feature branch: the baseline must read `main`, not it.
+
+### `scripts/scheduler.mjs`: `export const supabaseJourneyBlockers = ({ config, root }) => {`
+
+A repo with `supabase/config.toml` whose `*Checks` command runs `journeys`
+without `supabase start` in that same command is refused. 2026-12-05: Stories
+epic #14 launched with such a gate and failed integration twice, because the
+journeys called a local Supabase nobody started. It is a static read of the
+config, so `afk preflight` and the launch preflight `afk epic` runs both refuse
+before a branch exists. It fails closed: a gate that cannot pass costs a whole
+integration, and the fix is one line in the config.

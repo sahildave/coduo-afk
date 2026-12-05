@@ -325,17 +325,12 @@ The reap must precede the successful re-claim, not follow it.
 
 ### `scripts/orchestrator-herdr.mjs`: `import { execFile } from 'node:child_process';`
 
-Start, read, message, restart and stop an Orchestrator session in herdr (#208).
+Read, message and stop an Orchestrator session already running in herdr (#208).
 
-An Orchestrator is a full interactive `claude`, the same kind of process a
-herdr lane runs (runtime-herdr.mjs `laneAgentStartArgs`), not a sub-agent.
-Delta from the lane argv: no --dangerously-skip-permissions (the Orchestrator
-runs in auto mode with the profile below, like a Desktop session), no
---strict-mcp-config/--no-chrome (it keeps the operator's session tools), and
---name plus --remote-control so it shows in the Claude Desktop sidebar.
+Starting one here was retired on 2026-12-05: a herdr Orchestrator could not
+take the chief of staff's relays, so plan-review questions sat unanswered for
+hours. `start` and `restart` now refuse and point to `start_session`.
 
-  node scripts/orchestrator-herdr.mjs start   <name> --cwd <checkout> --prompt-file <launch-line.md> [--model opus]
-  node scripts/orchestrator-herdr.mjs restart <name> --cwd <checkout> --prompt-file <launch-line.md> [--model opus]
   node scripts/orchestrator-herdr.mjs read    <name> [--lines 80]
   node scripts/orchestrator-herdr.mjs prompt  <name> <text>
   node scripts/orchestrator-herdr.mjs relay   <name> --said <verbatim> --at <HH:MM TZ> --session <title>
@@ -348,23 +343,10 @@ through `relay`, in one of two fixed shapes, logged before it is sent: a
 verbatim quote with its session and time, or a decision the chief of staff
 made itself, labelled as not the owner's. `prompt` stays for scheduling.
 
-### `scripts/orchestrator-herdr.mjs`: `export const ORCHESTRATOR_SETTINGS = {`
+### `scripts/orchestrator-herdr.mjs`: `export const RETIRED_START = [`
 
-The Orchestrator profile: what it needs without a person approving each call.
-It runs the afk runner and starts its own herdr lanes. Auto mode's classifier
-still rules on everything else.
-
-### `scripts/orchestrator-herdr.mjs`: `export const orchestratorProfile = (owner) => {`
-
-The owner's own additions to the profile: extra allow rules and an `autoMode`
-block (the classifier reads `autoMode` from a --settings file, not from
-project settings). Only the owner writes owner-settings.json; this script
-only reads it, so no agent widens its own permissions through a start.
-
-### `scripts/orchestrator-herdr.mjs`: `const settingsFile = (name) => {`
-
-One file per Orchestrator: a new start must never rewrite the profile a
-running Orchestrator was started with.
+The refusal `start` and `restart` print. It fails closed: no herdr call is
+made, even under an open `afk cos` run.
 
 ### `scripts/orchestrator-herdr.mjs`: `export const formatRelay = ({ said, decided, at, session }) => {`
 
@@ -400,30 +382,10 @@ to prevent and an unknown age may be one.
 
 Only a real not-found means "no agent"; herdr being down must not read as stopped.
 
-### `scripts/orchestrator-herdr.mjs`: `if (/agent_name_taken/.test(err.message) || wait > 16_000) {`
-
-A workspace's shell needs a moment before agent start accepts it.
-
-### `scripts/orchestrator-herdr.mjs`: `try {`
-
-`agent start` returns when the process exists, not when claude reads input.
-The launch line carries the authorizations, so a failed wait or prompt is fatal
-and the workspace is closed rather than left holding the name.
-
-### `scripts/orchestrator-herdr.mjs`: `const startOpts = () => {`
-
-Reads the launch line up front, so a bad path fails before restart stops anything.
-
-### `scripts/orchestrator-herdr.mjs`: `const run = openRun();`
-
-The start gate (#227): an Orchestrator starts only under an open chief
-of staff run, so the run's store and check-in exist before it does. A
-solo `afk epic` never comes through here.
-
 ### `scripts/orchestrator-herdr.test.mjs`: `import test from "node:test";`
 
-scripts/orchestrator-herdr.test.mjs — the argv that starts an Orchestrator in
-a herdr pane (#208). Nothing here talks to herdr or a model.
+scripts/orchestrator-herdr.test.mjs — read, relay, prompt and stop against a
+fake herdr, and the retired start (#208). Nothing here talks to herdr or a model.
 
 ### `scripts/orchestrator-herdr.test.mjs`: `assert.throws(`
 
