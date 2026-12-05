@@ -2,7 +2,7 @@
   "_generated": "by `afk stack manifest --write` — do not hand-edit",
   "plugins": {
     "pstack": {
-      "source": "install cache (0.1.2)",
+      "source": "install cache (0.1.5)",
       "skills": [
         "blast-radius",
         "principle-make-operations-idempotent",
@@ -13,7 +13,7 @@
       ]
     },
     "react-doctor": {
-      "source": "install cache (d741d58e7831)",
+      "source": "install cache (04648c5fbb38)",
       "skills": [
         "improve-react",
         "improve-threejs",
@@ -21,7 +21,7 @@
       ]
     },
     "superwall": {
-      "source": "install cache (0.1.0)",
+      "source": "install cache (0.3.1)",
       "skills": [
         "superwall",
         "superwall-dashboard",
@@ -34,7 +34,7 @@
       ]
     },
     "vercel": {
-      "source": "install cache (0.50.0)",
+      "source": "install cache (0.56.0)",
       "skills": [
         "_conventions",
         "access-protected-vercel-deployment",
@@ -42,39 +42,42 @@
         "ai-sdk",
         "auth",
         "bootstrap",
+        "botid",
         "build-agents",
         "cdn-caching",
         "chat-sdk",
+        "client-side-security",
         "create-a-backend",
         "custom-metrics",
+        "daemons",
         "deploy",
         "deployments-cicd",
+        "domains",
         "env",
         "env-vars",
         "eve",
         "flags-sdk",
+        "is-agentic",
         "knowledge-update",
         "marketplace",
         "microfrontends",
-        "next-cache-components",
-        "next-forge",
-        "next-upgrade",
-        "nextjs",
+        "offload-to-sandbox",
         "queues",
         "react-best-practices",
         "routing-middleware",
         "runtime-cache",
-        "shadcn",
         "status",
-        "turbopack",
         "vercel-agent",
         "vercel-cli",
         "vercel-connect",
         "vercel-firewall",
+        "vercel-flags",
         "vercel-functions",
         "vercel-sandbox",
+        "vercel-schedules",
         "vercel-services",
         "vercel-storage",
+        "vercel-tracing",
         "verification",
         "workflow"
       ]

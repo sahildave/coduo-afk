@@ -33,10 +33,22 @@ test("a reset past the wait budget is exhausted; one inside it is not", () => {
   assert.equal(quotaExhaustedUntil({}, 0, 12 * H, now), null);
 });
 
+const MACHINE_ZONES = ["UTC", "America/Los_Angeles", "Asia/Kuala_Lumpur", "Asia/Tokyo", "Pacific/Kiritimati"];
+
+const inMachineZone = (zone, fn) => {
+  const saved = process.env.TZ;
+  process.env.TZ = zone;
+  try { fn(); } finally {
+    if (saved === undefined) delete process.env.TZ; else process.env.TZ = saved;
+  }
+};
+
 test("a reset that has just passed is today's, not tomorrow's or next year's", () => {
   const t = Date.UTC(2026, 10, 16, 17, 4, 20);
-  assert.equal(parseResetTime("resets 5:04pm (UTC)", t) * 1000, Date.UTC(2026, 10, 16, 17, 4));
-  assert.equal(new Date(parseResetTime("try again at Nov 16th (UTC)", t) * 1000).getUTCFullYear(), 2026);
+  for (const zone of MACHINE_ZONES) inMachineZone(zone, () => {
+    assert.equal(parseResetTime("resets 5:04pm (UTC)", t) * 1000, Date.UTC(2026, 10, 16, 17, 4), `machine in ${zone}`);
+    assert.equal(new Date(parseResetTime("try again at Nov 16th (UTC)", t) * 1000).getUTCFullYear(), 2026, `machine in ${zone}`);
+  });
 });
 
 test("three-segment zones, DST days, a later match and 13pm", () => {
