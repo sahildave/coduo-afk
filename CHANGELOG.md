@@ -2,6 +2,17 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **Chief-of-staff launch checks refuse the 2026-12-05 failures.** herdr no
+  longer starts an Orchestrator: `orchestrator-herdr.mjs start` and `restart`
+  exit 1 and point to `start_session`, because a herdr Orchestrator could not
+  take the chief of staff's relays. `read`, `relay`, `prompt` and `stop` stay.
+  `afk preflight --cos` now refuses an epic checkout whose
+  `.claude/settings.local.json` is missing or has no `permissions.allow` line for
+  `afk epic`, `afk merge` or `afk cos ask`, and prints the lines to add. Every
+  preflight, including the one `afk epic` runs, refuses a repo with
+  `supabase/config.toml` whose `*Checks` command runs `journeys` without
+  `supabase start`. Config change only for repos that fail these checks.
+
 - **A baseline that hits `baselineTimeoutMs` says so (2026-11-30).** It used to
   print "baseline check failed before scheduling" and a tail that ended on
   whatever the killed command printed last; it now prints `baseline check timed

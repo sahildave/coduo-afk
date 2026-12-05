@@ -1,29 +1,13 @@
 #!/usr/bin/env node
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { flagLines, openRun } from './cos/store.mjs';
 import { isMainModule } from './lib.mjs';
 
 const exec = promisify(execFile);
-
-export const ORCHESTRATOR_SETTINGS = {
-  permissions: {
-    allow: [
-      'Bash(afk:*)', 'Bash(node:*)', 'Bash(herdr:*)',
-      'Bash(git:*)', 'Bash(gh:*)', 'Bash(until:*)', 'Bash(tail:*)',
-    ],
-  },
-};
-
-export const orchestratorStartArgs = ({ name, pane, model, settingsPath }) => [
-  'agent', 'start', name, '--kind', 'claude', '--pane', pane, '--timeout', 60_000,
-  '--', '--model', model, '--permission-mode', 'auto',
-  '--settings', settingsPath, '--name', name, '--remote-control', name,
-];
 
 const herdr = async (...args) => {
   try {
@@ -34,27 +18,14 @@ const herdr = async (...args) => {
   }
 };
 
-export const orchestratorProfile = (owner) => {
-  if (!owner) return ORCHESTRATOR_SETTINGS;
-  const profile = {
-    ...ORCHESTRATOR_SETTINGS,
-    permissions: { ...ORCHESTRATOR_SETTINGS.permissions, allow: [...ORCHESTRATOR_SETTINGS.permissions.allow, ...(owner.permissions?.allow ?? [])] },
-  };
-  if (owner.autoMode) profile.autoMode = owner.autoMode;
-  return profile;
-};
-
 const orchestratorsDir = () => join(homedir(), '.afk-claude', 'orchestrators');
 const profilePath = (name) => join(orchestratorsDir(), `${name}.settings.json`);
 
-const settingsFile = (name) => {
-  mkdirSync(orchestratorsDir(), { recursive: true });
-  const ownerPath = join(orchestratorsDir(), 'owner-settings.json');
-  const owner = existsSync(ownerPath) ? JSON.parse(readFileSync(ownerPath, 'utf8')) : null;
-  const path = profilePath(name);
-  writeFileSync(path, JSON.stringify(orchestratorProfile(owner), null, 2));
-  return path;
-};
+export const RETIRED_START = [
+  'refused: herdr no longer starts Orchestrators (retired 2026-12-05: a herdr Orchestrator could not take the chief of staff\'s relays, so plan-review questions sat unanswered).',
+  'Start it from the chief of staff session with `start_session` (Code tab), as coduo-chief-of-staff orchestrators.md says, after `afk preflight --epic=<n> --cos` passes in its checkout.',
+  'read, relay, prompt and stop still work for Orchestrators already running in herdr.',
+].join('\n');
 
 export const formatRelay = ({ said, decided, at, session }) => {
   if ((said == null) === (decided == null)) throw new Error('relay: give exactly one of --said <verbatim> or --decided <text>');
@@ -90,8 +61,7 @@ const coldRefusal = async (name) => {
     age == null
       ? `refused: ${name}'s idle age unknown (${agent ? 'no transcript found for its session' : 'not in herdr agent list'}); the guard cannot rule out a cold re-send. Nothing was sent.`
       : `refused: ${name} has been idle ${age} min (cold at ${COLD_AFTER_MIN}); a message now re-sends its whole transcript uncached. Nothing was sent.`,
-    'Restart it from its handoff instead:',
-    `  node ${script} restart ${name} --cwd <checkout> --prompt-file <handoff>`,
+    `Stop it (node ${script} stop ${name}) and start a fresh Orchestrator from its handoff with \`start_session\`.`,
   ].join('\n');
 };
 
@@ -119,53 +89,11 @@ const stop = async (name) => {
   return ws;
 };
 
-const start = async (name, { cwd, prompt, model = 'opus' }) => {
-  const ws = await herdr('workspace', 'create', '--cwd', resolve(cwd), '--label', name, '--no-focus');
-  const pane = ws.result.root_pane.pane_id;
-  const args = orchestratorStartArgs({ name, pane, model, settingsPath: settingsFile(name) });
-  for (let wait = 1_000; ; wait *= 2) {
-    try { await herdr(...args); break; } catch (err) {
-      if (/agent_name_taken/.test(err.message) || wait > 16_000) {
-        await herdr('workspace', 'close', ws.result.workspace.workspace_id).catch(() => {});
-        throw err;
-      }
-      await new Promise((r) => setTimeout(r, wait));
-    }
-  }
-  try {
-    await herdr('agent', 'wait', name, '--until', 'idle', '--timeout', 90_000);
-    await herdr('agent', 'prompt', name, prompt);
-  } catch (err) {
-    await herdr('workspace', 'close', ws.result.workspace.workspace_id).catch(() => {});
-    throw err;
-  }
-  return { workspace: ws.result.workspace.workspace_id, pane };
-};
-
 const main = async ([cmd, name, ...rest]) => {
   const opt = (flag) => { const i = rest.indexOf(flag); return i === -1 ? undefined : rest[i + 1]; };
-  if (!name) throw new Error('usage: orchestrator-herdr.mjs start|restart|read|prompt|relay|stop <name> ...');
-  const startOpts = () => {
-    if (!opt('--prompt-file')) throw new Error(`usage: orchestrator-herdr.mjs ${cmd} <name> --prompt-file <launch-line.md> [--cwd <checkout>] [--model opus]`);
-    return { cwd: opt('--cwd') ?? process.cwd(), prompt: readFileSync(opt('--prompt-file'), 'utf8').trim(), model: opt('--model') };
-  };
+  if (cmd === 'start' || cmd === 'restart') { console.log(RETIRED_START); process.exitCode = 1; return; }
+  if (!name) throw new Error('usage: orchestrator-herdr.mjs read|prompt|relay|stop <name> ...');
   switch (cmd) {
-    case 'start': {
-      const run = openRun();
-      if (run?.flagged.length) console.log(flagLines(run.flagged).join('\n'));
-      if (!run) {
-        console.log('refused: no afk cos run is open. Run `afk cos start --mode=day|night <epic>...` first; a solo `afk epic` needs no Orchestrator.');
-        process.exitCode = 1;
-        return;
-      }
-      return console.log(JSON.stringify(await start(name, startOpts())));
-    }
-    case 'restart': {
-      const opts = startOpts();
-      const closed = await stop(name);
-      console.log(closed ? `closed workspace ${closed}` : `no agent named ${name}`);
-      return console.log(JSON.stringify(await start(name, opts)));
-    }
     case 'read': {
       const out = await herdr('agent', 'read', name, '--source', 'recent-unwrapped', '--lines', opt('--lines') ?? 80, '--format', 'ansi');
       console.log(await statusLine(name));

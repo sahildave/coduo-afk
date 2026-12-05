@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { lifecycleOf, ownScope, ownsOverlap, shellQuote } from './lib.mjs';
 import { USES_INFISICAL_RUN } from './infisical.mjs';
 import { releaseLane } from './lane-admission.mjs';
@@ -43,6 +45,7 @@ export const preflightBlockers = ({
     if (!env?.[name]) blockers.push(`missing env ${name}`);
   const configErrors = preflightConfigErrors(config);
   if (configErrors.length) return [...blockers, ...configErrors];
+  if (root) blockers.push(...supabaseJourneyBlockers({ config, root }));
   const block = config.preflight ?? {};
   if (runCommand) {
     for (const [label, command] of Object.entries(block.probes ?? {})) {
@@ -71,6 +74,16 @@ export const preflightBlockers = ({
     else if (!result.ok) blockers.push(`${MAC_AUTOMATION_LINE}${tailOf(result)}`);
   }
   return blockers;
+};
+
+const JOURNEYS_RE = /\bjourneys\b/;
+const SUPABASE_START_RE = /\bsupabase\s+start\b/;
+
+export const supabaseJourneyBlockers = ({ config, root }) => {
+  if (!existsSync(join(root, 'supabase', 'config.toml'))) return [];
+  return gateCommands(config)
+    .filter((command) => JOURNEYS_RE.test(command) && !SUPABASE_START_RE.test(command))
+    .map((command) => `the repo has supabase/config.toml but this journeys gate never starts local Supabase, so every journey fails at integration: \`${command}\`. Start it in the same command (\`bunx supabase start || exit 1\` before the journeys run, \`bunx supabase stop --no-backup\` after), as coduo-expo-factory's config does, then rerun.`);
 };
 
 export const GH_AUTH_LINE = 'gh is not logged in: run `gh auth login`, then rerun.';

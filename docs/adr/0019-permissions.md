@@ -1823,3 +1823,19 @@ Only the two roles that need to edit files get bypass mode. A role that
 sets this explicitly to false never receives
 `--dangerously-skip-permissions`; implementer and integrator set nothing
 and so keep the invocation Lane F verified byte-identical.
+
+### `scripts/cos/permissions.mjs`: `export const CHECKOUT_VERBS = ["afk epic", "afk merge", "afk cos ask"];`
+
+The verbs an Orchestrator runs from its epic checkout. A Code-tab session reads
+that checkout's `.claude/settings.local.json` once, at start, so a file added
+later does not help it. 2026-12-05: an Orchestrator started before the file
+existed had `afk epic --accept` and its plan-review edits refused.
+`afk preflight --cos` checks the file before the chief of staff starts one. It
+fails closed: a missing or unreadable file is a refusal, because a refused
+`afk epic --accept` at 3 a.m. waits for the owner until morning.
+
+### `scripts/cos/permissions.mjs`: `const covers = (entry, verb) => {`
+
+`Bash(afk:*)`, `Bash(afk *)` and `Bash(afk cos *)` cover `afk cos ask`; a bare
+`Bash` covers everything. `Bash(afkx:*)` does not cover `afk`: the prefix must
+end on a word boundary.
