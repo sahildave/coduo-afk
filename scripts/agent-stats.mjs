@@ -160,8 +160,10 @@ const resetFromMatch = (m, now) => {
     if (mon) {
       const mo = MONTHS.indexOf(mon.toLowerCase());
       if (mo < 0) return null;
-      ms = at(year ? Number(year) : today.year, mo, Number(day));
-      if (!year && ms < now - (hr === undefined ? DAY_MS : JUST_PASSED_MS)) ms = at(today.year + 1, mo, Number(day));
+      const passedBy = now - (hr === undefined ? DAY_MS : JUST_PASSED_MS);
+      const years = year ? [Number(year)] : [today.year - 1, today.year, today.year + 1];
+      const candidates = years.map((y) => at(y, mo, Number(day)));
+      ms = year ? candidates[0] : candidates.find((c) => c >= passedBy) ?? candidates.at(-1);
     } else {
       ms = at(today.year, today.month, today.day);
       if (ms < now - JUST_PASSED_MS) ms += DAY_MS;

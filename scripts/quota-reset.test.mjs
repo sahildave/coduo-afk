@@ -51,6 +51,14 @@ test("a reset that has just passed is today's, not tomorrow's or next year's", (
   });
 });
 
+test("a reset that passed just before the zone's new year stays in the old year", () => {
+  const t = Date.UTC(2026, 11, 31, 15, 30);
+  for (const zone of MACHINE_ZONES) inMachineZone(zone, () => {
+    assert.equal(parseResetTime("try again at Dec 31st 11pm (Asia/Tokyo)", t) * 1000, Date.UTC(2026, 11, 31, 14, 0), `machine in ${zone}`);
+    assert.equal(parseResetTime("try again at Jan 1st 2am (Asia/Tokyo)", t) * 1000, Date.UTC(2026, 11, 31, 17, 0), `machine in ${zone}`);
+  });
+});
+
 test("three-segment zones, DST days, a later match and 13pm", () => {
   assert.equal(parseResetTime("resets 6:30am (America/Argentina/Buenos_Aires)", now) * 1000, Date.UTC(2026, 10, 16, 9, 30));
   assert.equal(parseResetTime("try again at Mar 14th, 2027 3:30 AM (America/New_York)", now) * 1000, Date.UTC(2027, 2, 14, 7, 30));

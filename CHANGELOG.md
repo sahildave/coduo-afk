@@ -2,6 +2,12 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **The implementer no longer offers `vercel:nextjs` or `vercel:shadcn` (2026-12-05).**
+  The vercel plugin dropped both skills in 0.56.0 and now points agents at
+  Next.js's own docs and skills. `plugin-roles.yaml` offers the implementer
+  `vercel:vercel-functions` only, and `plugin-skills.json` is regenerated from
+  0.56.0. No config change.
+
 - **The closeout fix pass can no longer leave a red, out-of-scope or regressing commit on the branch (2026-12-05).**
   KL #10 pushed a fix commit whose gate was red, and an earlier pass edited a
   product rule no ticket allowed. The runner now sets the fix pass's commit
