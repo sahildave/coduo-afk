@@ -7,8 +7,10 @@
   product rule no ticket allowed. The runner now sets the fix pass's commit
   aside on `refs/afk/closeout-set-aside/<epic>` and moves the branch back to the
   tip before the pass when any of these holds: the commit touches a file outside
-  the epic's tasks' `allowedPaths` and the files its findings name (a rule
-  lesson's own file and fixture count as named); a proof exits non-zero; or the
+  the paths the epic's child issues list under an `Allowed paths` heading (an
+  issue with no such heading allows every path) and the files its findings
+  name (a rule lesson's own file and fixture, and the doc a standard lesson's
+  line was added to, count as named); a proof exits non-zero; or the
   fix gate fails. Every finding the pass claimed is then open again, so
   `afk merge` still blocks on it. The fixer's report gains `fixed[].proof`, the
   command that failed before the fix and passes now; the runner re-runs it, and

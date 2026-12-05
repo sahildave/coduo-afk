@@ -22,6 +22,7 @@ import {
   runCloseoutGate,
 } from "./fixer.mjs";
 import { runAuto } from "./auto.mjs";
+import { epicToDag } from "./epic.mjs";
 import { measurePath } from "./measure.mjs";
 import { renderCloseoutGateLine, renderDigest } from "./wave-driver.mjs";
 import { cliWaveRun } from "./wave.mjs";
@@ -284,7 +285,7 @@ const verifierReport = (over = {}) => ({
   ...over,
 });
 
-const closedEpic = async ({ mustFix, commit, before = null, fixAgent = null, config = {}, baselineCheck = null, allowedPaths = ["**"] }) => {
+const closedEpic = async ({ mustFix, commit, before = null, fixAgent = null, config = {}, baselineCheck = null, allowedPaths = ["**"], ticket = {} }) => {
   const repo = realpathSync(mkdtempSync(join(tmpdir(), "afk-gate-close-")));
   const marker = join(repo, "..", `${repo.split("/").pop()}-gates.txt`);
   const git = (...args) => spawnSync("git", args, { cwd: repo, encoding: "utf8" });
@@ -320,7 +321,7 @@ const closedEpic = async ({ mustFix, commit, before = null, fixAgent = null, con
   const dag = {
     epic: { id: "203", title: "Stripe subscriptions" },
     branch: "feat/203-stripe",
-    tasks: [{ id: "204", title: "task 204", dependsOn: [], checks: ["true"], allowedPaths }],
+    tasks: [{ id: "204", title: "task 204", dependsOn: [], checks: ["true"], allowedPaths, ...ticket }],
   };
 
   before?.({ repo, git });
@@ -797,6 +798,25 @@ test("a fix pass that edits outside the tickets' paths and the finding's files i
   assert.ok(setAsideRef(run.repo));
   assert.match(run.state.epicClose.fixGate.setAside.why, /edited core\/rules\.ts, outside the paths the epic's tickets allow \(src\/\*\*/);
   assert.equal(fixerReport(run.repo).fixed.length, 0);
+});
+
+test("KL #10: a GitHub ticket's Allowed paths section scopes the fix pass, so an edit to core/rules/ no ticket allows is set aside", async (t) => {
+  const [ticket] = epicToDag(
+    { tasks: { 204: {} } },
+    [{ number: 204, title: "Deal pricing", body: "## What\nKeep the price on a deal.\n\n## Allowed paths\n- `src/deal/`\n- `tests/deal.test.ts`\n" }],
+    { defaultChecks: ["true"] },
+    { number: 203 },
+  ).tasks;
+  const run = await closedEpic({
+    mustFix: ["src/deal/price.ts:3 drops the price"],
+    ticket,
+    fixAgent: fixingAgent({ files: { "src/deal/price.ts": "price\n", "core/rules/price.md": "always keep the price\n" } }),
+  });
+  t.after(run.cleanup);
+
+  assert.equal(inTip(run.repo, "core/rules/price.md"), false);
+  assert.ok(setAsideRef(run.repo));
+  assert.match(run.state.epicClose.fixGate.setAside.why, /edited core\/rules\/price\.md, outside the paths the epic's tickets allow \(src\/deal, src\/deal\/\*\*/);
 });
 
 test("a fix pass inside the allowed paths, with a passing proof, keeps its commit and records the proof", async (t) => {

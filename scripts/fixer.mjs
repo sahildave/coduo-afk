@@ -854,7 +854,7 @@ const namedFiles = (item) => [
 const lessonFiles = (entry) => (entry.lesson?.class === "rule" ? [entry.lesson.file, entry.lesson.redOn] : []).filter(Boolean);
 
 export const closeoutFixScope = ({ dag, items = [], report = null }) => [...new Set([
-  ...(dag?.tasks ?? []).flatMap((task) => task.allowedPaths ?? []),
+  ...(dag?.tasks ?? []).flatMap((task) => task.ticketPaths ?? task.allowedPaths ?? []),
   ...items.flatMap(namedFiles),
   ...(report?.fixed ?? []).flatMap(lessonFiles),
 ])];
