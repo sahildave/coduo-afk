@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
-import { atomicWrite, baselineCommands, buildAgentCommand, CHECK_TIMEOUT_EXIT_CODE, withTimeBudget, checkFailed, details, ensureDir, headSha, isStatusFlushPath, lifecycleOf, normalizeId, onlyStatusFlushSince, runAsync } from "./lib.mjs";
+import { atomicWrite, baselineCommands, isBookkeeping, pathAllowed, run, shellQuote, buildAgentCommand, CHECK_TIMEOUT_EXIT_CODE, withTimeBudget, checkFailed, details, ensureDir, headSha, isStatusFlushPath, lifecycleOf, normalizeId, onlyStatusFlushSince, runAsync } from "./lib.mjs";
 import { reportText } from "./agent-stats.mjs";
 import { modelCheck } from "./model-check.mjs";
 import { recordGate } from "./measure.mjs";
@@ -16,6 +16,7 @@ export const FIXER_JSON_SCHEMA = `{
   "summary": "one paragraph, what you changed and what you left",
   "fixed": [{ "id": "F1", "detail": "what you changed and why it resolves it",
               "files": ["path/one.ts"],
+              "proof": "the command that failed before this fix and exits 0 now",
               "duplicateOf": "F0 — optional, only if this IS another item restated",
               "lesson": { "class": "rule", "id": "<rule id>", "file": "<rule file>", "redOn": "<fixture path>" }
                      | { "class": "standard", "line": "<the line appended to the coding-standards doc>" }
@@ -366,6 +367,7 @@ export const normalizeFixerReport = (value, items = []) => {
         ...(item.aliases?.length ? { aliases: item.aliases } : {}),
         detail: pickString(hit.detail),
         files: (Array.isArray(hit.files) ? hit.files : []).map((f) => pickString(f)).filter(Boolean),
+        ...(pickString(hit.proof) ? { proof: pickString(hit.proof) } : {}),
         ...(pickString(hit.duplicateOf) ? { duplicateOf: pickString(hit.duplicateOf) } : {}),
         ...(coerceLesson(hit.lesson) ? { lesson: coerceLesson(hit.lesson) } : {}),
       });
@@ -828,6 +830,109 @@ export const runCloseoutGate = async ({
   return record;
 };
 
+export const proofLedgerPath = (root, epicId) => resolve(fixerDir(root, epicId), "proofs.json");
+
+export const readProofLedger = (root, epicId) => {
+  try {
+    const entries = JSON.parse(readFileSync(proofLedgerPath(root, epicId), "utf8"));
+    return Array.isArray(entries) ? entries : [];
+  } catch {
+    return [];
+  }
+};
+
+export const SET_ASIDE_REF_PREFIX = "refs/afk/closeout-set-aside";
+
+const namedFiles = (item) => [
+  item.file,
+  ...`${item.title ?? ""} ${item.detail ?? ""} ${item.howToShowItFails ?? ""}`.match(FILE_REF) ?? [],
+].map((ref) => pickString(ref)?.replace(/:\d+$/, "")).filter(Boolean);
+
+const lessonFiles = (entry) => (entry.lesson?.class === "rule" ? [entry.lesson.file, entry.lesson.redOn] : []).filter(Boolean);
+
+export const closeoutFixScope = ({ dag, items = [], report = null }) => [...new Set([
+  ...(dag?.tasks ?? []).flatMap((task) => task.allowedPaths ?? []),
+  ...items.flatMap(namedFiles),
+  ...(report?.fixed ?? []).flatMap(lessonFiles),
+])];
+
+const changedSince = (root, from, to) => {
+  const diff = run(`git diff --no-renames --name-only ${shellQuote(from)} ${shellQuote(to)}`, { cwd: root });
+  if (diff.status !== 0) throw new Error(`git diff ${from}..${to} failed: ${String(diff.stderr ?? "").trim()}`);
+  return String(diff.stdout).split("\n").map((line) => line.trim()).filter(Boolean);
+};
+
+export const settleCloseoutFix = async ({
+  root,
+  config = {},
+  dag,
+  epicId,
+  headBefore,
+  items = [],
+  report,
+  runProof = (command) => runAsync(command, { cwd: root, timeout: config.baselineTimeoutMs ?? 0 }),
+}) => {
+  const id = normalizeId(epicId ?? null);
+  const head = headSha(root);
+  if (!report || !headBefore || !head || head === headBefore) return { ok: true, problems: [], proofs: [], unproven: [] };
+
+  const scope = closeoutFixScope({ dag, items, report });
+  const outside = changedSince(root, headBefore, head)
+    .filter((file) => !isBookkeeping(file, config) && !pathAllowed(file, scope));
+  if (outside.length) {
+    return {
+      ok: false,
+      problems: [`the fix pass edited ${outside.join(", ")}, outside the paths the epic's tickets allow (${scope.join(", ") || "none"}) and the files its findings name`],
+      proofs: [],
+      unproven: [],
+    };
+  }
+
+  const earlier = readProofLedger(root, id);
+  const unproven = report.fixed.filter((entry) => !entry.proof && !entry.duplicateOf).map((entry) => entry.id);
+  const fresh = report.fixed.filter((entry) => entry.proof)
+    .map((entry) => ({ finding: entry.title, command: entry.proof, fixedAt: head }));
+  const toRun = [...earlier, ...fresh]
+    .filter((entry, index, all) => all.findIndex((other) => other.finding === entry.finding && other.command === entry.command) === index);
+  const proofs = [];
+  for (const entry of toRun) {
+    const result = await runProof(entry.command);
+    proofs.push({ ...entry, exit: result?.status ?? null, earlier: earlier.includes(entry) });
+  }
+  const red = proofs.filter((proof) => proof.exit !== 0);
+  const problems = red.map((proof) => (proof.earlier
+    ? `a must-fix fixed in an earlier pass came back: \`${proof.command}\` (${proof.finding}) exited ${proof.exit ?? "non-zero"} at ${head.slice(0, 12)}`
+    : `the proof of ${proof.finding}, \`${proof.command}\`, exited ${proof.exit ?? "non-zero"} at ${head.slice(0, 12)}`));
+  if (!red.length) atomicWrite(proofLedgerPath(root, id), `${JSON.stringify(toRun, null, 2)}\n`);
+  return { ok: !red.length, problems, proofs, unproven };
+};
+
+export const setAsideFixCommits = ({ root, epicId, headBefore, why }) => {
+  const sha = headSha(root);
+  const ref = `${SET_ASIDE_REF_PREFIX}/${normalizeId(epicId ?? null) ?? "epic"}`;
+  const saved = run(`git update-ref ${shellQuote(ref)} ${shellQuote(sha)}`, { cwd: root });
+  if (saved.status !== 0) throw new Error(`could not keep ${sha} on ${ref}: ${String(saved.stderr ?? "").trim()}`);
+  const reset = run(`git reset -q --keep ${shellQuote(headBefore)}`, { cwd: root });
+  if (reset.status !== 0) throw new Error(`could not move the branch back to ${headBefore}: ${String(reset.stderr ?? "").trim()}`);
+  return { sha, ref, tip: headBefore, why };
+};
+
+export const reopenSetAsideReport = (report, setAside, { unproven = [] } = {}) => {
+  if (!report) return report;
+  const reason = (entry) => (setAside
+    ? `set aside: ${setAside.why}; the commit is kept on ${setAside.ref}, not on the branch`
+    : unproven.includes(entry.id) ? "claimed fixed with no proof command, so the runner could not re-run it" : null);
+  const reopened = report.fixed.filter((entry) => reason(entry));
+  if (!reopened.length) return report;
+  const deferred = reopened.map((entry) => ({ id: entry.id, title: entry.title, reason: reason(entry), kind: "needs_human" }));
+  return {
+    ...report,
+    fixed: report.fixed.filter((entry) => !reopened.includes(entry)),
+    deferred: [...report.deferred, ...deferred],
+    ...(setAside ? { setAside, problems: [...(report.problems ?? []), `set aside: ${setAside.why}`] } : {}),
+  };
+};
+
 export const fixerAgent = (role, config) => ({
   ...roleAgent(role, config),
   bypassPermissions: role.permissions.bypassPermissions ?? true,
@@ -908,6 +1013,7 @@ export const runFixer = async ({
       branch: branch ?? dag.branch ?? null,
       baseBranch,
       findingsBlock: renderFixerItems(items),
+      scope: closeoutFixScope({ dag, items }).join("\n") || "(none)",
       checks: (config?.defaultChecks ?? []).join("\n") || "(this project declares no default checks)",
       schema: FIXER_JSON_SCHEMA,
     }),

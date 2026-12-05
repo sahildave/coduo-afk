@@ -284,7 +284,7 @@ const verifierReport = (over = {}) => ({
   ...over,
 });
 
-const closedEpic = async ({ mustFix, commit, before = null, fixAgent = null, config = {}, baselineCheck = null }) => {
+const closedEpic = async ({ mustFix, commit, before = null, fixAgent = null, config = {}, baselineCheck = null, allowedPaths = ["**"] }) => {
   const repo = realpathSync(mkdtempSync(join(tmpdir(), "afk-gate-close-")));
   const marker = join(repo, "..", `${repo.split("/").pop()}-gates.txt`);
   const git = (...args) => spawnSync("git", args, { cwd: repo, encoding: "utf8" });
@@ -320,7 +320,7 @@ const closedEpic = async ({ mustFix, commit, before = null, fixAgent = null, con
   const dag = {
     epic: { id: "203", title: "Stripe subscriptions" },
     branch: "feat/203-stripe",
-    tasks: [{ id: "204", title: "task 204", dependsOn: [], checks: ["true"], allowedPaths: ["**"] }],
+    tasks: [{ id: "204", title: "task 204", dependsOn: [], checks: ["true"], allowedPaths }],
   };
 
   before?.({ repo, git });
@@ -742,4 +742,106 @@ test("force runs the chain over a tip no fix commit moved, and a second call reu
   const again = await runCloseoutGate(args);
   assert.deepEqual(again, gate);
   assert.equal(runs, 1);
+});
+
+const fixingAgent = ({ files, proof = "true" }) => async ({ root, streamPath }) => {
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(join(root, path, ".."), { recursive: true });
+    writeFileSync(join(root, path), text);
+  }
+  gitIn(root, "add", "-A");
+  gitIn(root, "commit", "-qm", "fix: closeout findings for #203");
+  writeFileSync(streamPath, "```json\n" + JSON.stringify({
+    summary: "repaired",
+    fixed: [{ id: "F1", detail: "repaired", files: Object.keys(files), ...(proof ? { proof } : {}), lesson: { class: "none", reason: "one-off" } }],
+    deferred: [],
+  }) + "\n```\n");
+  return { status: 0 };
+};
+
+const setAsideRef = (repo) => spawnSync("git", ["rev-parse", "--verify", "-q", "refs/afk/closeout-set-aside/203"], { cwd: repo, encoding: "utf8" }).stdout.trim();
+const inTip = (repo, path) => spawnSync("git", ["cat-file", "-e", `HEAD:${path}`], { cwd: repo }).status === 0;
+const fixerReport = (repo) => JSON.parse(readFileSync(join(repo, ".afk", "fixer", "203", "report.json"), "utf8"));
+
+test("a fix commit whose gate goes red is set aside, the branch keeps its last green tip, and the must-fix is open again", async (t) => {
+  const run = await closedEpic({
+    mustFix: ["repair.txt is missing"],
+    baselineCheck: (marker) => `git rev-parse HEAD >> '${marker}'; test ! -f repair.txt`,
+    fixAgent: fixingAgent({ files: { "repair.txt": "repaired\n" } }),
+  });
+  t.after(run.cleanup);
+
+  assert.equal(inTip(run.repo, "repair.txt"), false, "the red fix commit is still on the branch");
+  const ref = setAsideRef(run.repo);
+  assert.ok(ref, "the red commit was dropped instead of kept on a side ref");
+  assert.equal(spawnSync("git", ["cat-file", "-e", `${ref}:repair.txt`], { cwd: run.repo }).status, 0);
+  const gate = run.state.epicClose.fixGate;
+  assert.equal(gate.status, "passed", "the tip the branch keeps is the green one");
+  assert.match(gate.setAside.why, /fix gate failed at/);
+  const report = fixerReport(run.repo);
+  assert.equal(report.fixed.length, 0);
+  assert.match(report.deferred.find((entry) => entry.id === "F1").reason, /^set aside: the fix gate failed/);
+  assert.match(renderCloseoutGateLine(gate), /set aside/);
+});
+
+test("a fix pass that edits outside the tickets' paths and the finding's files is set aside with the paths named", async (t) => {
+  const run = await closedEpic({
+    mustFix: ["src/deal.ts:3 drops the price"],
+    allowedPaths: ["src/**"],
+    fixAgent: fixingAgent({ files: { "src/deal.ts": "price\n", "core/rules.ts": "price rule\n" } }),
+  });
+  t.after(run.cleanup);
+
+  assert.equal(inTip(run.repo, "core/rules.ts"), false);
+  assert.ok(setAsideRef(run.repo));
+  assert.match(run.state.epicClose.fixGate.setAside.why, /edited core\/rules\.ts, outside the paths the epic's tickets allow \(src\/\*\*/);
+  assert.equal(fixerReport(run.repo).fixed.length, 0);
+});
+
+test("a fix pass inside the allowed paths, with a passing proof, keeps its commit and records the proof", async (t) => {
+  const run = await closedEpic({
+    mustFix: ["src/deal.ts:3 drops the price"],
+    allowedPaths: ["src/**"],
+    fixAgent: fixingAgent({ files: { "src/deal.ts": "price\n" }, proof: "grep -q price src/deal.ts" }),
+  });
+  t.after(run.cleanup);
+
+  assert.equal(inTip(run.repo, "src/deal.ts"), true);
+  assert.equal(setAsideRef(run.repo), "");
+  assert.equal(fixerReport(run.repo).fixed[0].proof, "grep -q price src/deal.ts");
+  const ledger = JSON.parse(readFileSync(join(run.repo, ".afk", "fixer", "203", "proofs.json"), "utf8"));
+  assert.deepEqual(ledger.map((entry) => entry.command), ["grep -q price src/deal.ts"]);
+});
+
+test("a fix with no proof stays open, and its commit stays", async (t) => {
+  const run = await closedEpic({
+    mustFix: ["repair.txt is missing"],
+    fixAgent: fixingAgent({ files: { "repair.txt": "repaired\n" }, proof: null }),
+  });
+  t.after(run.cleanup);
+
+  assert.equal(inTip(run.repo, "repair.txt"), true);
+  const report = fixerReport(run.repo);
+  assert.equal(report.fixed.length, 0);
+  assert.match(report.deferred[0].reason, /no proof command/);
+});
+
+test("a fix pass that breaks a must-fix an earlier pass fixed is set aside, though its own proof passes", async (t) => {
+  const run = await closedEpic({
+    mustFix: ["repair.txt is missing"],
+    fixAgent: fixingAgent({ files: { "repair.txt": "repaired\n", "seed.txt": "" } }),
+    before: ({ repo }) => {
+      writeFileSync(join(repo, "seed.txt"), "kenny hills\n");
+      gitIn(repo, "add", "-A");
+      gitIn(repo, "commit", "-qm", "seed");
+      mkdirSync(join(repo, ".afk", "fixer", "203"), { recursive: true });
+      writeFileSync(join(repo, ".afk", "fixer", "203", "proofs.json"), JSON.stringify([
+        { finding: "the seed import drops a place", command: "grep -q kenny seed.txt", fixedAt: "earlier" },
+      ]));
+    },
+  });
+  t.after(run.cleanup);
+
+  assert.equal(inTip(run.repo, "repair.txt"), false);
+  assert.match(run.state.epicClose.fixGate.setAside.why, /a must-fix fixed in an earlier pass came back: `grep -q kenny seed.txt`/);
 });

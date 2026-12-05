@@ -25,7 +25,12 @@ An item marked `check only` is an acceptance criterion the verifier could not se
 
 An item whose source says `recovered from prose` came from a review that returned no structured report, so nobody stated its severity. It is a claim like every other finding here: read the code before you act on it.
 
-Step 2 — Fix what you can, smallest change first. Every edit traces to a numbered finding above. Do not refactor, do not tidy adjacent code, and do not add a feature nobody asked for: this runs after the epic's work is merged and reviewed, and an unrequested change here is one nobody reviewed.
+Step 2 — Fix what you can, smallest change first. Every edit traces to a numbered finding above. Edit only files the epic's tickets allow or a finding names; a rule lesson may also add its rule file and fixture. The runner diffs your commit and sets the whole commit aside if it touches anything else:
+
+```
+{{scope}}
+```
+ Do not refactor, do not tidy adjacent code, and do not add a feature nobody asked for: this runs after the epic's work is merged and reviewed, and an unrequested change here is one nobody reviewed.
 
 Step 2b — End every fix in a lesson. A defect fixed once and guarded nowhere comes back, so for each finding you fixed, decide what stops the next one, and class it:
 
@@ -57,6 +62,7 @@ Schema:
 Rules for the JSON:
 - Every finding above appears exactly once, in `fixed` or in `deferred`, by its `id`.
 - `fixed[].files` lists the paths you actually changed for that finding.
+- `fixed[].proof` is the one local command that failed before your fix and exits 0 now. The runner re-runs it, and every proof from earlier fix passes on this epic, on your commit; any non-zero exit sets the commit aside. A fix with no proof stays open.
 - `deferred[].reason` is one line saying why — too large for this pass, the finding is wrong and here is the evidence, it needs a decision only a human can make. "Ran out of time" is an honest reason; a vague one is not.
 - Set `duplicateOf` to another id above whenever this item is the same underlying defect as that one, worded twice — so that one change resolves both. This applies in `fixed` exactly as it does in `deferred`: if you fixed F1 and F3 with a single edit because they are one defect, F3 goes in `fixed` with `"duplicateOf": "F1"`. Fixing both is not a reason to leave it unset; without it the run reports two defects where there was one. Point at whichever id you consider the primary, and set it on every restatement, including each of three or more. Do NOT set it merely because two items touch the same file: two findings about `src/format.js` where one was fixed by adding a test and the other still needs a product decision are two items, not one.
 - Every `fixed` entry carries a `lesson` from Step 2b, in one of the three shapes the schema shows. `rule` names the rule's id, its file, and the red fixture it flags (`redOn`); `standard` quotes the line you appended; `none` gives the reason. A restatement may leave `lesson` out: it shows its primary's. A lesson in any other shape is recorded as missing.

@@ -36,6 +36,15 @@ export const describeWaiver = (entry) => `${entry.finding} ${entry.fate} by owne
 
 const COMMENT_URL = /https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/(?:pull|issues)\/(\d+)#(issuecomment|pullrequestreview|discussion_r)-(\d+)/;
 
+const isOrgOwner = (org, login, { gh, cwd }) => {
+  if (!login) return false;
+  const result = gh(`gh api ${shellQuote(`orgs/${org}/memberships/${login}`)}`, { cwd });
+  if (result.status !== 0) return false;
+  let membership = null;
+  try { membership = JSON.parse(String(result.stdout ?? "")); } catch { return false; }
+  return membership?.state === "active" && membership?.role === "admin";
+};
+
 export const ownerEvidence = async (reason, { gh = run, cwd = process.cwd() } = {}) => {
   const match = String(reason).match(COMMENT_URL);
   if (!match) return { refusal: "--by=owner needs a link to the owner's comment saying so, in --reason (https://github.com/<owner>/<repo>/pull/<n>#issuecomment-<id>)." };
@@ -48,7 +57,7 @@ export const ownerEvidence = async (reason, { gh = run, cwd = process.cwd() } = 
   try { comment = JSON.parse(String(result.stdout ?? "")); } catch {}
   if (result.status !== 0 || !comment) return { refusal: `gh could not read ${url}: ${String(result.stderr || result.stdout || "no output").trim().split("\n")[0]}` };
   const login = String(comment.user?.login ?? "");
-  if (comment.author_association !== "OWNER" && login.toLowerCase() !== owner.toLowerCase()) {
+  if (comment.author_association !== "OWNER" && login.toLowerCase() !== owner.toLowerCase() && !isOrgOwner(owner, login, { gh, cwd })) {
     return { refusal: `${url} was written by ${login || "someone"}, not the owner of ${owner}/${repo}.` };
   }
   const { AGENT_MARK } = await import("./land.mjs");

@@ -2697,8 +2697,51 @@ export const runAuto = async ({
         fixReport = null;
       }
     }
-    await gateCloseoutFix(fixReport?.head ?? headBefore);
-    return fixReport;
+    return settleCloseoutFixPass(fixReport, fixReport?.head ?? headBefore);
+  };
+
+  const settleCloseoutFixPass = async (fixReport, base) => {
+    const fixer = await import("./fixer.mjs");
+    const epicId = normalizeId(dag.epic?.id ?? null);
+    let setAside = null;
+    let unproven = [];
+    try {
+      if (fixReport && headSha(root) !== base) {
+        const settled = await fixer.settleCloseoutFix({ root, config, dag, epicId, headBefore: base, items: fixReport.items, report: fixReport });
+        unproven = settled.unproven;
+        if (!settled.ok) setAside = fixer.setAsideFixCommits({ root, epicId, headBefore: base, why: settled.problems.join("; ") });
+      }
+    } catch (error) {
+      say(`AUTO: the closeout fix pass could not be checked (${error.message}); its commit is on the branch unproven.`);
+    }
+    let gate = await gateCloseoutFix(base);
+    if (!setAside && gate?.status === "failed" && gate.fixSha && gate.fixSha !== base) {
+      try {
+        setAside = fixer.setAsideFixCommits({
+          root,
+          epicId,
+          headBefore: base,
+          why: `the fix gate ${gate.timedOut ? "timed out on" : "failed at"} \`${gate.failingCommand ?? "?"}\`${gate.timedOut ? "" : ` (exit ${gate.failingCode ?? "non-zero"})`}`,
+        });
+        gate = await gateCloseoutFix(base, { force: true });
+      } catch (error) {
+        say(`AUTO: the red fix commit could not be set aside (${error.message}); the branch tip is red. Do not push it.`);
+      }
+    }
+    if (setAside) {
+      say(`AUTO: closeout fix ${setAside.sha.slice(0, 12)} set aside on ${setAside.ref} — ${setAside.why}. The branch stays at ${base.slice(0, 12)}; its findings are open again.`);
+      gate = { ...gate, setAside };
+      fixer.writeCloseoutGate(root, epicId, gate);
+      close.fixGate = gate;
+    }
+    const reopened = fixer.reopenSetAsideReport(fixReport, setAside, { unproven });
+    if (reopened !== fixReport) {
+      atomicWrite(fixer.fixerReportPath(root, epicId), `${JSON.stringify(reopened, null, 2)}\n`);
+      close.fixer = fixer.fixerStateRecord(reopened);
+      if (!setAside) say(`AUTO: ${unproven.join(", ")} claimed fixed with no proof command; left open.`);
+    }
+    saveState(state);
+    return reopened;
   };
 
   const gateCloseoutFix = async (headBefore, { force = false } = {}) => {

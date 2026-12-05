@@ -2,6 +2,27 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **The closeout fix pass can no longer leave a red, out-of-scope or regressing commit on the branch (2026-12-05).**
+  KL #10 pushed a fix commit whose gate was red, and an earlier pass edited a
+  product rule no ticket allowed. The runner now sets the fix pass's commit
+  aside on `refs/afk/closeout-set-aside/<epic>` and moves the branch back to the
+  tip before the pass when any of these holds: the commit touches a file outside
+  the epic's tasks' `allowedPaths` and the files its findings name (a rule
+  lesson's own file and fixture count as named); a proof exits non-zero; or the
+  fix gate fails. Every finding the pass claimed is then open again, so
+  `afk merge` still blocks on it. The fixer's report gains `fixed[].proof`, the
+  command that failed before the fix and passes now; the runner re-runs it, and
+  every proof from earlier passes on the epic (kept in
+  `.afk/fixer/<epic>/proofs.json`), on the commit. A fix with no proof stays
+  open. No config change.
+
+- **`afk fate --by=owner` takes an organisation owner's comment (2026-12-05).**
+  On a repo owned by an organisation, an owner of that organisation shows as
+  `MEMBER`, so their comment was refused. A comment now counts when its author
+  is an active `admin` of the repo's owning organisation
+  (`gh api orgs/<org>/memberships/<login>`). A comment with an agent's mark is
+  still refused.
+
 - **A baseline that hits `baselineTimeoutMs` says so (2026-11-30).** It used to
   print "baseline check failed before scheduling" and a tail that ended on
   whatever the killed command printed last; it now prints `baseline check timed

@@ -171,7 +171,7 @@ const renderGateBlock = (gate) => {
 };
 
 export const fixerPrompt = ({
-  epic = {}, branch = null, baseBranch = 'main', findingsBlock = '', checks = '', schema = '',
+  epic = {}, branch = null, baseBranch = 'main', findingsBlock = '', scope = '(none)', checks = '', schema = '',
   skills = null, projectRoot = null, backend = resolveBackend(),
 }) => promptFor('fixer', projectRoot, {
   ...backendSections(backend),
@@ -181,6 +181,7 @@ export const fixerPrompt = ({
   branch,
   baseBranch,
   findingsBlock,
+  scope,
   checks,
   schema,
   skills,

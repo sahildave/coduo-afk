@@ -151,3 +151,21 @@ test("S3: --by=owner needs a link to a comment the owner wrote, which gh confirm
   }
   assert.throws(() => readFileSync(join(root, ".afk", "fates", `${EPIC}.jsonl`)), "no refusal wrote a fate");
 });
+
+test("--by=owner takes an org owner's comment, who shows as MEMBER, and refuses a plain org member", (t) => {
+  const root = checkout(t);
+  const id = idOf(fate(root, EPIC).stdout, OPEN);
+  ownerSaid(root, 4, { user: { login: "sahil" }, author_association: "MEMBER", body: "Drop it." });
+  ownerSaid(root, 5, { user: { login: "dev" }, author_association: "MEMBER", body: "Drop it." });
+  writeJson(join(root, "api", "orgs_acme_memberships_sahil.json"), { state: "active", role: "admin" });
+  writeJson(join(root, "api", "orgs_acme_memberships_dev.json"), { state: "active", role: "member" });
+
+  const member = fate(root, EPIC, id, "--dropped", `--reason=see ${said(5)}`, "--by=owner");
+  assert.equal(member.status, 1, member.stdout);
+  assert.match(member.stdout, /was written by dev, not the owner of acme\/app/);
+
+  const owner = fate(root, EPIC, id, "--dropped", `--reason=see ${said(4)}`, "--by=owner");
+  assert.equal(owner.status, 0, owner.stdout);
+  const entry = JSON.parse(readFileSync(join(root, ".afk", "fates", `${EPIC}.jsonl`), "utf8").trim());
+  assert.equal(entry.evidence.login, "sahil");
+});
