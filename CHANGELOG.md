@@ -16,12 +16,13 @@
   `.afk/fixer/<epic>/proofs.json`), on the commit. A fix with no proof stays
   open. No config change.
 
-- **`afk fate --by=owner` takes an organisation owner's comment (2026-12-05).**
-  On a repo owned by an organisation, an owner of that organisation shows as
-  `MEMBER`, so their comment was refused. A comment now counts when its author
-  is an active `admin` of the repo's owning organisation
-  (`gh api orgs/<org>/memberships/<login>`). A comment with an agent's mark is
-  still refused.
+- **`afk fate --by=owner` takes a comment from anyone with write access (2026-12-05).**
+  A comment counted only when GitHub marked its author `OWNER`, so an
+  organisation's owners (who show as `MEMBER`) and other collaborators were
+  refused. A comment now counts when its author has `write`, `maintain` or
+  `admin` permission on the repo, on organisation and personal repos alike
+  (`gh api repos/<owner>/<repo>/collaborators/<login>/permission`). Read and
+  triage access are refused, and so is any comment with an agent's mark.
 
 - **A baseline that hits `baselineTimeoutMs` says so (2026-11-30).** It used to
   print "baseline check failed before scheduling" and a tail that ended on
