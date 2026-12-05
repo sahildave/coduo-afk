@@ -563,6 +563,12 @@ test("preflight refuses a repo with supabase/config.toml whose journeys gate nev
   assert.ok(bad[0].includes(STORIES_JOURNEYS_BEFORE), "names the offending command");
   assert.deepEqual(blockers([STORIES_JOURNEYS_AFTER]), []);
   assert.deepEqual(blockers([]), [], "no journeys gate: nothing to refuse");
+
+  const validate = (command) => validateEpic({ epic: EPIC, config: { defaultChecks: ["true"], baselineChecks: [command] }, branchStatus: () => ({ exists: false }), root: repo });
+  const refused = validate(STORIES_JOURNEYS_BEFORE);
+  assert.equal(refused.ok, false);
+  assert.match(refused.errors.find((error) => error.code === "supabase_not_started").message, /never starts local Supabase/);
+  assert.equal(validate(STORIES_JOURNEYS_AFTER).ok, true, "afk validate passes the fixed gate");
 });
 
 const fakeBaseline = ({ red = {} } = {}) => {
