@@ -120,6 +120,16 @@ test("epicToDag defaults allowedPaths to repo-wide advisory scope", () => {
   }
 });
 
+test("epicToDag carries a ticket's Allowed paths as ticketPaths, and ** when the ticket declares none", () => {
+  const issues = ISSUES.map((issue) => (issue.number === 205
+    ? { ...issue, body: "# 205 body\n\n## Allowed paths\n- `src/checkout/`\n- `src/stripe.ts`\n\n## Acceptance\n- core/rules.md is untouched\n" }
+    : issue));
+  const byId = Object.fromEntries(epicToDag(SPEC, issues, config, EPIC).tasks.map((task) => [task.id, task]));
+  assert.deepEqual(byId["205"].ticketPaths, ["src/checkout", "src/checkout/**", "src/stripe.ts", "src/stripe.ts/**"]);
+  assert.deepEqual(byId["204"].ticketPaths, ["**"]);
+  assert.deepEqual(byId["205"].allowedPaths, ["**"]);
+});
+
 test("epicToDag carries gate: after through as gateAfter, and never as humanGated", () => {
   const spec = blockOf(`afk:
   version: 1

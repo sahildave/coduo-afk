@@ -23,7 +23,7 @@ import {
   unattendedVerdict,
   withReviewStops,
 } from "./forecast.mjs";
-import { childLints, epicLints } from "./criteria-lints.mjs";
+import { childLints, epicLints, sectionNamed } from "./criteria-lints.mjs";
 import { mergeDelegations } from "./merge-guards.mjs";
 
 export class EpicBridgeError extends Error {
@@ -39,6 +39,11 @@ const byIssueNumber = (a, b) => {
   const right = Number(b);
   if (Number.isInteger(left) && Number.isInteger(right)) return left - right;
   return a < b ? -1 : a > b ? 1 : 0;
+};
+
+export const ticketPaths = (body) => {
+  const declared = checkPaths(sectionNamed(body, "allowed paths") ?? "");
+  return declared.length ? declared.flatMap((path) => [path, `${path}/**`]) : ["**"];
 };
 
 export const epicToDag = (spec, issues, config, epic = {}) => {
@@ -76,6 +81,7 @@ export const epicToDag = (spec, issues, config, epic = {}) => {
       dependsOn: (entry.depends_on ?? []).map(normalizeId),
       checks,
       allowedPaths: ["**"],
+      ticketPaths: ticketPaths(issue?.body),
       ...(entry.gate === "before" ? { humanGated: true } : {}),
       ...(entry.gate === "after" ? { gateAfter: true } : {}),
     };

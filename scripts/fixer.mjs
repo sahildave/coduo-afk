@@ -1,12 +1,13 @@
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
-import { atomicWrite, baselineCommands, buildAgentCommand, CHECK_TIMEOUT_EXIT_CODE, withTimeBudget, checkFailed, details, ensureDir, headSha, isStatusFlushPath, lifecycleOf, normalizeId, onlyStatusFlushSince, runAsync } from "./lib.mjs";
+import { atomicWrite, baselineCommands, isBookkeeping, pathAllowed, run, shellQuote, buildAgentCommand, CHECK_TIMEOUT_EXIT_CODE, DEFAULT_BASELINE_TIMEOUT_MS, withTimeBudget, checkFailed, details, ensureDir, headSha, isStatusFlushPath, lifecycleOf, normalizeId, onlyStatusFlushSince, runAsync } from "./lib.mjs";
 import { reportText } from "./agent-stats.mjs";
 import { modelCheck } from "./model-check.mjs";
 import { recordGate } from "./measure.mjs";
 import { withGateLock } from "./gate-lock.mjs";
 import { classifyGateFailure, earnsGateRerun, recordGateRerun } from "./supervisor.mjs";
 import { roleAgent, roleFor, rolePrompt, settingsArg } from "./roles.mjs";
+import { findingId, readFates } from "./fate.mjs";
 import { lastJsonBlock, readVerifierReport, verifierReportCounts } from "./verifier.mjs";
 import { gitMetadataDirs, taskBranch } from "./worktree.mjs";
 
@@ -16,6 +17,7 @@ export const FIXER_JSON_SCHEMA = `{
   "summary": "one paragraph, what you changed and what you left",
   "fixed": [{ "id": "F1", "detail": "what you changed and why it resolves it",
               "files": ["path/one.ts"],
+              "proof": "the command that failed before this fix and exits 0 now",
               "duplicateOf": "F0 — optional, only if this IS another item restated",
               "lesson": { "class": "rule", "id": "<rule id>", "file": "<rule file>", "redOn": "<fixture path>" }
                      | { "class": "standard", "line": "<the line appended to the coding-standards doc>" }
@@ -366,6 +368,7 @@ export const normalizeFixerReport = (value, items = []) => {
         ...(item.aliases?.length ? { aliases: item.aliases } : {}),
         detail: pickString(hit.detail),
         files: (Array.isArray(hit.files) ? hit.files : []).map((f) => pickString(f)).filter(Boolean),
+        ...(pickString(hit.proof) ? { proof: pickString(hit.proof) } : {}),
         ...(pickString(hit.duplicateOf) ? { duplicateOf: pickString(hit.duplicateOf) } : {}),
         ...(coerceLesson(hit.lesson) ? { lesson: coerceLesson(hit.lesson) } : {}),
       });
@@ -828,6 +831,140 @@ export const runCloseoutGate = async ({
   return record;
 };
 
+export const proofLedgerPath = (root, epicId) => resolve(fixerDir(root, epicId), "proofs.json");
+
+export const readProofLedger = (root, epicId) => {
+  try {
+    const entries = JSON.parse(readFileSync(proofLedgerPath(root, epicId), "utf8"));
+    return Array.isArray(entries) ? entries : [];
+  } catch {
+    return [];
+  }
+};
+
+export const writeProofLedger = (root, epicId, entries) =>
+  atomicWrite(proofLedgerPath(root, normalizeId(epicId ?? null)), `${JSON.stringify(entries, null, 2)}\n`);
+
+export const SET_ASIDE_REF_PREFIX = "refs/afk/closeout-set-aside";
+
+const namedFiles = (item) => [
+  item.file,
+  ...`${item.title ?? ""} ${item.detail ?? ""} ${item.howToShowItFails ?? ""}`.match(FILE_REF) ?? [],
+].map((ref) => pickString(ref)?.replace(/:\d+$/, "")).filter(Boolean);
+
+const lessonFiles = (entry) => (entry.lesson?.class === "rule" ? [entry.lesson.file, entry.lesson.redOn] : []).filter(Boolean);
+
+const standardDocs = (root, from, to, report, files) => {
+  const lines = (report?.fixed ?? []).filter((entry) => entry.lesson?.class === "standard").map((entry) => entry.lesson.line.trim());
+  if (!lines.length) return [];
+  return files.filter((file) => {
+    const diff = run(`git diff -U0 ${shellQuote(from)} ${shellQuote(to)} -- ${shellQuote(file)}`, { cwd: root });
+    const added = String(diff.stdout ?? "").split("\n").filter((line) => line.startsWith("+") && !line.startsWith("+++")).map((line) => line.slice(1).trim());
+    return lines.some((line) => added.some((text) => text.includes(line)));
+  });
+};
+
+export const closeoutFixScope = ({ dag, items = [], report = null }) => [...new Set([
+  ...(dag?.tasks ?? []).flatMap((task) => task.ticketPaths ?? task.allowedPaths ?? []),
+  ...items.flatMap(namedFiles),
+  ...(report?.fixed ?? []).flatMap(lessonFiles),
+])];
+
+const changedSince = (root, from, to) => {
+  const diff = run(`git diff --no-renames --name-only ${shellQuote(from)} ${shellQuote(to)}`, { cwd: root });
+  if (diff.status !== 0) throw new Error(`git diff ${from}..${to} failed: ${String(diff.stderr ?? "").trim()}`);
+  return String(diff.stdout).split("\n").map((line) => line.trim()).filter(Boolean);
+};
+
+export const settleCloseoutFix = async ({
+  root,
+  config = {},
+  dag,
+  epicId,
+  headBefore,
+  items = [],
+  report,
+  say = () => {},
+  runProof = (command, timeout) => runAsync(command, { cwd: root, timeout }),
+}) => {
+  const id = normalizeId(epicId ?? null);
+  const head = headSha(root);
+  if (!report || !headBefore || !head || head === headBefore) return { ok: true, problems: [], proofs: [], unproven: [], ledger: null };
+
+  const scope = closeoutFixScope({ dag, items, report });
+  const beyond = changedSince(root, headBefore, head)
+    .filter((file) => !isBookkeeping(file, config) && !pathAllowed(file, scope));
+  const docs = standardDocs(root, headBefore, head, report, beyond);
+  const outside = beyond.filter((file) => !docs.includes(file));
+  if (outside.length) {
+    return {
+      ok: false,
+      problems: [`the fix pass edited ${outside.join(", ")}, outside the paths the epic's tickets allow (${scope.join(", ") || "none"}) and the files its findings name`],
+      proofs: [],
+      unproven: [],
+      ledger: null,
+    };
+  }
+
+  const { fates } = readFates(root, id);
+  const earlier = readProofLedger(root, id).filter((entry) => fates.get(findingId(entry.finding))?.by !== "owner");
+  const unproven = report.fixed.filter((entry) => !entry.proof && !entry.duplicateOf).map((entry) => entry.id);
+  const fresh = report.fixed.filter((entry) => entry.proof)
+    .map((entry) => ({ finding: entry.title, command: entry.proof, fixedAt: head }));
+  const toRun = [...earlier, ...fresh]
+    .filter((entry, index, all) => all.findIndex((other) => other.finding === entry.finding && other.command === entry.command) === index);
+  const timeout = config.baselineTimeoutMs ?? DEFAULT_BASELINE_TIMEOUT_MS;
+  const exitOf = (result) => (result?.timedOut ? CHECK_TIMEOUT_EXIT_CODE : result?.status ?? null);
+  const proofs = await withGateLock({ root, config, epic: id, kind: "proof", say }, async () => {
+    const ran = [];
+    for (const entry of toRun) {
+      let result = await runProof(entry.command, timeout);
+      const reading = exitOf(result) === 0 ? null : classifyGateFailure({
+        output: `${result?.stdout ?? ""}${result?.stderr ?? ""}`,
+        timedOut: result?.timedOut === true,
+      });
+      if (earnsGateRerun(reading)) {
+        say(`AUTO: proof \`${entry.command}\` failed on the environment, not the code — ${reading.evidence.join("; ")}. Rerunning it once.`);
+        result = await runProof(entry.command, timeout);
+      }
+      ran.push({ ...entry, exit: exitOf(result), earlier: earlier.includes(entry) });
+    }
+    return ran;
+  });
+  const red = proofs.filter((proof) => proof.exit !== 0);
+  const problems = red.map((proof) => (proof.earlier
+    ? `a must-fix fixed in an earlier pass came back: \`${proof.command}\` (${proof.finding}) exited ${proof.exit ?? "non-zero"} at ${head.slice(0, 12)}`
+    : `the proof of ${proof.finding}, \`${proof.command}\`, exited ${proof.exit ?? "non-zero"} at ${head.slice(0, 12)}`));
+  return { ok: !red.length, problems, proofs, unproven, ledger: toRun };
+};
+
+export const setAsideFixCommits = ({ root, epicId, headBefore, why }) => {
+  const sha = headSha(root);
+  const ref = `${SET_ASIDE_REF_PREFIX}/${normalizeId(epicId ?? null) ?? "epic"}`;
+  const saved = run(`git update-ref ${shellQuote(ref)} ${shellQuote(sha)}`, { cwd: root });
+  if (saved.status !== 0) throw new Error(`could not keep ${sha} on ${ref}: ${String(saved.stderr ?? "").trim()}`);
+  const reset = run(`git reset -q --keep ${shellQuote(headBefore)}`, { cwd: root });
+  if (reset.status !== 0) throw new Error(`could not move the branch back to ${headBefore}: ${String(reset.stderr ?? "").trim()}`);
+  return { sha, ref, tip: headBefore, why };
+};
+
+export const reopenSetAsideReport = (report, setAside, { unproven = [], unchecked = null } = {}) => {
+  if (!report) return report;
+  const reason = (entry) => (setAside
+    ? `set aside: ${setAside.why}; the commit is kept on ${setAside.ref}, not on the branch`
+    : unchecked ? `the fix commit could not be checked or set aside: ${unchecked}`
+    : unproven.includes(entry.id) ? "claimed fixed with no proof command, so the runner could not re-run it" : null);
+  const reopened = report.fixed.filter((entry) => reason(entry));
+  if (!reopened.length) return report;
+  const deferred = reopened.map((entry) => ({ id: entry.id, title: entry.title, reason: reason(entry), kind: "needs_human" }));
+  return {
+    ...report,
+    fixed: report.fixed.filter((entry) => !reopened.includes(entry)),
+    deferred: [...report.deferred, ...deferred],
+    ...(setAside ? { setAside, problems: [...(report.problems ?? []), `set aside: ${setAside.why}`] } : {}),
+  };
+};
+
 export const fixerAgent = (role, config) => ({
   ...roleAgent(role, config),
   bypassPermissions: role.permissions.bypassPermissions ?? true,
@@ -908,6 +1045,7 @@ export const runFixer = async ({
       branch: branch ?? dag.branch ?? null,
       baseBranch,
       findingsBlock: renderFixerItems(items),
+      scope: closeoutFixScope({ dag, items }).join("\n") || "(none)",
       checks: (config?.defaultChecks ?? []).join("\n") || "(this project declares no default checks)",
       schema: FIXER_JSON_SCHEMA,
     }),

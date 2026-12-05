@@ -2,6 +2,30 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **The closeout fix pass can no longer leave a red, out-of-scope or regressing commit on the branch (2026-12-05).**
+  KL #10 pushed a fix commit whose gate was red, and an earlier pass edited a
+  product rule no ticket allowed. The runner now sets the fix pass's commit
+  aside on `refs/afk/closeout-set-aside/<epic>` and moves the branch back to the
+  tip before the pass when any of these holds: the commit touches a file outside
+  the paths the epic's child issues list under an `Allowed paths` heading (an
+  issue with no such heading allows every path) and the files its findings
+  name (a rule lesson's own file and fixture, and the doc a standard lesson's
+  line was added to, count as named); a proof exits non-zero; or the
+  fix gate fails. Every finding the pass claimed is then open again, so
+  `afk merge` still blocks on it. The fixer's report gains `fixed[].proof`, the
+  command that failed before the fix and passes now; the runner re-runs it, and
+  every proof from earlier passes on the epic (kept in
+  `.afk/fixer/<epic>/proofs.json`), on the commit. A fix with no proof stays
+  open. No config change.
+
+- **`afk fate --by=owner` takes a comment from anyone with write access (2026-12-05).**
+  A comment counted only when GitHub marked its author `OWNER`, so an
+  organisation's owners (who show as `MEMBER`) and other collaborators were
+  refused. A comment now counts when its author has `write`, `maintain` or
+  `admin` permission on the repo, on organisation and personal repos alike
+  (`gh api repos/<owner>/<repo>/collaborators/<login>/permission`). Read and
+  triage access are refused, and so is any comment with an agent's mark.
+
 - **Chief-of-staff launch checks refuse the 2026-12-05 failures.** herdr no
   longer starts an Orchestrator: `orchestrator-herdr.mjs start` and `restart`
   exit 1 and point to `start_session`, because a herdr Orchestrator could not

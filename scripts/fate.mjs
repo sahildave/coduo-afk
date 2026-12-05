@@ -36,6 +36,18 @@ export const describeWaiver = (entry) => `${entry.finding} ${entry.fate} by owne
 
 const COMMENT_URL = /https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/(?:pull|issues)\/(\d+)#(issuecomment|pullrequestreview|discussion_r)-(\d+)/;
 
+const WRITE_ROLES = new Set(["write", "maintain", "admin"]);
+
+const writeAccess = (owner, repo, login, { gh, cwd }) => {
+  if (!login) return { canWrite: false };
+  const path = `repos/${owner}/${repo}/collaborators/${login}/permission`;
+  const result = gh(`gh api ${shellQuote(path)}`, { cwd });
+  let access = null;
+  try { access = JSON.parse(String(result.stdout ?? "")); } catch {}
+  if (result.status !== 0 || !access) return { error: `gh could not read ${login}'s permission on ${owner}/${repo}: ${String(result.stderr || result.stdout || "no output").trim().split("\n")[0]}` };
+  return { canWrite: WRITE_ROLES.has(access.permission) || WRITE_ROLES.has(access.role_name) };
+};
+
 export const ownerEvidence = async (reason, { gh = run, cwd = process.cwd() } = {}) => {
   const match = String(reason).match(COMMENT_URL);
   if (!match) return { refusal: "--by=owner needs a link to the owner's comment saying so, in --reason (https://github.com/<owner>/<repo>/pull/<n>#issuecomment-<id>)." };
@@ -49,7 +61,9 @@ export const ownerEvidence = async (reason, { gh = run, cwd = process.cwd() } = 
   if (result.status !== 0 || !comment) return { refusal: `gh could not read ${url}: ${String(result.stderr || result.stdout || "no output").trim().split("\n")[0]}` };
   const login = String(comment.user?.login ?? "");
   if (comment.author_association !== "OWNER" && login.toLowerCase() !== owner.toLowerCase()) {
-    return { refusal: `${url} was written by ${login || "someone"}, not the owner of ${owner}/${repo}.` };
+    const access = writeAccess(owner, repo, login, { gh, cwd });
+    if (access.error) return { refusal: access.error };
+    if (!access.canWrite) return { refusal: `${url} was written by ${login || "someone"}, who has no write access to ${owner}/${repo}.` };
   }
   const { AGENT_MARK } = await import("./land.mjs");
   if (AGENT_MARK.test(String(comment.body ?? ""))) return { refusal: `${url} carries an agent's mark, so it is not the owner's own word.` };

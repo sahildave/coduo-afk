@@ -7,6 +7,9 @@ export const renderCloseoutGateLine = (gate) => {
     return "closeout fix gated: **n/a** — no fix pass ran, so nothing landed after the gates.";
   }
   const at = gate.fixSha ? `\`${gate.fixSha}\`` : gate.head ? `\`${gate.head}\`` : "(unknown commit)";
+  if (gate.setAside) {
+    return `closeout fix \`${gate.setAside.sha}\` set aside on \`${gate.setAside.ref}\` — ${gate.setAside.why}. The branch stays at \`${gate.setAside.tip}\` (gate ${gate.status}); the fix pass's findings are open again.`;
+  }
   const count = gate.checks?.length ?? 0;
   if (gate.status === "no_commit") {
     return `closeout fix gated: **n/a** — the fix pass committed nothing, so it added nothing after the gates; the tip is ${at}.`;
