@@ -13,7 +13,7 @@ import {
 } from "./epic-spec.mjs";
 import { configPath, currentRepo, DEFAULT_PROTECTED_EDITS, dirtyTreeLines, isMainModule, isProtectedPath, loadConfig, normalizeId, parseStatusPaths, run, shellQuote } from "./lib.mjs";
 import { createEpicWorktree, epicWorktree, liveEpics, sharedBuildPaths } from "./worktree.mjs";
-import { preflightConfigErrors } from "./scheduler.mjs";
+import { preflightConfigErrors, supabaseJourneyBlockers } from "./scheduler.mjs";
 import {
   buildForecast,
   LAUNCH_STATUSES,
@@ -344,7 +344,7 @@ export const unrelatedChecks = (dag, modifiedPaths) => {
   return [...byCommand.values()];
 };
 
-export const validateEpic = ({ epic, config, branchStatus, liveEpics = [], hasFeatureMap = true }) => {
+export const validateEpic = ({ epic, config, branchStatus, liveEpics = [], hasFeatureMap = true, root = null }) => {
   const errors = [];
   const warnings = [];
   const report = {
@@ -391,6 +391,9 @@ export const validateEpic = ({ epic, config, branchStatus, liveEpics = [], hasFe
 
   for (const message of preflightConfigErrors(config))
     errors.push({ code: "preflight_config", taskId: null, message });
+  if (root && config)
+    for (const message of supabaseJourneyBlockers({ config, root }))
+      errors.push({ code: "supabase_not_started", taskId: null, message });
 
   let spec;
   try {
@@ -682,6 +685,7 @@ export const loadReport = ({ root, repo, number, baseBranch, bodyPath }) => {
       branchStatus: (branch) => branchStatusOf({ root, branch, baseBranch }),
       liveEpics: liveEpics({ root, exclude: number }),
       hasFeatureMap: featureMapExists(root),
+      root,
     }),
   };
 };

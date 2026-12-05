@@ -13,7 +13,7 @@ import {
 } from "./auto.mjs";
 import { baselineCommands, configPath, currentRepo, isMainModule, loadConfig, parseArgv, root as cwdRoot, run } from "./lib.mjs";
 import { preflightBlockers, preflightWarnings } from "./scheduler.mjs";
-import { permissionsProbe, renderPermissions } from "./cos/permissions.mjs";
+import { checkoutSettingsProbe, permissionsProbe, renderCheckoutSettings, renderPermissions } from "./cos/permissions.mjs";
 import { quietHostLoad, waitForQuietHost, withGateLock } from "./gate-lock.mjs";
 import { infisicalBlocker } from "./infisical.mjs";
 import { createRoleCwd, removeRoleCwd } from "./worktree.mjs";
@@ -144,7 +144,10 @@ if (isMainModule(import.meta.url)) {
   }
   const permissions = flags.cos ? permissionsProbe() : null;
   if (permissions) console.log(renderPermissions(permissions));
-  if (permissions && !existsSync(configPath(cwdRoot))) process.exit(permissions.ok ? 0 : 1);
+  const checkout = flags.cos ? checkoutSettingsProbe({ root: cwdRoot }) : null;
+  if (checkout) console.log(renderCheckoutSettings(checkout));
+  const cosOk = (permissions?.ok ?? true) && (checkout?.ok ?? true);
+  if (permissions && !existsSync(configPath(cwdRoot))) process.exit(cosOk ? 0 : 1);
   if (!existsSync(configPath(cwdRoot))) {
     console.log(`PREFLIGHT: no .afk-setup/config.yaml at ${configPath(cwdRoot)} — nothing to probe against.`);
     process.exit(1);
@@ -171,5 +174,5 @@ if (isMainModule(import.meta.url)) {
     baseline = await runBaselinePreflight({ root: cwdRoot, config, base, say: (line) => console.log(line) });
     console.log(renderBaselinePreflight(baseline));
   }
-  process.exitCode = report.ok && (permissions?.ok ?? true) && (baseline?.ok ?? true) ? 0 : 1;
+  process.exitCode = report.ok && cosOk && (baseline?.ok ?? true) ? 0 : 1;
 }

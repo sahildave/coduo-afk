@@ -38,3 +38,36 @@ export const renderPermissions = ({ ok, missing }) => (ok
     'PREFLIGHT: add these to ~/.claude/settings.json under "autoMode": { "allow": [...] } (or to ~/.afk-claude/orchestrators/owner-settings.json). Only the owner edits those files:',
     ...missing.map(({ line }, index) => `  ${JSON.stringify(line)}${index < missing.length - 1 ? "," : ""}`),
   ]).join("\n");
+
+export const CHECKOUT_VERBS = ["afk epic", "afk merge", "afk cos ask"];
+
+const bashPrefix = (entry) => {
+  const match = /^Bash(?:\((.*)\))?$/.exec(String(entry).trim());
+  if (!match) return null;
+  return (match[1] ?? "").replace(/(?::\*|\s*\*)$/, "").trim();
+};
+
+const covers = (entry, verb) => {
+  const prefix = bashPrefix(entry);
+  if (prefix === null) return false;
+  return prefix === "" || verb === prefix || verb.startsWith(`${prefix} `);
+};
+
+export const checkoutSettingsProbe = ({ root, verbs = CHECKOUT_VERBS }) => {
+  const path = join(root, ".claude", "settings.local.json");
+  const settings = readJson(path);
+  if (!settings) return { ok: false, path, absent: true, missing: verbs };
+  const allow = settings.permissions?.allow ?? [];
+  const missing = verbs.filter((verb) => !allow.some((entry) => covers(entry, verb)));
+  return { ok: missing.length === 0, path, absent: false, missing };
+};
+
+export const renderCheckoutSettings = ({ ok, path, absent, missing }) => (ok
+  ? [`PREFLIGHT: checkout settings ok — ${path} allows ${CHECKOUT_VERBS.map((verb) => `\`${verb}\``).join(", ")}.`]
+  : [
+    absent
+      ? `PREFLIGHT: ${path} is missing or not valid JSON; an Orchestrator started here has no allow lines, and its safety check refuses \`afk epic --accept\` and plan-review edits.`
+      : `PREFLIGHT: ${path} has no allow line for ${missing.map((verb) => `\`${verb}\``).join(", ")}; an Orchestrator started here gets those refused.`,
+    `PREFLIGHT: add these under "permissions": { "allow": [...] } in ${path}, then start the Orchestrator (a running session does not reread it):`,
+    ...missing.map((verb, index) => `  ${JSON.stringify(`Bash(${verb} *)`)}${index < missing.length - 1 ? "," : ""}`),
+  ]).join("\n");

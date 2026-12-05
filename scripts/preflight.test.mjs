@@ -516,9 +516,59 @@ test("`afk preflight --cos`: a planned verb with no standing allow line exits 1 
     permissions: { allow: ["Bash(afk land:*)"] },
     autoMode: { allow: ["Running `afk cos stop` is allowed."] },
   }));
+  writeFileSync(join(home, ".claude", "settings.local.json"), JSON.stringify({ permissions: { allow: ["Bash(afk:*)"] } }));
   const ok = run();
   assert.equal(ok.status, 0, ok.stdout + ok.stderr);
   assert.match(ok.stdout, /PREFLIGHT: permissions ok/);
+});
+
+const STORIES_JOURNEYS_BEFORE = "sh -c 'bun run dev >/dev/null 2>&1 & for i in $(seq 60); do curl -s -o /dev/null http://127.0.0.1:8787 && break; sleep 1; done; bun run journeys; r=$?; lsof -ti tcp:8787 | xargs kill; exit $r'";
+const STORIES_JOURNEYS_AFTER = "sh -c 'if [ -f supabase/config.toml ]; then bunx supabase start || exit 1; fi; bun run dev >/dev/null 2>&1 & for i in $(seq 60); do curl -s -o /dev/null http://127.0.0.1:8787 && break; sleep 1; done; bun run journeys; r=$?; lsof -ti tcp:8787 | xargs kill; if [ -f supabase/config.toml ]; then bunx supabase stop --no-backup; fi; exit $r'";
+
+test("`afk preflight --cos` refuses an epic checkout whose .claude/settings.local.json is missing or lacks the Orchestrator's afk allow lines", () => {
+  const home = mkdtempSync(join(tmpdir(), "afk-preflight-checkout-"));
+  mkdirSync(join(home, ".claude"), { recursive: true });
+  writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ autoMode: { allow: ["Running `afk cos` ok.", "Running `afk cos stop` ok.", "Running `afk land` ok."] } }));
+  const local = join(home, ".claude", "settings.local.json");
+  const run = () => spawnSync(process.execPath, [afkBin, "preflight", "--cos"], { cwd: home, env: { ...process.env, HOME: home }, encoding: "utf8" });
+
+  const absent = run();
+  assert.equal(absent.status, 1, absent.stdout + absent.stderr);
+  assert.match(absent.stdout, /settings\.local\.json is missing or not valid JSON; an Orchestrator started here has no allow lines/);
+  assert.match(absent.stdout, /^ {2}"Bash\(afk epic \*\)",$/m);
+  assert.match(absent.stdout, /^ {2}"Bash\(afk merge \*\)",$/m);
+  assert.match(absent.stdout, /^ {2}"Bash\(afk cos ask \*\)"$/m);
+
+  writeFileSync(local, JSON.stringify({ permissions: { allow: ["Bash(afk epic *)", "Bash(afk cos status *)", "Bash(afkx:*)"] } }));
+  const partial = run();
+  assert.equal(partial.status, 1, partial.stdout + partial.stderr);
+  assert.match(partial.stdout, /has no allow line for `afk merge`, `afk cos ask`/);
+
+  writeFileSync(local, JSON.stringify({ permissions: { allow: ["Bash(afk epic *)", "Bash(afk merge:*)", "Bash(afk cos *)"] } }));
+  const ok = run();
+  assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+  assert.match(ok.stdout, /PREFLIGHT: checkout settings ok/);
+});
+
+test("preflight refuses a repo with supabase/config.toml whose journeys gate never runs `supabase start` (Stories #14)", () => {
+  const repo = mkdtempSync(join(tmpdir(), "afk-preflight-supabase-"));
+  const blockers = (baselineChecks) => preflightBlockers({ config: { baselineChecks: ["bun run check", ...baselineChecks] }, root: repo, checkAuth: () => true });
+
+  assert.deepEqual(blockers([STORIES_JOURNEYS_BEFORE]), [], "no supabase/config.toml: nothing to start");
+  mkdirSync(join(repo, "supabase"));
+  writeFileSync(join(repo, "supabase", "config.toml"), "project_id = \"x\"\n");
+  const bad = blockers([STORIES_JOURNEYS_BEFORE]);
+  assert.equal(bad.length, 1, bad.join("\n"));
+  assert.match(bad[0], /supabase\/config\.toml but this journeys gate never starts local Supabase/);
+  assert.ok(bad[0].includes(STORIES_JOURNEYS_BEFORE), "names the offending command");
+  assert.deepEqual(blockers([STORIES_JOURNEYS_AFTER]), []);
+  assert.deepEqual(blockers([]), [], "no journeys gate: nothing to refuse");
+
+  const validate = (command) => validateEpic({ epic: EPIC, config: { defaultChecks: ["true"], baselineChecks: [command] }, branchStatus: () => ({ exists: false }), root: repo });
+  const refused = validate(STORIES_JOURNEYS_BEFORE);
+  assert.equal(refused.ok, false);
+  assert.match(refused.errors.find((error) => error.code === "supabase_not_started").message, /never starts local Supabase/);
+  assert.equal(validate(STORIES_JOURNEYS_AFTER).ok, true, "afk validate passes the fixed gate");
 });
 
 const fakeBaseline = ({ red = {} } = {}) => {
