@@ -44,7 +44,7 @@ superwall:
 
 vercel:
   implementer:
-    offer: [vercel:nextjs, vercel:shadcn, vercel:vercel-functions]
+    offer: [vercel:vercel-functions]
   verifier:
     offer: [vercel:react-best-practices]
 

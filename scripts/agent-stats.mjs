@@ -102,14 +102,25 @@ const LIMIT_RE = /(session[ _]limit|usage[ _]limit|rate[ _]limit|quota exceeded|
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
+const wallParts = (zone, ms) => Object.fromEntries(
+  new Intl.DateTimeFormat('en-US', {
+    timeZone: zone, hourCycle: 'h23', year: 'numeric', month: 'numeric',
+    day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric',
+  }).formatToParts(ms).map((x) => [x.type, Number(x.value)]),
+);
+
 const zoneOffsetMs = (zone, ms) => {
-  const p = Object.fromEntries(
-    new Intl.DateTimeFormat('en-US', {
-      timeZone: zone, hourCycle: 'h23', year: 'numeric', month: 'numeric',
-      day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric',
-    }).formatToParts(ms).map((x) => [x.type, Number(x.value)]),
-  );
+  const p = wallParts(zone, ms);
   return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - Math.floor(ms / 1000) * 1000;
+};
+
+const wallDate = (zone, ms) => {
+  if (!zone) {
+    const d = new Date(ms);
+    return { year: d.getFullYear(), month: d.getMonth(), day: d.getDate() };
+  }
+  const p = wallParts(zone, ms);
+  return { year: p.year, month: p.month - 1, day: p.day };
 };
 
 const wallToEpochMs = (y, mo, d, h, mi, zone) => {
@@ -144,15 +155,17 @@ const resetFromMatch = (m, now) => {
   if (h > 23 || mi > 59) return null;
   try {
     const at = (y, mo, d) => wallToEpochMs(y, mo, d, h, mi, zone);
-    const nowDate = new Date(now);
+    const today = wallDate(zone, now);
     let ms;
     if (mon) {
       const mo = MONTHS.indexOf(mon.toLowerCase());
       if (mo < 0) return null;
-      ms = at(year ? Number(year) : nowDate.getFullYear(), mo, Number(day));
-      if (!year && ms < now - (hr === undefined ? DAY_MS : JUST_PASSED_MS)) ms = at(nowDate.getFullYear() + 1, mo, Number(day));
+      const passedBy = now - (hr === undefined ? DAY_MS : JUST_PASSED_MS);
+      const years = year ? [Number(year)] : [today.year - 1, today.year, today.year + 1];
+      const candidates = years.map((y) => at(y, mo, Number(day)));
+      ms = year ? candidates[0] : candidates.find((c) => c >= passedBy) ?? candidates.at(-1);
     } else {
-      ms = at(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate());
+      ms = at(today.year, today.month, today.day);
       if (ms < now - JUST_PASSED_MS) ms += DAY_MS;
     }
     return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;

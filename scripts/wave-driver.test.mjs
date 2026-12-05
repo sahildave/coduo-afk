@@ -452,6 +452,7 @@ const runBackendWave = (entry) => {
       AFK_WAVE_AGENT_LOG: fx.log,
       AFK_WORKTREE_ROOT: join(fx.dir, "worktrees"),
       AFK_EPIC_ROOT: join(fx.dir, "epics"),
+      TYPESAFE_API_KEY: "",
     },
   });
   const agents = existsSync(fx.log) ? readFileSync(fx.log, "utf8").trim().split("\n") : [];
