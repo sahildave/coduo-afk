@@ -2,6 +2,14 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **A builder whose own summary says "rate limited" is no longer thrown away as quota-exhausted (2026-12-06).**
+  The stream parser scanned every `result` event for limit wording, including a
+  successful one, so a builder that wrote "capped -> rate limited" in its
+  verification note was marked 429. An `allowed_warning` rate_limit_event in the
+  same stream then supplied a reset time, and the runner logged "quota exhausted
+  until 7 Dec" on a clean exit, four attempts in a row (gitback-kits #1, task 3).
+  Limit wording now counts only on an error or non-success result.
+
 - **The implementer no longer offers `vercel:nextjs` or `vercel:shadcn` (2026-12-05).**
   The vercel plugin dropped both skills in 0.56.0 and now points agents at
   Next.js's own docs and skills. `plugin-roles.yaml` offers the implementer
