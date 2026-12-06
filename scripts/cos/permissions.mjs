@@ -71,3 +71,57 @@ export const renderCheckoutSettings = ({ ok, path, absent, missing }) => (ok
     `PREFLIGHT: add these under "permissions": { "allow": [...] } in ${path}, then start the Orchestrator (a running session does not reread it):`,
     ...missing.map((verb, index) => `  ${JSON.stringify(`Bash(${verb} *)`)}${index < missing.length - 1 ? "," : ""}`),
   ]).join("\n");
+
+const GRANT_KINDS = [
+  {
+    kind: "migration",
+    grant: [/\bmigrat/i],
+    line: "Applying any migration file under an AFK epic checkout's supabase/migrations/ to coduo-dev is allowed when the owner granted the migration for that epic, including files a closeout fix pass adds after the grant. Never coduo-apps.",
+  },
+  {
+    kind: "staging-push",
+    grant: [/\bpush/i, /\bstaging\b/i],
+    line: "Pushing an AFK epic's branch to the `staging` branch is allowed when the owner granted the push for that epic, including commits a closeout fix pass adds after the grant. Never `main`.",
+  },
+  {
+    kind: "deploy",
+    grant: [/deploy/i],
+    line: "Deploying an AFK epic's build to a preview or staging target is allowed when the owner granted the deploy for that epic, including a redeploy after a closeout fix pass. Never production.",
+  },
+].map((kind) => {
+  const tag = `[afk-grant:${kind.kind}]`;
+  return { ...kind, tag, line: `${kind.line} ${tag}` };
+});
+
+const sentences = (text) => String(text).split(/[;!?\n]|\.\s/);
+
+const saysAll = (text, patterns) => sentences(text).some((sentence) => patterns.every((pattern) => pattern.test(sentence)));
+
+const autoModeLines = (home, root) => [
+  join(home, ".claude", "settings.json"),
+  join(home, ".afk-claude", "orchestrators", "owner-settings.json"),
+  join(root, ".claude", "settings.local.json"),
+  join(root, ".claude", "settings.json"),
+].flatMap((path) => readJson(path)?.autoMode?.allow ?? []);
+
+export const grantsProbe = ({ grants, epic, root, home = homedir() }) => {
+  const forEpic = new RegExp(`#${epic}(?!\\d)`);
+  const mine = grants.filter((text) => forEpic.test(text));
+  const lines = autoModeLines(home, root);
+  const missing = GRANT_KINDS.flatMap((kind) => {
+    const grant = mine.find((text) => saysAll(text, kind.grant));
+    if (!grant || lines.some((entry) => String(entry).includes(kind.tag))) return [];
+    return [{ ...kind, grant }];
+  });
+  return { ok: missing.length === 0, epic, root, missing };
+};
+
+export const renderGrants = ({ ok, epic, root, missing }) => (ok
+  ? [`PREFLIGHT: grants ok — every grant for #${epic} that names a migration, staging push or deploy has a standing autoMode line.`]
+  : [
+    ...missing.flatMap(({ kind, grant, line }) => [
+      `PREFLIGHT: grant ${JSON.stringify(grant.slice(0, 80))} needs a standing autoMode line for ${kind}; the classifier will refuse a quoted grant.`,
+      `  ${JSON.stringify(line)}`,
+    ]),
+    `PREFLIGHT: add the line(s) above under "autoMode": { "allow": [...] } in ${join(root, ".claude", "settings.local.json")} or ~/.claude/settings.json. Only the owner edits those files.`,
+  ]).join("\n");

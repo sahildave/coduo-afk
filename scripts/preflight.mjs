@@ -13,7 +13,8 @@ import {
 } from "./auto.mjs";
 import { baselineCommands, configPath, currentRepo, isMainModule, loadConfig, parseArgv, root as cwdRoot, run } from "./lib.mjs";
 import { preflightBlockers, preflightWarnings } from "./scheduler.mjs";
-import { checkoutSettingsProbe, permissionsProbe, renderCheckoutSettings, renderPermissions } from "./cos/permissions.mjs";
+import { checkoutSettingsProbe, grantsProbe, permissionsProbe, renderCheckoutSettings, renderGrants, renderPermissions } from "./cos/permissions.mjs";
+import { openRun } from "./cos/store.mjs";
 import { quietHostLoad, waitForQuietHost, withGateLock } from "./gate-lock.mjs";
 import { infisicalBlocker } from "./infisical.mjs";
 import { createRoleCwd, removeRoleCwd } from "./worktree.mjs";
@@ -146,7 +147,17 @@ if (isMainModule(import.meta.url)) {
   if (permissions) console.log(renderPermissions(permissions));
   const checkout = flags.cos ? checkoutSettingsProbe({ root: cwdRoot }) : null;
   if (checkout) console.log(renderCheckoutSettings(checkout));
-  const cosOk = (permissions?.ok ?? true) && (checkout?.ok ?? true);
+  const epicNumber = /\d+$/.exec(String(flags.epic ?? ""))?.[0];
+  const grants = flags.cos && epicNumber
+    ? grantsProbe({
+      grants: (openRun()?.events ?? []).filter((event) => event.kind === "grant").map((event) => String(event.text ?? "")),
+      epic: epicNumber,
+      root: cwdRoot,
+    })
+    : null;
+  if (grants) console.log(renderGrants(grants));
+  if (flags.cos && flags.epic && !epicNumber) console.log("PREFLIGHT: grant check skipped — --epic has no issue number.");
+  const cosOk = (permissions?.ok ?? true) && (checkout?.ok ?? true) && (grants?.ok ?? true);
   if (permissions && !existsSync(configPath(cwdRoot))) process.exit(cosOk ? 0 : 1);
   if (!existsSync(configPath(cwdRoot))) {
     console.log(`PREFLIGHT: no .afk-setup/config.yaml at ${configPath(cwdRoot)} — nothing to probe against.`);

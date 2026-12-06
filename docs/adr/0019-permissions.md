@@ -1834,6 +1834,27 @@ existed had `afk epic --accept` and its plan-review edits refused.
 fails closed: a missing or unreadable file is a refusal, because a refused
 `afk epic --accept` at 3 a.m. waits for the owner until morning.
 
+### `scripts/cos/permissions.mjs`: `export const grantsProbe = ({ grants, epic, root, home = homedir() }) => {`
+
+`afk preflight --cos --epic=<n>` reads the open chief-of-staff run's grants
+that name `#<n>` and fails when one names a migration, a staging push or a
+deploy and no `autoMode.allow` line carries that kind's tag,
+`[afk-grant:<kind>]`. The line preflight prints ends in the tag, so pasting it
+is what covers the kind; prose that happens to mention staging or deploy does
+not. Only `autoMode.allow` counts: a `permissions.allow` Bash rule never tells
+the classifier an action is allowed. The grant side fails closed on wording:
+any grant for the epic that names a kind counts, negated or not ("No objection
+to the migration", "never deploy"), because a false fail costs the owner one
+paste and a false pass reopens the incident. "deploy" matches inside a word,
+so "redeploy" counts. Only a staging push needs its two words in one sentence,
+split at `;`, `!`, `?`, a newline or a dot followed by a space, never at a comma,
+colon or bare dot: "push #745, once CI is green, to staging" and "push #745
+(branch feat/v1.2) to staging" count, "push the branch; staging later" does not.
+It fails open with no open run, no `--epic` or no grant for the epic, because
+then there is no grant to quote; `--epic` with no number prints that the check
+was skipped. It fails closed when a grant has no tagged line:
+gitback #745 sat parked for 7 hours on a refused quoted grant.
+
 ### `scripts/cos/permissions.mjs`: `const covers = (entry, verb) => {`
 
 `Bash(afk:*)`, `Bash(afk *)` and `Bash(afk cos *)` cover `afk cos ask`; a bare

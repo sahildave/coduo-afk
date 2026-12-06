@@ -2,6 +2,9 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **`afk preflight --cos --epic=<n>` fails when a logged grant for #<n> names a migration, staging push or deploy that no standing autoMode line covers (2026-12-06).**
+  The classifier refuses a grant quoted in a launch line, which parked gitback #745 for 7 hours; preflight now prints the autoMode line the owner pastes into the epic repo's `.claude/settings.local.json` or `~/.claude/settings.json`. It fails closed on grant wording (a negated grant still counts, "redeploy" counts as a deploy, and push and staging count anywhere in one sentence, split only at `;`, `!`, `?`, a newline or a dot followed by a space), prints one line when `--epic` has no issue number instead of skipping silently, and covers a kind only with a line carrying the printed `[afk-grant:<kind>]` tag.
+
 - **The implementer no longer offers `vercel:nextjs` or `vercel:shadcn` (2026-12-05).**
   The vercel plugin dropped both skills in 0.56.0 and now points agents at
   Next.js's own docs and skills. `plugin-roles.yaml` offers the implementer
