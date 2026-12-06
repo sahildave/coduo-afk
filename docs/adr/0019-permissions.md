@@ -1838,13 +1838,18 @@ fails closed: a missing or unreadable file is a refusal, because a refused
 
 `afk preflight --cos --epic=<n>` reads the open chief-of-staff run's grants
 that name `#<n>` and fails when one names a migration, a staging push or a
-deploy and no `autoMode.allow` line covers it. Only `autoMode.allow` counts: a
-`permissions.allow` Bash rule never tells the classifier an action is allowed.
-A clause led by never, no, not or don't is not a grant, and the kind's words
-must sit in one clause. It fails open with no open run, no `--epic` or no
-grant for the epic, because then there is no grant to quote. It fails closed
-when a grant has no covering line: gitback #745 sat parked for 7 hours on a
-refused quoted grant.
+deploy and no `autoMode.allow` line carries that kind's tag,
+`[afk-grant:<kind>]`. The line preflight prints ends in the tag, so pasting it
+is what covers the kind; prose that happens to mention staging or deploy does
+not. Only `autoMode.allow` counts: a `permissions.allow` Bash rule never tells
+the classifier an action is allowed. The grant side fails closed on wording:
+any grant for the epic that names a kind counts, negated or not ("No objection
+to the migration", "never deploy"), because a false fail costs the owner one
+paste and a false pass reopens the incident. Only a staging push needs its two
+words in one clause, so "push the branch; staging later" is not one. It fails
+open with no open run, no `--epic` or no grant for the epic, because then
+there is no grant to quote. It fails closed when a grant has no tagged line:
+gitback #745 sat parked for 7 hours on a refused quoted grant.
 
 ### `scripts/cos/permissions.mjs`: `const covers = (entry, verb) => {`
 
