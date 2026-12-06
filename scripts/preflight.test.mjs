@@ -522,29 +522,37 @@ test("`afk preflight --cos`: a planned verb with no standing allow line exits 1 
   assert.match(ok.stdout, /PREFLIGHT: permissions ok/);
 });
 
-const grantFixture = async (grant) => {
+const COS_ALLOW = ["Running `afk cos` ok.", "Running `afk cos stop` ok.", "Running `afk land` ok."];
+
+const grantFixture = async (grant, { userAllow = [] } = {}) => {
   const home = mkdtempSync(join(tmpdir(), "afk-preflight-grant-"));
   mkdirSync(join(home, ".claude"), { recursive: true });
-  writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ autoMode: { allow: ["Running `afk cos` ok.", "Running `afk cos stop` ok.", "Running `afk land` ok."] } }));
+  writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ autoMode: { allow: [...COS_ALLOW, ...userAllow] } }));
   const local = join(home, ".claude", "settings.local.json");
   writeFileSync(local, JSON.stringify({ permissions: { allow: ["Bash(afk:*)"] } }));
   const env = { ...process.env, HOME: home, AFK_COS_ROOT: join(home, "cos") };
   const { appendEvent, createRun } = await import("./cos/store.mjs");
   const run = createRun({ root: env.AFK_COS_ROOT, mode: "night", epics: ["gitback#745"], env });
   appendEvent(run.dir, "grant", { text: grant }, env);
-  const preflight = () => spawnSync(process.execPath, [afkBin, "preflight", "--cos"], { cwd: home, env, encoding: "utf8" });
+  const preflight = () => spawnSync(process.execPath, [afkBin, "preflight", "--cos", "--epic=745"], { cwd: home, env, encoding: "utf8" });
   return { local, preflight };
 };
 
-test("`afk preflight --cos` fails on a migration grant with no standing allow line and prints the line to add", async () => {
-  const f = await grantFixture("I allow the migration to coduo-dev for #745");
-  const r = f.preflight();
-  assert.equal(r.status, 1, r.stdout + r.stderr);
-  assert.match(r.stdout, /PREFLIGHT: grant "I allow the migration to coduo-dev for #745" needs a standing autoMode line for migration; the classifier will refuse a quoted grant\./);
-  assert.match(r.stdout, /^ {2}"Applying any migration file under an AFK epic checkout's supabase\/migrations\/ to coduo-dev .*Never coduo-apps\."$/m);
-  assert.match(r.stdout, /Only the owner edits those files/);
-  assert.doesNotMatch(r.stdout, /for (staging-push|deploy)/);
-});
+for (const [kind, grant, line] of [
+  ["migration", "I allow the migration to coduo-dev for #745", /^ {2}"Applying any migration file under an AFK epic checkout's supabase\/migrations\/ to coduo-dev .*Never coduo-apps\."$/m],
+  ["staging-push", "you can push #745 to staging", /^ {2}"Pushing an AFK epic's branch to the `staging` branch .*Never `main`\."$/m],
+  ["deploy", "deploy #745 to the preview once it is green", /^ {2}"Deploying an AFK epic's build to a preview or staging target .*Never production\."$/m],
+]) {
+  test(`\`afk preflight --cos\` fails on a ${kind} grant for this epic with no standing autoMode line and prints the line to add`, async () => {
+    const f = await grantFixture(grant);
+    const r = f.preflight();
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stdout, new RegExp(`PREFLIGHT: grant ${JSON.stringify(grant).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} needs a standing autoMode line for ${kind}`));
+    assert.match(r.stdout, line);
+    assert.match(r.stdout, /Only the owner edits those files/);
+    assert.equal((r.stdout.match(/needs a standing autoMode line/g) ?? []).length, 1, r.stdout);
+  });
+}
 
 test("`afk preflight --cos` passes a migration grant once the epic repo's settings.local.json carries an autoMode line for it", async () => {
   const f = await grantFixture("I allow the migration to coduo-dev for #745");
@@ -554,11 +562,58 @@ test("`afk preflight --cos` passes a migration grant once the epic repo's settin
   }));
   const r = f.preflight();
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.match(r.stdout, /PREFLIGHT: grants ok/);
+  assert.match(r.stdout, /PREFLIGHT: grants ok — every grant for #745/);
+});
+
+test("`afk preflight --cos` passes a staging-push grant when ~/.claude/settings.json carries an autoMode line for it", async () => {
+  const f = await grantFixture("you can push #745 to staging", { userAllow: ["Pushing an AFK epic's branch to the `staging` branch is allowed when the owner granted it. Never `main`."] });
+  const r = f.preflight();
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /PREFLIGHT: grants ok — every grant for #745/);
+});
+
+test("`afk preflight --cos` still fails when only a permissions.allow Bash rule names the kind's words", async () => {
+  const f = await grantFixture("I allow the migration to coduo-dev for #745");
+  writeFileSync(f.local, JSON.stringify({ permissions: { allow: ["Bash(afk:*)", "Bash(ls supabase/migrations/coduo-dev:*)"] } }));
+  const r = f.preflight();
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /needs a standing autoMode line for migration/);
+});
+
+test("`afk preflight --cos` does not count an autoMode line whose push and staging sit in different clauses or a negated one", async () => {
+  const f = await grantFixture("you can push #745 to staging", { userAllow: [
+    "Force-pushing with --force-with-lease to an AFK epic's own feature branch is allowed. Never the staging branch.",
+    "Never push to staging without a grant.",
+  ] });
+  const r = f.preflight();
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /needs a standing autoMode line for staging-push/);
+});
+
+for (const grant of [
+  "never deploy #745",
+  "#745: do NOT push to staging",
+  "push the branch for #745; staging later",
+  "merge #745 but don't run the migration",
+]) {
+  test(`\`afk preflight --cos\` ignores a negated or split grant: ${grant}`, async () => {
+    const f = await grantFixture(grant);
+    const r = f.preflight();
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.doesNotMatch(r.stdout, /needs a standing autoMode line/);
+  });
+}
+
+test("`afk preflight --cos` ignores another epic's grant", async () => {
+  const f = await grantFixture("I allow the migration to coduo-dev for #900");
+  const r = f.preflight();
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.doesNotMatch(r.stdout, /needs a standing autoMode line/);
+  assert.match(r.stdout, /PREFLIGHT: grants ok — every grant for #745/);
 });
 
 test("`afk preflight --cos` ignores a grant that names no out-of-repo action", async () => {
-  const f = await grantFixture("you can merge #583 if CI is green");
+  const f = await grantFixture("you can merge #745 if CI is green");
   const r = f.preflight();
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.doesNotMatch(r.stdout, /needs a standing autoMode line/);

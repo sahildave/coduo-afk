@@ -1834,6 +1834,18 @@ existed had `afk epic --accept` and its plan-review edits refused.
 fails closed: a missing or unreadable file is a refusal, because a refused
 `afk epic --accept` at 3 a.m. waits for the owner until morning.
 
+### `scripts/cos/permissions.mjs`: `export const grantsProbe = ({ grants, epic, root, home = homedir() }) => {`
+
+`afk preflight --cos --epic=<n>` reads the open chief-of-staff run's grants
+that name `#<n>` and fails when one names a migration, a staging push or a
+deploy and no `autoMode.allow` line covers it. Only `autoMode.allow` counts: a
+`permissions.allow` Bash rule never tells the classifier an action is allowed.
+A clause led by never, no, not or don't is not a grant, and the kind's words
+must sit in one clause. It fails open with no open run, no `--epic` or no
+grant for the epic, because then there is no grant to quote. It fails closed
+when a grant has no covering line: gitback #745 sat parked for 7 hours on a
+refused quoted grant.
+
 ### `scripts/cos/permissions.mjs`: `const covers = (entry, verb) => {`
 
 `Bash(afk:*)`, `Bash(afk *)` and `Bash(afk cos *)` cover `afk cos ask`; a bare

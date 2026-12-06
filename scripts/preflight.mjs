@@ -147,8 +147,14 @@ if (isMainModule(import.meta.url)) {
   if (permissions) console.log(renderPermissions(permissions));
   const checkout = flags.cos ? checkoutSettingsProbe({ root: cwdRoot }) : null;
   if (checkout) console.log(renderCheckoutSettings(checkout));
-  const grantTexts = (openRun()?.events ?? []).filter((event) => event.kind === "grant").map((event) => String(event.text ?? ""));
-  const grants = flags.cos ? grantsProbe({ grants: grantTexts, root: cwdRoot }) : null;
+  const epicNumber = /\d+$/.exec(String(flags.epic ?? ""))?.[0];
+  const grants = flags.cos && epicNumber
+    ? grantsProbe({
+      grants: (openRun()?.events ?? []).filter((event) => event.kind === "grant").map((event) => String(event.text ?? "")),
+      epic: epicNumber,
+      root: cwdRoot,
+    })
+    : null;
   if (grants) console.log(renderGrants(grants));
   const cosOk = (permissions?.ok ?? true) && (checkout?.ok ?? true) && (grants?.ok ?? true);
   if (permissions && !existsSync(configPath(cwdRoot))) process.exit(cosOk ? 0 : 1);
