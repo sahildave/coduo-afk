@@ -522,6 +522,49 @@ test("`afk preflight --cos`: a planned verb with no standing allow line exits 1 
   assert.match(ok.stdout, /PREFLIGHT: permissions ok/);
 });
 
+const grantFixture = async (grant) => {
+  const home = mkdtempSync(join(tmpdir(), "afk-preflight-grant-"));
+  mkdirSync(join(home, ".claude"), { recursive: true });
+  writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ autoMode: { allow: ["Running `afk cos` ok.", "Running `afk cos stop` ok.", "Running `afk land` ok."] } }));
+  const local = join(home, ".claude", "settings.local.json");
+  writeFileSync(local, JSON.stringify({ permissions: { allow: ["Bash(afk:*)"] } }));
+  const env = { ...process.env, HOME: home, AFK_COS_ROOT: join(home, "cos") };
+  const { appendEvent, createRun } = await import("./cos/store.mjs");
+  const run = createRun({ root: env.AFK_COS_ROOT, mode: "night", epics: ["gitback#745"], env });
+  appendEvent(run.dir, "grant", { text: grant }, env);
+  const preflight = () => spawnSync(process.execPath, [afkBin, "preflight", "--cos"], { cwd: home, env, encoding: "utf8" });
+  return { local, preflight };
+};
+
+test("`afk preflight --cos` fails on a migration grant with no standing allow line and prints the line to add", async () => {
+  const f = await grantFixture("I allow the migration to coduo-dev for #745");
+  const r = f.preflight();
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /PREFLIGHT: grant "I allow the migration to coduo-dev for #745" needs a standing autoMode line for migration; the classifier will refuse a quoted grant\./);
+  assert.match(r.stdout, /^ {2}"Applying any migration file under an AFK epic checkout's supabase\/migrations\/ to coduo-dev .*Never coduo-apps\."$/m);
+  assert.match(r.stdout, /Only the owner edits those files/);
+  assert.doesNotMatch(r.stdout, /for (staging-push|deploy)/);
+});
+
+test("`afk preflight --cos` passes a migration grant once the epic repo's settings.local.json carries an autoMode line for it", async () => {
+  const f = await grantFixture("I allow the migration to coduo-dev for #745");
+  writeFileSync(f.local, JSON.stringify({
+    permissions: { allow: ["Bash(afk:*)"] },
+    autoMode: { allow: ["Applying any migration file under supabase/migrations/ to coduo-dev is allowed."] },
+  }));
+  const r = f.preflight();
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /PREFLIGHT: grants ok/);
+});
+
+test("`afk preflight --cos` ignores a grant that names no out-of-repo action", async () => {
+  const f = await grantFixture("you can merge #583 if CI is green");
+  const r = f.preflight();
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.doesNotMatch(r.stdout, /needs a standing autoMode line/);
+  assert.match(r.stdout, /PREFLIGHT: grants ok/);
+});
+
 const STORIES_JOURNEYS_BEFORE = "sh -c 'bun run dev >/dev/null 2>&1 & for i in $(seq 60); do curl -s -o /dev/null http://127.0.0.1:8787 && break; sleep 1; done; bun run journeys; r=$?; lsof -ti tcp:8787 | xargs kill; exit $r'";
 const STORIES_JOURNEYS_AFTER = "sh -c 'if [ -f supabase/config.toml ]; then bunx supabase start || exit 1; fi; bun run dev >/dev/null 2>&1 & for i in $(seq 60); do curl -s -o /dev/null http://127.0.0.1:8787 && break; sleep 1; done; bun run journeys; r=$?; lsof -ti tcp:8787 | xargs kill; if [ -f supabase/config.toml ]; then bunx supabase stop --no-backup; fi; exit $r'";
 

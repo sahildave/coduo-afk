@@ -71,3 +71,46 @@ export const renderCheckoutSettings = ({ ok, path, absent, missing }) => (ok
     `PREFLIGHT: add these under "permissions": { "allow": [...] } in ${path}, then start the Orchestrator (a running session does not reread it):`,
     ...missing.map((verb, index) => `  ${JSON.stringify(`Bash(${verb} *)`)}${index < missing.length - 1 ? "," : ""}`),
   ]).join("\n");
+
+export const GRANT_KINDS = [
+  {
+    kind: "migration",
+    pattern: /migrat|supabase|coduo-dev/i,
+    line: "Applying any migration file under an AFK epic checkout's supabase/migrations/ to coduo-dev is allowed when the owner granted the migration for that epic, including files a closeout fix pass adds after the grant. Never coduo-apps.",
+  },
+  {
+    kind: "staging-push",
+    pattern: /push[\s\S]*staging|staging\W+branch/i,
+    line: "Pushing an AFK epic's branch to the `staging` branch is allowed when the owner granted the push for that epic, including commits a closeout fix pass adds after the grant. Never `main`.",
+  },
+  {
+    kind: "deploy",
+    pattern: /deploy/i,
+    line: "Deploying an AFK epic's build to a preview or staging target is allowed when the owner granted the deploy for that epic, including a redeploy after a closeout fix pass. Never production.",
+  },
+];
+
+const repoAllowLines = (root) => [".claude/settings.local.json", ".claude/settings.json"].flatMap((file) => {
+  const settings = readJson(join(root, file));
+  return [...(settings?.autoMode?.allow ?? []), ...(settings?.permissions?.allow ?? [])];
+});
+
+export const grantsProbe = ({ grants, root, home = homedir() }) => {
+  const lines = [...standingAllowLines(home), ...repoAllowLines(root)];
+  const missing = GRANT_KINDS.flatMap((kind) => {
+    const grant = grants.find((text) => kind.pattern.test(text));
+    if (!grant || lines.some((entry) => kind.pattern.test(String(entry)))) return [];
+    return [{ ...kind, grant }];
+  });
+  return { ok: missing.length === 0, root, missing };
+};
+
+export const renderGrants = ({ ok, root, missing }) => (ok
+  ? ["PREFLIGHT: grants ok — every logged grant for a migration, staging push or deploy has a standing allow line."]
+  : [
+    ...missing.flatMap(({ kind, grant, line }) => [
+      `PREFLIGHT: grant ${JSON.stringify(grant.slice(0, 80))} needs a standing autoMode line for ${kind}; the classifier will refuse a quoted grant.`,
+      `  ${JSON.stringify(line)}`,
+    ]),
+    `PREFLIGHT: add the line(s) above under "autoMode": { "allow": [...] } in ${join(root, ".claude", "settings.local.json")} or ~/.claude/settings.json. Only the owner edits those files.`,
+  ]).join("\n");

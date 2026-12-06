@@ -13,7 +13,8 @@ import {
 } from "./auto.mjs";
 import { baselineCommands, configPath, currentRepo, isMainModule, loadConfig, parseArgv, root as cwdRoot, run } from "./lib.mjs";
 import { preflightBlockers, preflightWarnings } from "./scheduler.mjs";
-import { checkoutSettingsProbe, permissionsProbe, renderCheckoutSettings, renderPermissions } from "./cos/permissions.mjs";
+import { checkoutSettingsProbe, grantsProbe, permissionsProbe, renderCheckoutSettings, renderGrants, renderPermissions } from "./cos/permissions.mjs";
+import { openRun } from "./cos/store.mjs";
 import { quietHostLoad, waitForQuietHost, withGateLock } from "./gate-lock.mjs";
 import { infisicalBlocker } from "./infisical.mjs";
 import { createRoleCwd, removeRoleCwd } from "./worktree.mjs";
@@ -146,7 +147,10 @@ if (isMainModule(import.meta.url)) {
   if (permissions) console.log(renderPermissions(permissions));
   const checkout = flags.cos ? checkoutSettingsProbe({ root: cwdRoot }) : null;
   if (checkout) console.log(renderCheckoutSettings(checkout));
-  const cosOk = (permissions?.ok ?? true) && (checkout?.ok ?? true);
+  const grantTexts = (openRun()?.events ?? []).filter((event) => event.kind === "grant").map((event) => String(event.text ?? ""));
+  const grants = flags.cos ? grantsProbe({ grants: grantTexts, root: cwdRoot }) : null;
+  if (grants) console.log(renderGrants(grants));
+  const cosOk = (permissions?.ok ?? true) && (checkout?.ok ?? true) && (grants?.ok ?? true);
   if (permissions && !existsSync(configPath(cwdRoot))) process.exit(cosOk ? 0 : 1);
   if (!existsSync(configPath(cwdRoot))) {
     console.log(`PREFLIGHT: no .afk-setup/config.yaml at ${configPath(cwdRoot)} — nothing to probe against.`);
