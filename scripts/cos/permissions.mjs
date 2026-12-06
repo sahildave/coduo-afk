@@ -76,26 +76,24 @@ const GRANT_KINDS = [
   {
     kind: "migration",
     grant: [/\bmigrat/i],
-    allow: [/\bmigration/i, /coduo-dev/i],
     line: "Applying any migration file under an AFK epic checkout's supabase/migrations/ to coduo-dev is allowed when the owner granted the migration for that epic, including files a closeout fix pass adds after the grant. Never coduo-apps.",
   },
   {
     kind: "staging-push",
     grant: [/\bpush/i, /\bstaging\b/i],
-    allow: [/\bpush/i, /\bstaging\b/i],
     line: "Pushing an AFK epic's branch to the `staging` branch is allowed when the owner granted the push for that epic, including commits a closeout fix pass adds after the grant. Never `main`.",
   },
   {
     kind: "deploy",
     grant: [/\bdeploy/i],
-    allow: [/\bdeploy/i],
     line: "Deploying an AFK epic's build to a preview or staging target is allowed when the owner granted the deploy for that epic, including a redeploy after a closeout fix pass. Never production.",
   },
-];
+].map((kind) => {
+  const tag = `[afk-grant:${kind.kind}]`;
+  return { ...kind, tag, line: `${kind.line} ${tag}` };
+});
 
-const NEGATED = /^\W*(?:never|no|not|don['’]?t|do\s+not)\b/i;
-
-const clauses = (text) => String(text).split(/[.;:!?\n,]|\bbut\b/i).filter((clause) => !NEGATED.test(clause));
+const clauses = (text) => String(text).split(/[.;:!?\n,]|\bbut\b/i);
 
 const saysAll = (text, patterns) => clauses(text).some((clause) => patterns.every((pattern) => pattern.test(clause)));
 
@@ -112,7 +110,7 @@ export const grantsProbe = ({ grants, epic, root, home = homedir() }) => {
   const lines = autoModeLines(home, root);
   const missing = GRANT_KINDS.flatMap((kind) => {
     const grant = mine.find((text) => saysAll(text, kind.grant));
-    if (!grant || lines.some((entry) => saysAll(entry, kind.allow))) return [];
+    if (!grant || lines.some((entry) => String(entry).includes(kind.tag))) return [];
     return [{ ...kind, grant }];
   });
   return { ok: missing.length === 0, epic, root, missing };
