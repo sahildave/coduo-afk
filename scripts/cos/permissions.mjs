@@ -85,7 +85,7 @@ const GRANT_KINDS = [
   },
   {
     kind: "deploy",
-    grant: [/\bdeploy/i],
+    grant: [/deploy/i],
     line: "Deploying an AFK epic's build to a preview or staging target is allowed when the owner granted the deploy for that epic, including a redeploy after a closeout fix pass. Never production.",
   },
 ].map((kind) => {
@@ -93,9 +93,9 @@ const GRANT_KINDS = [
   return { ...kind, tag, line: `${kind.line} ${tag}` };
 });
 
-const clauses = (text) => String(text).split(/[.;:!?\n,]|\bbut\b/i);
+const sentences = (text) => String(text).split(/[;!?\n]|\.\s/);
 
-const saysAll = (text, patterns) => clauses(text).some((clause) => patterns.every((pattern) => pattern.test(clause)));
+const saysAll = (text, patterns) => sentences(text).some((sentence) => patterns.every((pattern) => pattern.test(sentence)));
 
 const autoModeLines = (home, root) => [
   join(home, ".claude", "settings.json"),

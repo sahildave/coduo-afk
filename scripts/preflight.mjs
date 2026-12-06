@@ -156,6 +156,7 @@ if (isMainModule(import.meta.url)) {
     })
     : null;
   if (grants) console.log(renderGrants(grants));
+  if (flags.cos && flags.epic && !epicNumber) console.log("PREFLIGHT: grant check skipped — --epic has no issue number.");
   const cosOk = (permissions?.ok ?? true) && (checkout?.ok ?? true) && (grants?.ok ?? true);
   if (permissions && !existsSync(configPath(cwdRoot))) process.exit(cosOk ? 0 : 1);
   if (!existsSync(configPath(cwdRoot))) {

@@ -627,6 +627,47 @@ for (const [grant, kind] of [
   });
 }
 
+for (const [grant, kind] of [
+  ["you may redeploy #745", "deploy"],
+  ["Redeploy #745 to preview", "deploy"],
+  ["re-deploy #745", "deploy"],
+  ["you can push #745, once CI is green, to staging", "staging-push"],
+  ["Staging: push #745 is fine", "staging-push"],
+  ["push #745 (branch feat/v1.2) to staging", "staging-push"],
+]) {
+  test(`\`afk preflight --cos\` counts a grant that names the kind in one sentence: ${grant}`, async (t) => {
+    const f = await grantFixture(t, grant);
+    const r = f.preflight();
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stdout, new RegExp(`needs a standing autoMode line for ${kind}`));
+  });
+}
+
+test("`afk preflight --cos` ignores a grant for #7451 when checking #745", async (t) => {
+  const f = await grantFixture(t, "I allow the migration to coduo-dev for #7451");
+  const r = f.preflight();
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.doesNotMatch(r.stdout, /needs a standing autoMode line/);
+});
+
+for (const [label, allow] of [
+  ["a near-miss tag", "Migrations are allowed. [afk-grant:migrations]"],
+  ["another kind's tag", "Deploying is allowed. [afk-grant:deploy]"],
+]) {
+  test(`\`afk preflight --cos\` does not let ${label} cover a migration grant`, async (t) => {
+    const f = await grantFixture(t, "I allow the migration to coduo-dev for #745", { repoAllow: [allow] });
+    const r = f.preflight();
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stdout, /needs a standing autoMode line for migration/);
+  });
+}
+
+test("`afk preflight --cos --epic` with no number says the grant check was skipped", async (t) => {
+  const f = await grantFixture(t, "I allow the migration to coduo-dev for #745");
+  const r = f.preflight("--cos", "--epic");
+  assert.match(r.stdout, /^PREFLIGHT: grant check skipped — --epic has no issue number\.$/m);
+});
+
 test("`afk preflight --cos` does not count push and staging in separate sentences as a staging push", async (t) => {
   const f = await grantFixture(t, "push the branch for #745; staging later");
   const r = f.preflight();
