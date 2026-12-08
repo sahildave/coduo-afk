@@ -158,6 +158,6 @@ settled in two rounds.
 | CoS processes section | I conceded, cut | 0 `process` events in the open run; `afk cos stop` and the handoff already read that register |
 | Simulators, `phases.jsonl`, herdr panes, new state fields, wave mode | agreed, cut | — |
 
-Follow-up, not in this change: `afk cos checkin` still calls a run stalled from the log's age
-(`checkin.mjs:72`), so it can say "stalled" while `afk ps` says ALIVE. The skill rule
-"`afk ps` decides" covers it until the check-in reads liveness the same way.
+Folded in after the debate, at the chief of staff's ruling: `afk cos checkin` reads the same
+liveness. ALIVE is never stalled, DEAD always is, and a run with no recorded pid (EXITED, or
+no state) keeps the old log-age rule. Each check-in run records `liveness`.

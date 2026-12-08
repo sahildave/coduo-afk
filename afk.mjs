@@ -645,7 +645,11 @@ export const HELP_SECTIONS = {
   cos checkin                  One check-in, no model and no session messages:
                                every run's state, the gate lock, Orchestrator
                                idle times, PR and Vercel status and
-                               vercel-deploys-left. Appends one checkin event;
+                               vercel-deploys-left. A run is stalled when its
+                               recorded orchestrator is DEAD (as \`afk ps\`
+                               reads it), never when it is ALIVE; with no
+                               recorded pid, when its log is quiet 55 min.
+                               Appends one checkin event;
                                notifies on a stall, an open gate, a red deploy
                                or a finished run.
   cos handoff <session> [--notes-file=<path>] | --auto <session>
