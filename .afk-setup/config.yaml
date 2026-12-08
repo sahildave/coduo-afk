@@ -55,6 +55,9 @@ launchStatus: pre-launch
 merge:
   ci: none
 
+land:
+  ownerApproval: delegated
+
 # Paths whose change widens what an agent may do unattended, so a bad one is not
 # undone by a revert after it has run. A task naming one needs `gate: before` or
 # a waiver on the epic, and the merge verb refuses a PR that touches one.
