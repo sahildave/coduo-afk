@@ -17,6 +17,7 @@ export const commands = {
   auto: ["auto.mjs"],
   run: ["run.mjs"],
   status: ["status.mjs"],
+  ps: ["ps.mjs"],
   finish: ["finish.mjs"],
   merge: ["merge.mjs"],
   reset: ["reset-task.mjs"],
@@ -55,6 +56,7 @@ export const COMMAND_FLAGS = {
   auto: ["dag", "base", "task", "runtime", "instructions", "accept", "force", "epic-base", "refresh-auth"],
   run: ["task", "dag", "base", "runtime", "dry-run"],
   status: [],
+  ps: ["epic", "json"],
   finish: ["discard-untracked"],
   merge: ["repo", "root", "dry-run", "wait"],
   reset: ["root"],
@@ -325,6 +327,27 @@ export const HELP_SECTIONS = {
                                including a full gate waiting on another epic's
                                gate lock (one full gate at a time per machine;
                                \`gateLock: false\` in config turns it off)`,
+  ps: `  ps [--epic=<n>] [--json]     What runs right now on this machine, and whether
+                               it is alive. Read-only, offline, no notification.
+                               Reads every root in ~/.afk-claude/cos/started-roots.json
+                               plus this checkout. Per run: ALIVE (recorded
+                               orchestrator pid answers kill -0), EXITED (pid
+                               cleared on an orderly exit, with the reason and
+                               the state's age) or DEAD (pid recorded, not
+                               running, or reused); the phase (integration,
+                               lanes, closeout review, closeout fix, closeout
+                               gate) and for how long; the last log line and its
+                               age; every process under the orchestrator and
+                               every recorded lane pid. Then the gate lock:
+                               free, held (by whom, since when) or stale.
+                               Never decide a run is dead from a log tail or
+                               pgrep; this verb decides.
+                                 --epic=<n>  every recorded run of that epic,
+                                       alive or not. Exit 1 when none has
+                                       state yet (plan review writes none).
+                                 --json      the same report as JSON
+                               Without --epic it lists ALIVE runs and runs DEAD
+                               within 24 h.`,
   finish: `  finish                       End-of-run checklist for a run whose tasks have
                                all stopped: print the closeout review already on
                                disk, remove the lane worktrees and branches the
