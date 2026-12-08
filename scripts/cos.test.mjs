@@ -387,6 +387,34 @@ test("check-in: a \"no dashboard\" run whose log stopped moving raises the stall
   assert.deepEqual(event.triggers.map((trigger) => `${trigger.kind}:${trigger.epic}`), ["stall:311"]);
 });
 
+test("check-in: liveness comes from the recorded pid, as afk ps reads it: ALIVE is never stalled, DEAD always is", () => {
+  const m = machine({ deploysLeft: "echo 12" });
+  assert.equal(m.cos("start", "--mode=day").status, 0);
+  const deadPid = spawnSync("true").pid;
+  const run = (name, epic, pid, logAgeMin) => {
+    const root = join(m.home, "runs", name);
+    mkdirSync(join(root, ".afk"), { recursive: true });
+    writeFileSync(join(root, ".afk", "state.json"), JSON.stringify({
+      orchestratorPid: pid, updatedAt: new Date().toISOString(),
+      dag: { epic, branch: `feat/${epic}`, tasks: [{ id: "1" }] }, tasks: { 1: { lifecycle: "passed" } }, epicClose: { lifecycle: "open" },
+    }));
+    writeFileSync(join(root, ".afk", "agent-auto.log"), "AUTO: closeout fix gate TIMED OUT\n");
+    const when = (Date.now() - logAgeMin * 60_000) / 1000;
+    utimesSync(join(root, ".afk", "agent-auto.log"), when, when);
+    return { ok: true, root, port: 4321, project: name, epic, branch: `feat/${epic}`, status: "stale" };
+  };
+  writeFileSync(m.env.AFK_COS_PEERS, JSON.stringify([run("run-alive", "321", process.pid, 90), run("run-dead", "322", deadPid, 1)]));
+  const r = m.cos("checkin");
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const [event] = m.events().filter((e) => e.kind === "checkin");
+  const byEpic = Object.fromEntries(event.runs.map((x) => [x.epic, x]));
+  assert.equal(byEpic["321"].liveness, "ALIVE");
+  assert.equal(byEpic["321"].stalled, false, "a live orchestrator with a 90-minute-old log and a stale dashboard read as stalled");
+  assert.equal(byEpic["322"].liveness, "DEAD");
+  assert.equal(byEpic["322"].stalled, true, "a dead recorded orchestrator with a fresh log did not read as stalled");
+  assert.deepEqual(event.triggers.map((trigger) => `${trigger.kind}:${trigger.epic}`), ["stall:322"]);
+});
+
 test("check-in: a run the store knows whose dashboard does not answer is counted and flagged not_answering, once", async () => {
   const m = machine({ deploysLeft: "echo 12" });
   const { freePort } = await import("./free-port.mjs");

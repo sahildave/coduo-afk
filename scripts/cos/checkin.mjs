@@ -6,6 +6,7 @@ import { gateLockPath, readGateHolder } from "../gate-lock.mjs";
 import { epicId, isLive, listRuns, openGates } from "../hub/runs.mjs";
 import { notify } from "../lib.mjs";
 import { transcriptAgeMin } from "../orchestrator-herdr.mjs";
+import { readRun as readLiveness, snapshotProcesses } from "../ps.mjs";
 import { appendEvent, nowMs } from "./store.mjs";
 
 export const STALL_MIN = 55;
@@ -62,14 +63,16 @@ const orchestrators = (now) => {
   });
 };
 
-const readRun = (peer, { now, left }) => {
+const readRun = (peer, { now, left, processes }) => {
   const state = readJson(join(peer.root, ".afk", "state.json"));
   const branch = state?.dag?.branch ?? peer.branch ?? null;
   const finished = state?.epicClose?.lifecycle === "closed";
   let logAgeMin = null;
   try { logAgeMin = Math.round((now - statSync(join(peer.root, ".afk", "agent-auto.log")).mtimeMs) / 60_000); } catch {}
   const live = isLive(peer);
-  const stalled = !finished && (peer.status === "stale" || (live && logAgeMin !== null && logAgeMin >= STALL_MIN));
+  const liveness = readLiveness(peer.root, { processes, now: Date.now() })?.status ?? null;
+  const byLog = peer.status === "stale" || (live && logAgeMin !== null && logAgeMin >= STALL_MIN);
+  const stalled = !finished && liveness !== "ALIVE" && (liveness === "DEAD" || byLog);
   const pr = pullRequest(peer.root, branch);
   let deploy = pr && pr !== "unknown" ? vercelState(pr.rollup) : "unknown";
   if (deploy === "red" && left === 0) deploy = "deploy_cap";
@@ -80,6 +83,7 @@ const readRun = (peer, { now, left }) => {
     epic: epicId(state?.dag?.epic) ?? epicId(peer.epic),
     branch,
     status: peer.status ?? "unknown",
+    liveness,
     progress: peer.progress ?? null,
     logAgeMin,
     gates: openGates(state),
@@ -130,7 +134,8 @@ export const closeFinishedAsks = (run, runs, env) => {
 export const checkin = async (run, env = process.env) => {
   const now = nowMs(env);
   const left = deploysLeft();
-  const runs = (await peers(env)).filter((peer) => peer?.root).map((peer) => readRun(peer, { now, left }));
+  const processes = snapshotProcesses();
+  const runs = (await peers(env)).filter((peer) => peer?.root).map((peer) => readRun(peer, { now, left, processes }));
   for (const line of closeFinishedAsks(run, runs, env)) console.log(line);
   const triggers = triggersOf(runs);
   const previous = run.events.filter((event) => event.kind === "checkin").at(-1);

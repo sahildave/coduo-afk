@@ -184,6 +184,7 @@ The `--dag=<path>` seam is still supported and takes the same JSON the bridge pr
 ```bash
 afk auto --dag=dag.json
 afk status
+afk ps --epic=<n>               # is it alive, what phase, for how long: machine-wide
 afk dashboard
 afk stats
 afk stats --efficiency <id>   # where a lane's tokens went; --json for machines
