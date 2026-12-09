@@ -588,3 +588,45 @@ test("ensureDraftPr picks the report up off disk, so no caller has to know the p
   assert.equal(bodyWrittenTo(join(dir, "empty")), body());
   rmSync(dir, { recursive: true, force: true });
 });
+
+const { closeoutReviewMarker, reviewMarker } = await import("./pr.mjs");
+
+test("the closeout posts a review marker for the PR head only when a clean review of a complete epic still describes that head", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "afk-review-marker-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const git = (...args) => spawnSync("git", args, { cwd: root, encoding: "utf8" }).stdout.trim();
+  const commitFile = (path, text) => {
+    mkdirSync(join(root, path, ".."), { recursive: true });
+    writeFileSync(join(root, path), text);
+    git("add", "-A");
+    git("-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-q", "-m", path);
+    return git("rev-parse", "HEAD");
+  };
+  git("init", "-q", "-b", "main");
+  const reviewed = commitFile("src/app.js", "1\n");
+  const swept = commitFile(".afk-runs/7/ACTION-REQUIRED.md", "x\n");
+  const clean = { head: reviewed, recommendation: "clean" };
+  const pr = (headRefOid, comments = []) => ({ number: 42, headRefOid, comments });
+
+  const posted = closeoutReviewMarker({ root, complete: true, verifier: clean, pr: pr(swept) });
+  assert.equal(posted.marker, reviewMarker(swept), JSON.stringify(posted));
+  assert.match(posted.body, new RegExp(reviewed.slice(0, 12)));
+
+  assert.deepEqual(closeoutReviewMarker({ root, complete: true, verifier: clean, pr: pr(swept, [{ body: reviewMarker(swept.slice(0, 7)) }]) }), { already: true });
+
+  for (const [args, reason] of [
+    [{ complete: false, verifier: clean, pr: pr(swept) }, /did not complete/],
+    [{ complete: true, verifier: null, pr: pr(swept) }, /no closeout review/],
+    [{ complete: true, verifier: { ...clean, skipped: "sandbox died" }, pr: pr(swept) }, /no closeout review/],
+    [{ complete: true, verifier: { ...clean, recommendation: "must-fix" }, pr: pr(swept) }, /recommends `must-fix`/],
+  ]) {
+    const result = closeoutReviewMarker({ root, ...args });
+    assert.equal(result.body, undefined);
+    assert.match(result.skip, reason);
+  }
+
+  const fixed = commitFile("src/app.js", "2\n");
+  const moved = closeoutReviewMarker({ root, complete: true, verifier: clean, pr: pr(fixed) });
+  assert.equal(moved.body, undefined);
+  assert.match(moved.skip, /more than the runner's bookkeeping/);
+});

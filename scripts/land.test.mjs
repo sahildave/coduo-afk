@@ -18,11 +18,13 @@ const PR = {
   comments: [{ author: { login: "owner" }, authorAssociation: "OWNER", body: "LGTM, land it.", createdAt: "2026-10-13T10:00:00Z" }],
 };
 
-const machine = (t, { pr = PR, checks = GREEN, checksExit = 0 } = {}) => {
+const REVIEWED = { author: { login: "reviewer-bot" }, body: `## Review\n\nNo findings.\n\n<!-- coduo-land-pr:reviewed ${HEAD.slice(0, 12)} -->`, createdAt: "2026-10-13T09:00:00Z" };
+
+const machine = (t, { pr = PR, checks = GREEN, checksExit = 0, reviewed = true } = {}) => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "afk-land-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(join(dir, "bin"));
-  writeFileSync(join(dir, "pr.json"), JSON.stringify(pr));
+  writeFileSync(join(dir, "pr.json"), JSON.stringify(reviewed ? { ...pr, comments: [...(pr.comments ?? []), REVIEWED] } : pr));
   writeFileSync(join(dir, "checks.json"), JSON.stringify(checks));
   writeFileSync(join(dir, "bin", "gh"), `#!/bin/sh
 echo "gh $*" >> "${dir}/calls.log"
@@ -54,6 +56,7 @@ test("afk land merges a green, owner-approved PR that is not a push to its base"
   assert.match(result.stdout, /PASS ci-green/);
   assert.match(result.stdout, /PASS not-a-base-push/);
   assert.match(result.stdout, /PASS owner-approval/);
+  assert.match(result.stdout, /PASS land-pr-review: /);
   assert.match(calls(), new RegExp(`gh pr merge 42 --repo acme/app --merge --match-head-commit ${HEAD}`));
   assert.match(result.stdout, /LAND: merged #42/);
 });
@@ -231,4 +234,37 @@ test("with merge.ci: none, a PR with zero checks passes ci-green naming the conf
     assert.match(result.stdout, expected);
     assert.equal(merged(m.calls()), false);
   }
+});
+
+test("afk land refuses a PR with no coduo-land-pr review at its head and names /coduo-land-pr", (t) => {
+  const { land, calls } = machine(t, { reviewed: false });
+  const result = land("42", "--repo=acme/app");
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stdout, /FAIL land-pr-review: .*\/coduo-land-pr 42/);
+  assert.match(result.stdout, /LAND: not merged; land-pr-review did not pass/);
+  assert.equal(merged(calls()), false);
+});
+
+test("afk land refuses a review marker for an older head; a 7-character prefix of the current head passes", (t) => {
+  const stale = machine(t, { reviewed: false, pr: { ...PR, comments: [...PR.comments, { body: `<!-- coduo-land-pr:reviewed ${"d".repeat(40)} -->` }] } });
+  const refused = stale.land("42", "--repo=acme/app");
+  assert.equal(refused.status, 1, refused.stdout);
+  assert.match(refused.stdout, /FAIL land-pr-review: .*cccccccccccc/);
+  assert.equal(merged(stale.calls()), false);
+
+  const short = machine(t, { reviewed: false, pr: { ...PR, comments: [...PR.comments, { body: `<!-- coduo-land-pr:reviewed ${HEAD.slice(0, 7)} -->` }] } });
+  const landed = short.land("42", "--repo=acme/app");
+  assert.equal(landed.status, 0, landed.stdout);
+  assert.match(short.calls(), /gh pr merge 42/);
+});
+
+test("with land.ownerApproval: delegated, a PR with no review marker is still refused", (t) => {
+  const { land, calls, dir } = machine(t, { reviewed: false, pr: { ...PR, comments: [] } });
+  mkdirSync(join(dir, ".afk-setup"));
+  writeFileSync(join(dir, ".afk-setup", "config.yaml"), "land:\n  ownerApproval: delegated\n");
+  const result = land("42", "--repo=acme/app");
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stdout, /PASS owner-approval: delegated/);
+  assert.match(result.stdout, /FAIL land-pr-review/);
+  assert.equal(merged(calls()), false);
 });

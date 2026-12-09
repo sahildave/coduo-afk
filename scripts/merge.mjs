@@ -4,7 +4,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { isMainModule, lifecycleOf, loadConfig, normalizeId, parseArgv, run, shellQuote } from "./lib.mjs";
 import { evaluateGuard, evaluateMergeGuards, guardsPassed } from "./merge-guards.mjs";
-import { findEpicPr, prMarker } from "./pr.mjs";
+import { findEpicPr, landReviewGuard, prMarker } from "./pr.mjs";
 import { outstandingGates } from "./scheduler.mjs";
 import { takeOver } from "./gate-lock.mjs";
 import { pidAlive } from "./dashboard-data.mjs";
@@ -218,7 +218,7 @@ export const mergeVerb = async ({
     const found = findEpicPr({ repo: slug, branch, exec, cwd: root });
     if (!found) return { refusal: `no PR exists for ${branch} in ${slug}. Nothing to merge.` };
     const pr = JSON.parse(ghOk(
-      `gh pr view ${found.number} --repo ${shellQuote(slug)} --json number,url,state,isDraft,headRefOid,baseRefName,body,title`,
+      `gh pr view ${found.number} --repo ${shellQuote(slug)} --json number,url,state,isDraft,headRefOid,baseRefName,body,title,comments`,
       `read PR #${found.number}`,
     ));
     const ctx = { root, epicId: epic, taskId: null, state, config, base: pr.baseRefName || "main", repo: slug, gh: exec, git, acceptanceRoot };
@@ -230,6 +230,7 @@ export const mergeVerb = async ({
     }
     guards.push(epicClosedGuard(state));
     guards.push(prHeadGuard({ pr, epic, branch, root, git }));
+    guards.push(landReviewGuard(pr));
     return { pr, guards };
   };
 

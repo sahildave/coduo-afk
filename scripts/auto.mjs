@@ -2846,6 +2846,32 @@ export const runAuto = async ({
     }
   };
 
+  const postReviewMarker = async (complete) => {
+    try {
+      const { closeoutReviewMarker, findEpicPr } = await import("./pr.mjs");
+      const branch = state.branch ?? dag.branch ?? null;
+      const repo = currentRepo(root);
+      const found = branch && repo ? findEpicPr({ repo, branch, cwd: root }) : null;
+      if (!found) return false;
+      const view = run(`gh pr view ${shellQuote(String(found.number))} --repo ${shellQuote(repo)} --json number,headRefOid,comments`, { cwd: root });
+      if (view.status !== 0) {
+        say(`AUTO: could not read PR #${found.number} for its review marker (${(view.stderr ?? "").trim().slice(0, 200)}); afk merge will refuse it until /coduo-land-pr ${found.number} reviews it.`);
+        return false;
+      }
+      const pr = JSON.parse(view.stdout);
+      const decided = closeoutReviewMarker({ root, complete, verifier: close.verifier, pr });
+      if (decided.already) return true;
+      if (decided.skip) {
+        say(`AUTO: no review marker on PR #${pr.number}: ${decided.skip}. afk merge refuses it until /coduo-land-pr ${pr.number} reviews it.`);
+        return false;
+      }
+      return commentOnPr({ what: "review marker", marker: decided.marker, body: decided.body, file: "pr-review-marker.md" });
+    } catch (error) {
+      say(`AUTO: could not post the review marker (${error.message}).`);
+      return false;
+    }
+  };
+
   const postRunAccount = async ({ markdown, fixReport }) => {
     const { renderFixerMarkdown } = await import("./fixer.mjs");
     return commentOnPr({
@@ -3045,6 +3071,7 @@ export const runAuto = async ({
     say(`AUTO: redoing the closeout of epic ${epicId ?? "(no id)"} at ${String(headSha(root) ?? "unknown").slice(0, 12)}; the earlier review is kept in state.epicClose.redos.`);
     const report = await ensureCloseoutVerifier(outcome);
     await runCloseoutFixer(report);
+    if (pr !== PR_OFF) await postReviewMarker(outcome.status === "complete");
     say(`AUTO: closeout redone — review of ${String(close.verifier?.head ?? "unknown").slice(0, 12)}${close.verifier?.recommendation ? ` recommends \`${close.verifier.recommendation}\`` : ""}. \`afk merge\` now judges this head.`);
   };
 
@@ -3150,6 +3177,7 @@ export const runAuto = async ({
     if (pr !== PR_OFF) {
       prRefresh = prRefresh.then(() => refreshEpicPr(report));
       await prRefresh;
+      await postReviewMarker(outcome.status === "complete");
     }
 
     await postRunAccount({ markdown, fixReport });

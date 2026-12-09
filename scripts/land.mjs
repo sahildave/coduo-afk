@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { configPath, currentRepo, isMainModule, loadConfig, run, shellQuote } from "./lib.mjs";
 import { pickMergeMethod, renderGuardLine } from "./merge.mjs";
+import { landReviewGuard } from "./pr.mjs";
 
 const PASS_STATES = new Set(["SUCCESS", "SKIPPED", "NEUTRAL"]);
 const WAIT_STATES = new Set(["PENDING", "QUEUED", "IN_PROGRESS", "EXPECTED", "WAITING", "REQUESTED"]);
@@ -111,7 +112,7 @@ export const cli = (args = process.argv.slice(2), { root = process.cwd(), gh = r
   if (pr.isDraft) { say(`LAND: #${number} is a draft; mark it ready first.`); return 1; }
 
   const owner = repo.split("/")[0];
-  const checks = [ciGreen({ gh: exec, repo, number, config }), notABasePush(pr), ownerApproval(pr, owner, { delegated })];
+  const checks = [ciGreen({ gh: exec, repo, number, config }), notABasePush(pr), ownerApproval(pr, owner, { delegated }), landReviewGuard(pr)];
   for (const result of checks) say(`  ${renderGuardLine(result)}`);
   if (checks.some((result) => result.status !== "pass")) {
     say(`LAND: not merged; ${checks.filter((result) => result.status !== "pass").map((result) => result.name).join(", ")} did not pass.`);

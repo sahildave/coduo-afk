@@ -122,6 +122,7 @@ const prJson = (fx, extra = {}) => JSON.stringify({
   headRefOid: fx.head,
   baseRefName: "main",
   body: `${prMarker(EPIC)}\nThe epic's PR.`,
+  comments: [{ body: `<!-- coduo-land-pr:reviewed ${fx.head} -->` }],
   ...extra,
 });
 const MERGED_PRS = JSON.stringify({ data: { repository: { pullRequests: { nodes: [
@@ -172,7 +173,7 @@ test("every guardrail passes: ready, one guarded merge, the issue closes, the br
     const before = measureRows().length;
     const { code, out } = await drive(fx, { gh });
     assert.equal(code, 0, out);
-    for (const name of ["review-at-head", "must-fix-cleared", "must-fix-count", "must-fix-one-way", "ci-green", "trial-merge", "one-way-door-paths", "launch-status", "epic-closed", "pr-head"]) {
+    for (const name of ["review-at-head", "must-fix-cleared", "must-fix-count", "must-fix-one-way", "ci-green", "trial-merge", "one-way-door-paths", "launch-status", "epic-closed", "pr-head", "land-pr-review"]) {
       assert.match(out, new RegExp(`^PASS ${name}: `, "m"), name);
     }
     const w = writes(gh.calls);
@@ -263,11 +264,12 @@ const FAILURES = [
     },
   }],
   ["epic-closed", { run: { state: (s) => ({ ...s, tasks: { ...s.tasks, 190: { lifecycle: "failed" } } }) } }],
-  ["pr-head", { gh: { pr: { headRefOid: "0".repeat(40) } } }],
+  ["pr-head", { gh: { pr: { headRefOid: "0".repeat(40), comments: [{ body: `<!-- coduo-land-pr:reviewed ${"0".repeat(40)} -->` }] } } }],
+  ["land-pr-review", { gh: { pr: { comments: [] } } }],
 ];
 
-test("the table names all eleven guardrails", () => {
-  assert.equal(new Set(FAILURES.map(([name]) => name)).size, 11);
+test("the table names all twelve guardrails", () => {
+  assert.equal(new Set(FAILURES.map(([name]) => name)).size, 12);
 });
 
 for (const [name, setup] of FAILURES) {
@@ -566,5 +568,27 @@ test("merge.author and merge.coAuthors are validated: a mapping of name and emai
     [{ coAuthors: ["B <b@example.test>"] }, /`merge\.coAuthors` needs `merge\.author`/],
   ]) {
     assert.throws(() => validateMergeConfig({ merge }), message);
+  }
+});
+
+test("no coduo-land-pr review at the PR's head refuses on both merge paths, names /coduo-land-pr, and merges nothing", async () => {
+  for (const [config, comments] of [
+    [CONFIG, []],
+    [CONFIG, [{ body: `<!-- coduo-land-pr:reviewed ${"d".repeat(40)} -->` }]],
+    [AUTHORED, []],
+  ]) {
+    const fx = makeRun();
+    try {
+      const before = git(fx.root, "ls-remote", "origin", "refs/heads/main");
+      const gh = fakeGh(script(fx, { pr: { comments } }));
+      const { code, out } = await drive(fx, { gh, config });
+      assert.equal(code, 1, out);
+      assert.match(out, /^FAIL land-pr-review: .*\/coduo-land-pr 42/m);
+      assert.match(out, /refused — failed: .*land-pr-review/);
+      assert.equal(gh.calls.some((call) => /^gh pr (merge|ready) /.test(call)), false, gh.calls.join("\n"));
+      assert.equal(git(fx.root, "ls-remote", "origin", "refs/heads/main"), before, "nothing was pushed to the base");
+    } finally {
+      cleanup(fx);
+    }
   }
 });
