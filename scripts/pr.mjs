@@ -28,12 +28,12 @@ export const reviewMarker = (sha) => `<!-- coduo-land-pr:reviewed ${sha} -->`;
 export const reviewedAtHead = ({ headRefOid = "", comments = [] }) =>
   (comments ?? []).some(({ body = "" }) => [...String(body).matchAll(REVIEW_MARKER)].some(([, sha]) => String(headRefOid).startsWith(sha)));
 
-export const landReviewGuard = (pr) => {
+export const landReviewGuard = (pr, { missing = "fail" } = {}) => {
   const name = "land-pr-review";
   const head = String(pr.headRefOid ?? "").slice(0, 12) || "(none)";
   return reviewedAtHead(pr)
     ? { name, status: "pass", evidence: `a coduo-land-pr review marker names head ${head}` }
-    : { name, status: "fail", evidence: `no coduo-land-pr review at head ${head}. Review it with /coduo-land-pr ${pr.number}, which posts the marker for this head; a push after a review needs a new one` };
+    : { name, status: missing, evidence: `no coduo-land-pr review at head ${head}. Review it with /coduo-land-pr ${pr.number}, which posts the marker for this head; a push after a review needs a new one` };
 };
 
 export const closeoutReviewMarker = ({ root, complete, verifier, pr, exec = run }) => {
@@ -48,7 +48,9 @@ export const closeoutReviewMarker = ({ root, complete, verifier, pr, exec = run 
   }
   return {
     marker: reviewMarker(pr.headRefOid),
-    body: `The closeout review of ${reviewed} recommends \`clean\`. Head ${head} adds only the runner's bookkeeping commits on top of it.\n`,
+    body: reviewed === head
+      ? `The closeout review of ${reviewed} recommends \`clean\`, and head ${head} is the reviewed commit.\n`
+      : `The closeout review of ${reviewed} recommends \`clean\`. Head ${head} adds only the runner's bookkeeping commits on top of it.\n`,
   };
 };
 

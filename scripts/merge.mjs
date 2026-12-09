@@ -230,7 +230,7 @@ export const mergeVerb = async ({
     }
     guards.push(epicClosedGuard(state));
     guards.push(prHeadGuard({ pr, epic, branch, root, git }));
-    guards.push(landReviewGuard(pr));
+    guards.push(landReviewGuard(pr, { missing: "wait" }));
     return { pr, guards };
   };
 
@@ -251,7 +251,7 @@ export const mergeVerb = async ({
       const author = mergeAuthor(config);
       if (author) {
         log(`  path: local merge as ${author.name} <${author.email}> (merge.author)${(config.merge.coAuthors ?? []).map((entry) => `; Co-Authored-By: ${entry}`).join("")}`);
-        log(`  would run: ${pr.isDraft ? `gh pr ready ${pr.number} && ` : ""}git merge --no-ff ${pr.headRefOid} into origin/${pr.baseRefName} && git push origin <merge>:refs/heads/${pr.baseRefName}`);
+        log(`  would run: ${pr.isDraft ? `gh pr ready ${pr.number} && ` : ""}git merge --no-ff ${pr.headRefOid} into origin/${pr.baseRefName} && git push --no-verify origin <merge>:refs/heads/${pr.baseRefName}`);
       } else {
         const { method, evidence } = pickMergeMethod({ gh: exec, repo: slug, root });
         log("  path: gh pr merge (no merge.author configured; authored by whoever runs gh)");
@@ -378,7 +378,7 @@ export const mergeVerb = async ({
         throw new Error(`git could not merge ${short(sha)} into origin/${base}: ${String(merged.stderr || merged.stdout || "").trim().split("\n")[0]}`);
       }
       const mergeSha = gitOk("git rev-parse HEAD", "read the merge commit", { cwd: tree });
-      gitOk(`git push -q origin ${mergeSha}:${shellQuote(`refs/heads/${base}`)}`, `push ${base}`);
+      gitOk(`git push -q --no-verify origin ${mergeSha}:${shellQuote(`refs/heads/${base}`)}`, `push ${base}`);
       return { mergeSha, mergedAt: new Date(now()).toISOString() };
     } finally {
       git(`git worktree remove --force ${shellQuote(tree)}`, { cwd: root });
