@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { atomicWrite, details, lifecycleOf, renderProgress, renderTaskGraphSection, run, shellQuote } from "./lib.mjs";
+import { atomicWrite, details, lifecycleOf, renderProgress, renderTaskGraphSection, reviewIsCurrentAt, run, shellQuote } from "./lib.mjs";
 import { readVerifierReport, renderVerifierMarkdown } from "./verifier.mjs";
 import { modelSwitchLine } from "./model-check.mjs";
 import { renderMidRunDefects } from "./defects.mjs";
@@ -21,6 +21,38 @@ export const prMode = (config) => {
 };
 
 export const prMarker = (epicId) => `<!-- afk:epic-pr ${epicId} -->`;
+
+const REVIEW_MARKER = /<!-- coduo-land-pr:reviewed ([0-9a-f]{7,40}) -->/g;
+export const reviewMarker = (sha) => `<!-- coduo-land-pr:reviewed ${sha} -->`;
+
+export const reviewedAtHead = ({ headRefOid = "", comments = [] }) =>
+  (comments ?? []).some(({ body = "" }) => [...String(body).matchAll(REVIEW_MARKER)].some(([, sha]) => String(headRefOid).startsWith(sha)));
+
+export const landReviewGuard = (pr, { missing = "fail" } = {}) => {
+  const name = "land-pr-review";
+  const head = String(pr.headRefOid ?? "").slice(0, 12) || "(none)";
+  return reviewedAtHead(pr)
+    ? { name, status: "pass", evidence: `a coduo-land-pr review marker names head ${head}` }
+    : { name, status: missing, evidence: `no coduo-land-pr review at head ${head}. Review it with /coduo-land-pr ${pr.number}, which posts the marker for this head; a push after a review needs a new one` };
+};
+
+export const closeoutReviewMarker = ({ root, complete, verifier, pr, exec = run }) => {
+  if (!complete) return { skip: "the epic did not complete" };
+  if (!verifier || verifier.skipped) return { skip: "no closeout review ran" };
+  if (verifier.recommendation !== "clean") return { skip: `the closeout review recommends \`${verifier.recommendation ?? "nothing"}\`` };
+  if (reviewedAtHead(pr)) return { already: true };
+  const reviewed = String(verifier.head).slice(0, 12);
+  const head = String(pr.headRefOid).slice(0, 12);
+  if (!reviewIsCurrentAt(root, verifier, pr.headRefOid, exec)) {
+    return { skip: `head ${head} has more than the runner's bookkeeping commits on top of the review of ${reviewed}` };
+  }
+  return {
+    marker: reviewMarker(pr.headRefOid),
+    body: reviewed === head
+      ? `The closeout review of ${reviewed} recommends \`clean\`, and head ${head} is the reviewed commit.\n`
+      : `The closeout review of ${reviewed} recommends \`clean\`. Head ${head} adds only the runner's bookkeeping commits on top of it.\n`,
+  };
+};
 
 const LIFECYCLE_ORDER = [
   "awaiting_acceptance",

@@ -122,6 +122,7 @@ const prJson = (fx, extra = {}) => JSON.stringify({
   headRefOid: fx.head,
   baseRefName: "main",
   body: `${prMarker(EPIC)}\nThe epic's PR.`,
+  comments: [{ body: `<!-- coduo-land-pr:reviewed ${fx.head} -->` }],
   ...extra,
 });
 const MERGED_PRS = JSON.stringify({ data: { repository: { pullRequests: { nodes: [
@@ -172,7 +173,7 @@ test("every guardrail passes: ready, one guarded merge, the issue closes, the br
     const before = measureRows().length;
     const { code, out } = await drive(fx, { gh });
     assert.equal(code, 0, out);
-    for (const name of ["review-at-head", "must-fix-cleared", "must-fix-count", "must-fix-one-way", "ci-green", "trial-merge", "one-way-door-paths", "launch-status", "epic-closed", "pr-head"]) {
+    for (const name of ["review-at-head", "must-fix-cleared", "must-fix-count", "must-fix-one-way", "ci-green", "trial-merge", "one-way-door-paths", "launch-status", "epic-closed", "pr-head", "land-pr-review"]) {
       assert.match(out, new RegExp(`^PASS ${name}: `, "m"), name);
     }
     const w = writes(gh.calls);
@@ -263,10 +264,10 @@ const FAILURES = [
     },
   }],
   ["epic-closed", { run: { state: (s) => ({ ...s, tasks: { ...s.tasks, 190: { lifecycle: "failed" } } }) } }],
-  ["pr-head", { gh: { pr: { headRefOid: "0".repeat(40) } } }],
+  ["pr-head", { gh: { pr: { headRefOid: "0".repeat(40), comments: [{ body: `<!-- coduo-land-pr:reviewed ${"0".repeat(40)} -->` }] } } }],
 ];
 
-test("the table names all eleven guardrails", () => {
+test("the table names all eleven guardrails that fail", () => {
   assert.equal(new Set(FAILURES.map(([name]) => name)).size, 11);
 });
 
@@ -423,6 +424,33 @@ test("--wait: a check pending on the first poll and green on the second merges o
   }
 });
 
+test("a missing land-pr review waits like a pending check: refused without --wait, merged under --wait once the marker lands", async () => {
+  const fx = makeRun();
+  try {
+    const bare = fakeGh(script(fx, { pr: { comments: [] } }));
+    const refused = await drive(fx, { gh: bare });
+    assert.equal(refused.code, 1, refused.out);
+    assert.match(refused.out, /^WAIT land-pr-review: no coduo-land-pr review at head/m);
+    assert.match(bare.comments[0], /waiting on land-pr-review\./);
+
+    let polls = 0;
+    const view = () => {
+      polls += 1;
+      return { stdout: prJson(fx, polls === 1 ? { comments: [] } : {}) };
+    };
+    const gh = fakeGh([[/^gh pr view 42 .*--json number,url/, view], ...script(fx)]);
+    let clock = Date.parse("2026-10-06T00:00:00Z");
+    const slept = [];
+    const sleep = async (ms) => { slept.push(ms); clock += ms; };
+    const { code, out } = await drive(fx, { gh, wait: 8, sleep, now: () => clock });
+    assert.equal(code, 0, out);
+    assert.deepEqual(slept, [5 * 60 * 1000]);
+    assert.equal(gh.calls.filter((call) => call.startsWith("gh pr merge")).length, 1);
+  } finally {
+    cleanup(fx);
+  }
+});
+
 test("--wait: a fail exits at once without polling", async () => {
   const fx = makeRun();
   try {
@@ -516,6 +544,20 @@ test("merge.author: a local --no-ff merge of the guarded head, as that author wi
   }
 });
 
+test("merge.author: the merge commit is pushed past the base's pre-push hook, which refuses any push whose commit is not checked out", async () => {
+  const fx = makeRun();
+  try {
+    const hook = join(fx.root, git(fx.root, "rev-parse", "--git-path", "hooks/pre-push"));
+    writeFileSync(hook, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    const gh = fakeGh([headRow({ stdout: JSON.stringify({ headRefOid: fx.head }) }), ...script(fx, { omit: ["pr merge"] })]);
+    const { code, out } = await drive(fx, { gh, config: AUTHORED });
+    assert.equal(code, 0, out);
+    assert.equal(originLog(fx, "%P").split(" ")[1], fx.head);
+  } finally {
+    cleanup(fx);
+  }
+});
+
 test("merge.author: a head that moved between the guardrails and the merge refuses and pushes nothing", async () => {
   const fx = makeRun();
   try {
@@ -566,5 +608,27 @@ test("merge.author and merge.coAuthors are validated: a mapping of name and emai
     [{ coAuthors: ["B <b@example.test>"] }, /`merge\.coAuthors` needs `merge\.author`/],
   ]) {
     assert.throws(() => validateMergeConfig({ merge }), message);
+  }
+});
+
+test("no coduo-land-pr review at the PR's head waits on both merge paths, names /coduo-land-pr, and merges nothing", async () => {
+  for (const [config, comments] of [
+    [CONFIG, []],
+    [CONFIG, [{ body: `<!-- coduo-land-pr:reviewed ${"d".repeat(40)} -->` }]],
+    [AUTHORED, []],
+  ]) {
+    const fx = makeRun();
+    try {
+      const before = git(fx.root, "ls-remote", "origin", "refs/heads/main");
+      const gh = fakeGh(script(fx, { pr: { comments } }));
+      const { code, out } = await drive(fx, { gh, config });
+      assert.equal(code, 1, out);
+      assert.match(out, /^WAIT land-pr-review: .*\/coduo-land-pr 42/m);
+      assert.match(out, /refused — waiting on land-pr-review/);
+      assert.equal(gh.calls.some((call) => /^gh pr (merge|ready) /.test(call)), false, gh.calls.join("\n"));
+      assert.equal(git(fx.root, "ls-remote", "origin", "refs/heads/main"), before, "nothing was pushed to the base");
+    } finally {
+      cleanup(fx);
+    }
   }
 });

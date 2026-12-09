@@ -341,7 +341,10 @@ Every Claude live check is unchanged and still runs:
 
 `afk merge <epic>` (`scripts/merge.mjs`, #189) is the one command that lets an
 agent merge a PR. It merges only when every guardrail in
-`scripts/merge-guards.mjs` passes, plus its own `epic-closed` and `pr-head`.
+`scripts/merge-guards.mjs` passes, plus its own `epic-closed`, `pr-head` and
+`land-pr-review` (a `<!-- coduo-land-pr:reviewed <sha> -->` comment for the
+PR's current head, the marker the coduo-gate hook demands of a Bash
+`gh pr merge`).
 Each merge uses `--match-head-commit`. No flag skips a guardrail.
 
 **Who runs it.** The chief of staff, the orchestrating session outside the

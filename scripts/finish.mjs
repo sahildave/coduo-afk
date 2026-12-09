@@ -248,7 +248,7 @@ const cli = async () => {
   }
 
   console.log('FINISH: nothing was merged. When the review above satisfies you:');
-  console.log(branch ? `  gh pr merge ${branch}` : '  gh pr merge <branch>');
+  console.log(branch ? `  /coduo-land-pr ${branch}` : '  /coduo-land-pr <branch>');
   return 0;
 };
 

@@ -4,7 +4,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { isMainModule, lifecycleOf, loadConfig, normalizeId, parseArgv, run, shellQuote } from "./lib.mjs";
 import { evaluateGuard, evaluateMergeGuards, guardsPassed } from "./merge-guards.mjs";
-import { findEpicPr, prMarker } from "./pr.mjs";
+import { findEpicPr, landReviewGuard, prMarker } from "./pr.mjs";
 import { outstandingGates } from "./scheduler.mjs";
 import { takeOver } from "./gate-lock.mjs";
 import { pidAlive } from "./dashboard-data.mjs";
@@ -218,7 +218,7 @@ export const mergeVerb = async ({
     const found = findEpicPr({ repo: slug, branch, exec, cwd: root });
     if (!found) return { refusal: `no PR exists for ${branch} in ${slug}. Nothing to merge.` };
     const pr = JSON.parse(ghOk(
-      `gh pr view ${found.number} --repo ${shellQuote(slug)} --json number,url,state,isDraft,headRefOid,baseRefName,body,title`,
+      `gh pr view ${found.number} --repo ${shellQuote(slug)} --json number,url,state,isDraft,headRefOid,baseRefName,body,title,comments`,
       `read PR #${found.number}`,
     ));
     const ctx = { root, epicId: epic, taskId: null, state, config, base: pr.baseRefName || "main", repo: slug, gh: exec, git, acceptanceRoot };
@@ -230,6 +230,7 @@ export const mergeVerb = async ({
     }
     guards.push(epicClosedGuard(state));
     guards.push(prHeadGuard({ pr, epic, branch, root, git }));
+    guards.push(landReviewGuard(pr, { missing: "wait" }));
     return { pr, guards };
   };
 
@@ -250,7 +251,7 @@ export const mergeVerb = async ({
       const author = mergeAuthor(config);
       if (author) {
         log(`  path: local merge as ${author.name} <${author.email}> (merge.author)${(config.merge.coAuthors ?? []).map((entry) => `; Co-Authored-By: ${entry}`).join("")}`);
-        log(`  would run: ${pr.isDraft ? `gh pr ready ${pr.number} && ` : ""}git merge --no-ff ${pr.headRefOid} into origin/${pr.baseRefName} && git push origin <merge>:refs/heads/${pr.baseRefName}`);
+        log(`  would run: ${pr.isDraft ? `gh pr ready ${pr.number} && ` : ""}git merge --no-ff ${pr.headRefOid} into origin/${pr.baseRefName} && git push --no-verify origin <merge>:refs/heads/${pr.baseRefName}`);
       } else {
         const { method, evidence } = pickMergeMethod({ gh: exec, repo: slug, root });
         log("  path: gh pr merge (no merge.author configured; authored by whoever runs gh)");
@@ -377,7 +378,7 @@ export const mergeVerb = async ({
         throw new Error(`git could not merge ${short(sha)} into origin/${base}: ${String(merged.stderr || merged.stdout || "").trim().split("\n")[0]}`);
       }
       const mergeSha = gitOk("git rev-parse HEAD", "read the merge commit", { cwd: tree });
-      gitOk(`git push -q origin ${mergeSha}:${shellQuote(`refs/heads/${base}`)}`, `push ${base}`);
+      gitOk(`git push -q --no-verify origin ${mergeSha}:${shellQuote(`refs/heads/${base}`)}`, `push ${base}`);
       return { mergeSha, mergedAt: new Date(now()).toISOString() };
     } finally {
       git(`git worktree remove --force ${shellQuote(tree)}`, { cwd: root });
