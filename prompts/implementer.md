@@ -22,8 +22,7 @@ Builder rules:
 - Do not modify the external coduo-afk runner installation, .afk-setup/, docs/progress.md, docs/progress/, agent-auto.log, .afk/, .agent-locks/, AGENTS.md, PLANNER.md, or planning/. A project-owned scripts/ directory is ordinary task code.
 - Do not modify dependency manifests or lockfiles.
 - Never stop processes with `pkill`, `killall` or any pattern match: sibling lanes run dev servers on this machine. Stop only a pid you started yourself.
-- Use allowed paths as advisory scope as the runner currently does; investigate and run tests as needed.
-- Run every check in your OWN shell and wait for it there. Do not delegate work to a sub-agent: the `Task` tool is denied to you, and a lane that waits on one waits past its deadline with the work already done. Your required checks above take seconds; run them directly.
+- Run every check in your OWN shell and wait for it there. Do not delegate work to a sub-agent: the `Task` tool is denied to you, and a lane that waits on one waits past its deadline with the work already done.
 - Write the task completion report requested by the specification, under these headings, then stop:
   - `Needs a human` — anything you could not do and why; "nothing" if so.
   - `Changed` — what you changed, by file.
