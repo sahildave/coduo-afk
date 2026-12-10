@@ -14,6 +14,9 @@ export const DEFAULT_TIERS = {
 };
 export const TIERS = ["critical", "routine"];
 
+export const criticalModel = (config) =>
+  routingTiers(config).critical.find((entry) => entry.backend === "claude")?.model ?? CLAUDE_FALLBACK_MODEL;
+
 const ENTRY_RE = /^([a-z]+)\/([^@\s]+)(?:@([a-z]+))?$/;
 
 const tierEntry = (raw, where) => {

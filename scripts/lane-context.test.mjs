@@ -15,6 +15,7 @@ import { laneAgentStartArgs } from "./runtime-herdr.mjs";
 import { permissionBrokerArgs } from "./permission-broker.mjs";
 import { builderRunDir, staggerGate } from "./worker.mjs";
 import { readConfig, writeConfig } from "./test-helpers.mjs";
+import { CLAUDE_FALLBACK_MODEL } from "./builder-routing.mjs";
 
 const PATHS = { nodeBin: "/runtime/bin", promptPath: "p.md", streamPath: "s.jsonl" };
 
@@ -549,5 +550,50 @@ test("a repo rule reaches an implementer lane on both runtimes, with CLAUDE.md o
     assert.equal(settings.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS, "1", "herdr runtime: CLAUDE.md loading is still on");
   } finally {
     rmSync(base, { recursive: true, force: true });
+  }
+});
+
+const CRITICAL_MODEL_SET = /shell_environment_policy\.set\.AFK_CRITICAL_MODEL="([^"]+)"/;
+
+const criticalModelsReached = (config, backend, launchDir) => Object.keys(ROLES).flatMap((name) => {
+  const agent = roleAgent(roleFor(name), config, backend);
+  const direct = buildAgentCommand(agent, PATHS);
+  const herdr = laneAgentStartArgs({ name: `afk-${name}`, pane: "p", agent, launchDir, cwd: "." });
+  if (backend === "codex") {
+    return [CRITICAL_MODEL_SET.exec(direct)?.[1], herdr.map((arg) => CRITICAL_MODEL_SET.exec(String(arg))?.[1]).find(Boolean)];
+  }
+  const herdrSettings = JSON.parse(readFileSync(herdr[herdr.indexOf("--settings") + 1], "utf8"));
+  return [JSON.parse(agent.settings).env?.AFK_CRITICAL_MODEL, herdrSettings.env?.AFK_CRITICAL_MODEL];
+});
+
+test("every role on both backends and both runtimes gets AFK_CRITICAL_MODEL from the default critical tier", () => {
+  const launchDir = mkdtempSync(join(tmpdir(), "afk-critical-model-"));
+  try {
+    for (const backend of ["claude", "codex"]) {
+      assert.deepEqual(new Set(criticalModelsReached({}, backend, launchDir)), new Set(["claude-opus-5-5"]), backend);
+    }
+  } finally {
+    rmSync(launchDir, { recursive: true, force: true });
+  }
+});
+
+test("AFK_CRITICAL_MODEL follows a repo's critical tier, and falls back when that tier has no claude entry", () => {
+  const launchDir = mkdtempSync(join(tmpdir(), "afk-critical-model-"));
+  const tiers = (critical) => ({ routing: { tiers: { critical } } });
+  try {
+    for (const backend of ["claude", "codex"]) {
+      assert.deepEqual(
+        new Set(criticalModelsReached(tiers(["codex/gpt-6.1-sol", "claude/claude-opus-5-1"]), backend, launchDir)),
+        new Set(["claude-opus-5-1"]),
+        backend,
+      );
+      assert.deepEqual(
+        new Set(criticalModelsReached(tiers(["codex/gpt-6.1-sol@high"]), backend, launchDir)),
+        new Set([CLAUDE_FALLBACK_MODEL]),
+        backend,
+      );
+    }
+  } finally {
+    rmSync(launchDir, { recursive: true, force: true });
   }
 });

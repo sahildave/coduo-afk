@@ -1,5 +1,6 @@
 import { agentConfig, agentProcessName, codexOverrides, mergerProcessName, resolveBackend, root, shellQuote } from './lib.mjs';
 import { hostInventory, laneContextSettings, laneInstructions } from './lane-context.mjs';
+import { criticalModel } from './builder-routing.mjs';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -520,6 +521,7 @@ const codexRoleAgent = (role, agent, config) => {
     ...tier,
     ...codexOverrides(config?.roles?.[role.name]?.codex, `roles.${role.name}.codex`),
     sandbox: codexSandbox(role),
+    criticalModel: criticalModel(config),
     ...(role.timeoutMs ? { timeoutMs: role.timeoutMs } : {}),
   };
 };

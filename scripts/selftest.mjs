@@ -476,7 +476,8 @@ test("a Claude model never reaches a Codex command, and a Claude config still lo
   assert.equal(codex.model, "gpt-5.6-sol");
   assert.equal(codex.reasoningEffort, "medium");
   assert.equal(roleAgent(roleFor("implementer"), config, "codex").timeoutMs, 123_000);
-  assert.doesNotMatch(buildAgentCommand(codex, AGENT_PATHS), /claude/);
+  assert.doesNotMatch(buildAgentCommand(codex, AGENT_PATHS), /--model '[^']*claude/);
+  assert.match(buildAgentCommand(codex, AGENT_PATHS), /--model 'gpt-5\.6-sol'/);
   const claude = roleAgent(roleFor("plan-reviewer"), config, "claude");
   assert.equal(claude.model, "claude-fable-5");
   assert.equal(claude.reasoningEffort, "high");
