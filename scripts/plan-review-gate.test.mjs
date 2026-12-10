@@ -75,6 +75,23 @@ test("a criterion naming only tasks that have already run is advisory again", ()
   assert.equal(verdict.warnings.length, 1);
 });
 
+test("a criterion whose named tasks all started is a warning even when the model calls it a contradiction", () => {
+  const started = new Set(["34", "37", "38"]);
+  const finding = criterionFinding({ severity: "contradiction" });
+  const verdict = verdictOf([finding], started);
+  assert.equal(verdict.abort, false);
+  assert.equal(severityOf(finding, started), "warning");
+  assert.match(renderDecisions([finding], started), /\*\*warning\*\* — unsatisfied_criterion/);
+  const text = renderPlanReview({ status: "clean", contradictions: [], warnings: verdict.warnings, dropped: [] });
+  assert.match(text, /- warning: unsatisfied_criterion \[#34 → #37 → #38\]/);
+  assert.doesNotMatch(text, /✗/);
+});
+
+test("the same contradiction with one named task not started still blocks", () => {
+  const verdict = verdictOf([criterionFinding({ severity: "contradiction" })], new Set(["34", "37"]));
+  assert.equal(verdict.abort, true);
+});
+
 test("one pending task among finished ones is enough to keep the block", () => {
   const verdict = verdictOf([criterionFinding({ severity: "warning" })], new Set(["34", "37"]));
   assert.equal(verdict.abort, true, "#38 is still pending, so the criterion can still land on it");

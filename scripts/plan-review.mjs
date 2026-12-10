@@ -271,8 +271,8 @@ export const repairIsStillFree = (finding, started = new Set()) =>
 export const severityOf = (finding, started = new Set()) => {
   if (!ABORT_KINDS.has(finding.kind)) return 'warning';
   if (finding.kind === 'inconsistent_ticket' && !repairIsStillFree(finding, started)) return 'warning';
-  if (finding.kind === 'unsatisfied_criterion' && repairIsStillFree(finding, started)) {
-    return 'contradiction';
+  if (finding.kind === 'unsatisfied_criterion') {
+    return repairIsStillFree(finding, started) ? 'contradiction' : 'warning';
   }
   return finding.severity === 'warning' ? 'warning' : 'contradiction';
 };
@@ -355,6 +355,9 @@ export const writeStore = (storePath, findings, { epicId = null, raisedAt = new 
   atomicWrite(storePath, `${JSON.stringify({ epic: epicId, findings: entries }, null, 2)}\n`);
 };
 
+const warningLabel = (finding) =>
+  finding.kind === 'needs_human' ? 'stop' : finding.kind === 'unsatisfied_criterion' ? 'warning' : 'accepted';
+
 const carriedNote = (finding) => (finding.carried ? ` (carried from the review at ${finding.carried})` : '');
 
 export const renderDecisions = (findings = [], started = new Set(), at = new Date()) =>
@@ -365,7 +368,7 @@ export const renderDecisions = (findings = [], started = new Set(), at = new Dat
       ? ['- nothing to decide: the reviewer raised no finding the graph did not refute.']
       : findings.map((finding) => {
           const blocked = severityOf(finding, started) === 'contradiction';
-          const decision = blocked ? 'blocked' : finding.kind === 'needs_human' ? 'stop' : 'accepted';
+          const decision = blocked ? 'blocked' : warningLabel(finding);
           const tasks = finding.tasks.length
             ? ` [${finding.tasks.map((id) => `#${id}`).join(' → ')}]`
             : '';
@@ -536,7 +539,7 @@ export const renderPlanReview = (outcome) => {
     lines.push(
       finding.kind === 'needs_human'
         ? `  - stop: ${line(finding)} "${finding.evidence}"`
-        : `  - accepted: ${line(finding)}`,
+        : `  - ${warningLabel(finding)}: ${line(finding)}`,
     );
   }
   for (const entry of outcome.dropped ?? []) {

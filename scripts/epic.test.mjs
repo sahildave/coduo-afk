@@ -23,6 +23,7 @@ import {
   validateEpic,
   featureMapExists,
   epicScopeClashes,
+  planReview,
 } from "./epic.mjs";
 import { freePort } from "./free-port.mjs";
 
@@ -391,6 +392,59 @@ test("validateEpic accepts a well-formed epic and reports depth and blast radius
   assert.equal(report.dag.tasks.length, 6);
   assert.equal(report.dag.tasks.find((task) => task.id === "261").humanGated, true);
   assert.ok(report.graphShapeHash);
+});
+
+test("in worktree mode the plan review reads started tasks from the epic worktree, not the checkout", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "afk-plan-review-run-root-"));
+  const projectRoot = join(dir, "checkout");
+  const runRoot = join(dir, "epic-worktree");
+  mkdirSync(projectRoot, { recursive: true });
+  mkdirSync(join(runRoot, ".afk"), { recursive: true });
+  writeFileSync(
+    join(runRoot, ".afk", "state.json"),
+    JSON.stringify({ tasks: { 256: { lifecycle: "passed" }, 257: { lifecycle: "passed" } } }),
+  );
+  const criterion = "every binding is listed on the Shortcut Sheet";
+  const epic = { ...ATLAS_EPIC, body: `${ATLAS_EPIC.body}\n\n## Acceptance criteria\n\n- ${criterion}\n` };
+  const report = validateEpic({ epic, config, branchStatus: noBranch });
+  const finding = {
+    kind: "unsatisfied_criterion",
+    tasks: ["256", "257"],
+    criterion,
+    evidence: "#256 lists only the navigation bindings.",
+    severity: "warning",
+    message: "No task lists the composer bindings on the sheet.",
+  };
+  let reviewed = 0;
+  const exec = async (command) => {
+    reviewed += 1;
+    const streamPath = command.match(/> '([^']*stream-\d+\.jsonl)'/)[1];
+    const text = "```json\n" + JSON.stringify({ findings: [finding] }) + "\n```";
+    writeFileSync(streamPath, `${JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text }] } })}\n`);
+    return { status: 0, stdout: "", stderr: "", timedOut: false };
+  };
+  const previous = process.env.AFK_PLAN_REVIEW_STORE;
+  process.env.AFK_PLAN_REVIEW_STORE = join(dir, "store");
+  try {
+    const outcome = await planReview({
+      root: projectRoot,
+      runRoot,
+      config,
+      epic,
+      report,
+      runDir: join(dir, "review"),
+      quiet: true,
+      repo: "owner/repo",
+      exec,
+    });
+    assert.equal(reviewed, 1, "the fake reviewer answered");
+    assert.equal(outcome.ok, true, outcome.message);
+    assert.equal(outcome.warnings.length, 1);
+  } finally {
+    if (previous === undefined) delete process.env.AFK_PLAN_REVIEW_STORE;
+    else process.env.AFK_PLAN_REVIEW_STORE = previous;
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("validateEpic refuses a task key that is not an open sub-issue of this epic", () => {

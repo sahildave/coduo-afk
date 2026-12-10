@@ -703,7 +703,7 @@ const startedTasks = (root) => {
   }
 };
 
-export const planReview = async ({ root, config, epic, report, instructions, runDir, quiet, repo }) => {
+export const planReview = async ({ root, runRoot = root, config, epic, report, instructions, runDir, quiet, repo, exec }) => {
   const { planReviewStorePath, renderPlanReview, runPlanReview } = await import("./plan-review.mjs");
   const outcome = await runPlanReview({
     root,
@@ -712,9 +712,10 @@ export const planReview = async ({ root, config, epic, report, instructions, run
     dag: report.dag,
     metrics: report.metrics,
     customInstructions: instructions ?? null,
-    started: startedTasks(root),
+    started: startedTasks(runRoot),
     runDir,
     storePath: planReviewStorePath({ repo, epicId: report.epic.id }),
+    ...(exec ? { exec } : {}),
   });
   if (!quiet) console.log(renderPlanReview(outcome));
   const before = report.forecast.stops.length;
@@ -865,6 +866,7 @@ const cliEpic = async ({
   {
     const outcome = await planReview({
       root,
+      runRoot,
       config,
       epic,
       report,
