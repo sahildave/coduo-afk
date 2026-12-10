@@ -2,6 +2,8 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { criticalModel } from "./builder-routing.mjs";
+import { CRITICAL_MODEL_ENV } from "./lib.mjs";
 
 const readJsonOr = (path, fallback) => {
   try { return JSON.parse(readFileSync(path, "utf8")); } catch { return fallback; }
@@ -189,7 +191,7 @@ export const laneContextSettings = (role, config, inventory) => {
     .map((name) => [name, "off"]));
   return {
     autoMemoryEnabled: false,
-    env: { AFK_AGENT_ROLE: role.name, CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1" },
+    env: { AFK_AGENT_ROLE: role.name, CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1", [CRITICAL_MODEL_ENV]: criticalModel(config) },
     ...(Object.keys(enabledPlugins).length ? { enabledPlugins } : {}),
     ...(Object.keys(skillOverrides).length ? { skillOverrides } : {}),
   };

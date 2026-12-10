@@ -381,6 +381,8 @@ routing:
       - codex/gpt-6.1-sol@medium
 ```
 
+Every agent the runner starts gets `AFK_CRITICAL_MODEL`, the model of the critical tier's first `claude/` entry (`claude-opus-5-5` when it has none), so a repo script that calls `claude -p` itself can default to `${AFK_CRITICAL_MODEL:-opus}`.
+
 To recalibrate the thresholds (`TIER_THRESHOLDS` in scripts/tier-router.mjs)
 against tickets with known outcomes, on a machine with the key and `gh`:
 

@@ -525,8 +525,13 @@ const CODEX_DEFAULT_AGENT = {
 };
 
 export const BACKEND_ENV = "AFK_BACKEND";
+export const CRITICAL_MODEL_ENV = "AFK_CRITICAL_MODEL";
 export const DEFAULT_BACKEND = "claude";
 export const BACKENDS = ["claude", "codex"];
+
+const codexEnvOverride = (agent) => agent.criticalModel
+  ? [`shell_environment_policy.set.${CRITICAL_MODEL_ENV}=${JSON.stringify(agent.criticalModel)}`]
+  : [];
 
 export const resolveBackend = (name = process.env[BACKEND_ENV]) => {
   const backend = name === undefined || name === null || name === "" ? DEFAULT_BACKEND : String(name);
@@ -623,12 +628,13 @@ const codexAgentCommand = (agent, paths) => {
   const sandbox = shellQuote(agent.sandbox || CODEX_DEFAULT_AGENT.sandbox);
   const approval = shellQuote(agent.approvalPolicy || CODEX_DEFAULT_AGENT.approvalPolicy);
   const dir = cwd ? shellQuote(cwd) : '"$PWD"';
+  const env = codexEnvOverride(agent).map((override) => ` -c ${shellQuote(override)}`).join("");
   const extraDirs = [...new Set(addDirs.filter(Boolean))]
     .map((extra) => ` --add-dir ${shellQuote(extra)}`)
     .join('');
   return (
     `${launchPrefix(nodeBin, taskId, processName)}${shellQuote(agent.command)} --ask-for-approval ${approval} exec --json` +
-    ` --model ${shellQuote(model)} -c ${effort} --sandbox ${sandbox}${extraDirs} --skip-git-repo-check --cd ${dir}` +
+    ` --model ${shellQuote(model)} -c ${effort}${env} --sandbox ${sandbox}${extraDirs} --skip-git-repo-check --cd ${dir}` +
     ` < ${shellQuote(promptPath)} > ${shellQuote(streamPath)} 2>&1`
   );
 };
@@ -681,6 +687,7 @@ export const buildHerdrAgentStartArgs = ({
       "--model", codexModel(agent.model, "the Herdr Codex agent's model"),
       "-c", `model_reasoning_effort=${codexReasoningEffort(agent.reasoningEffort, "the Herdr Codex agent's reasoningEffort")}`,
       "-c", "check_for_update_on_startup=false",
+      ...codexEnvOverride(agent).flatMap((override) => ["-c", override]),
       "--sandbox", agent.sandbox ?? CODEX_DEFAULT_AGENT.sandbox,
       "--cd", cwd ?? ".",
     ];
