@@ -2,6 +2,12 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **One red closeout proof reopens its own finding, not the whole fix commit (2026-12-11).**
+  folder-shelf #5's fixer wrote six fixes; one proof failed and the fix gate set the whole commit aside, losing five verified fixes and two lessons. A proof the current pass wrote that exits non-zero now reopens only its finding (and any finding restating it), the commit stays on the branch, and only green proofs join `.afk/fixer/<epic>/proofs.json`. A proof from an earlier pass that goes red still sets the commit aside, since that is a regression. A proof that exits 2, 126 or 127, or cannot start, is a broken check, not an unfixed finding: its deferred entry carries `brokenProof` and the closeout report lists it under **Broken check** for a person to look at. The full check chain still runs over the kept commit and sets it aside when red. No config change.
+
+- **A restart reuses the green closeout gate when only runner status commits came since (2026-12-11).**
+  menubar-email #3 restarted nine times and re-ran the full 8-check closeout gate each time, a multi-minute `xcodebuild test` included, over commits that only touched runner status. The status-commit reuse already applied when `integrationChecks` is lighter than the chain; it now applies to every project. A passed gate is reused when the chain is unchanged and every commit since the gated sha touches only status paths; the run log and the gate line say `reused the green pass at <sha>`. A red or unavailable gate, or any other commit, reruns it. No config change.
+
 - **An `unsatisfied_criterion` plan-review finding stops blocking once every task it names has started (2026-12-10).**
   ADR 0013 says the block holds only while a named task has not started, but a `--worktree` epic stayed refused on every relaunch and `--accept` (menubar-email #3). The plan review read started tasks from the checkout's `.afk/state.json`, and a `--worktree` run keeps its state in the epic worktree, so every task looked pending; it now reads the run's own state. And once every named task had started, the finding fell back to the reviewer's severity, which the prompt tells the reviewer is ignored, so a stored `contradiction` still blocked. It is now a warning, shown as `warning` in the plan-review output and `decisions.md`. Carried findings are unchanged. No config change.
 

@@ -528,7 +528,13 @@ export const renderFixerMarkdown = (report, { heading = "## Closeout fixes" } = 
   }
   if (report.noLessonsHome && lessonCounts(report).rule === 0)
     lines.push("> ℹ️ This repo has no lessons home, so no fix could become a rule. `setup-coduo-toolchain` adds one.", "");
-  const { open, noOp, duplicates } = partitionDeferred(report);
+  const { open: deferredOpen, noOp, duplicates } = partitionDeferred(report);
+  const broken = deferredOpen.filter((entry) => entry.brokenProof);
+  const open = deferredOpen.filter((entry) => !entry.brokenProof);
+  if (broken.length) {
+    lines.push("", `**Broken check — ${broken.length} proof(s) could not assert, for a person to look at.**`, "");
+    for (const entry of broken) lines.push(`- 🛠️ **${entry.title}** — \`${entry.brokenProof}\` — ${entry.reason}`);
+  }
   if (open.length) {
     lines.push("", `**Not fixed — ${open.length} left for you.**`, "");
     for (const entry of open) lines.push(`- ⬜ **${entry.title}** — ${entry.reason}`);
@@ -738,9 +744,12 @@ export const runCloseoutGate = async ({
   if (reuse) {
     const existing = readCloseoutGate(root, id);
     if (existing && (existing.head ?? null) === (head ?? null)) return existing;
-    if (tipUngated && existing?.status === "passed"
+    if (existing?.status === "passed" && existing.fixSha
       && JSON.stringify(existing.checks ?? null) === JSON.stringify(commands)
-      && onlyStatusFlushSince(root, existing.fixSha ?? null, head ?? null, isStatusFlushPath)) return existing;
+      && onlyStatusFlushSince(root, existing.fixSha, head ?? null, isStatusFlushPath)) {
+      say(`AUTO: closeout fix gate reused the green pass at ${existing.fixSha.slice(0, 12)} — only runner status commits since, up to ${String(head).slice(0, 12)}; not re-running its ${commands.length} check(s).`);
+      return { ...existing, reusedAt: head };
+    }
   }
   const record = {
     version: CLOSEOUT_GATE_VERSION,
@@ -876,6 +885,11 @@ const changedSince = (root, from, to) => {
   return String(diff.stdout).split("\n").map((line) => line.trim()).filter(Boolean);
 };
 
+export const BROKEN_PROOF_EXITS = new Set([2, 126, 127]);
+
+export const proofIsBroken = (result) => !result?.timedOut
+  && (result?.status == null || BROKEN_PROOF_EXITS.has(result.status));
+
 export const settleCloseoutFix = async ({
   root,
   config = {},
@@ -889,7 +903,7 @@ export const settleCloseoutFix = async ({
 }) => {
   const id = normalizeId(epicId ?? null);
   const head = headSha(root);
-  if (!report || !headBefore || !head || head === headBefore) return { ok: true, problems: [], proofs: [], unproven: [], ledger: null };
+  if (!report || !headBefore || !head || head === headBefore) return { ok: true, problems: [], proofs: [], unproven: [], failed: [], ledger: null };
 
   const scope = closeoutFixScope({ dag, items, report });
   const beyond = changedSince(root, headBefore, head)
@@ -902,6 +916,7 @@ export const settleCloseoutFix = async ({
       problems: [`the fix pass edited ${outside.join(", ")}, outside the paths the epic's tickets allow (${scope.join(", ") || "none"}) and the files its findings name`],
       proofs: [],
       unproven: [],
+      failed: [],
       ledger: null,
     };
   }
@@ -910,7 +925,7 @@ export const settleCloseoutFix = async ({
   const earlier = readProofLedger(root, id).filter((entry) => fates.get(findingId(entry.finding))?.by !== "owner");
   const unproven = report.fixed.filter((entry) => !entry.proof && !entry.duplicateOf).map((entry) => entry.id);
   const fresh = report.fixed.filter((entry) => entry.proof)
-    .map((entry) => ({ finding: entry.title, command: entry.proof, fixedAt: head }));
+    .map((entry) => ({ id: entry.id, finding: entry.title, command: entry.proof, fixedAt: head }));
   const toRun = [...earlier, ...fresh]
     .filter((entry, index, all) => all.findIndex((other) => other.finding === entry.finding && other.command === entry.command) === index);
   const timeout = config.baselineTimeoutMs ?? DEFAULT_BASELINE_TIMEOUT_MS;
@@ -927,15 +942,21 @@ export const settleCloseoutFix = async ({
         say(`AUTO: proof \`${entry.command}\` failed on the environment, not the code — ${reading.evidence.join("; ")}. Rerunning it once.`);
         result = await runProof(entry.command, timeout);
       }
-      ran.push({ ...entry, exit: exitOf(result), earlier: earlier.includes(entry) });
+      const exit = exitOf(result);
+      ran.push({ ...entry, exit, broken: exit !== 0 && proofIsBroken(result), earlier: earlier.includes(entry) });
     }
     return ran;
   });
-  const red = proofs.filter((proof) => proof.exit !== 0);
-  const problems = red.map((proof) => (proof.earlier
-    ? `a must-fix fixed in an earlier pass came back: \`${proof.command}\` (${proof.finding}) exited ${proof.exit ?? "non-zero"} at ${head.slice(0, 12)}`
-    : `the proof of ${proof.finding}, \`${proof.command}\`, exited ${proof.exit ?? "non-zero"} at ${head.slice(0, 12)}`));
-  return { ok: !red.length, problems, proofs, unproven, ledger: toRun };
+  const exitText = (proof) => `exited ${proof.exit ?? "non-zero"}${proof.broken ? " (the check itself may be broken)" : ""}`;
+  const regressedSetsCommitAside = proofs.filter((proof) => proof.earlier && proof.exit !== 0);
+  const failedReopensOnlyItsFinding = proofs.filter((proof) => !proof.earlier && proof.exit !== 0)
+    .map((proof) => ({ id: proof.id, finding: proof.finding, command: proof.command, exit: proof.exit, broken: proof.broken }));
+  const problems = regressedSetsCommitAside.map((proof) =>
+    `a must-fix fixed in an earlier pass came back: \`${proof.command}\` (${proof.finding}) ${exitText(proof)} at ${head.slice(0, 12)}`);
+  const ledger = toRun
+    .filter((entry) => !failedReopensOnlyItsFinding.some((proof) => proof.finding === entry.finding && proof.command === entry.command))
+    .map(({ id: _id, ...entry }) => entry);
+  return { ok: !regressedSetsCommitAside.length, problems, proofs, unproven, failed: failedReopensOnlyItsFinding, ledger };
 };
 
 export const setAsideFixCommits = ({ root, epicId, headBefore, why }) => {
@@ -948,15 +969,30 @@ export const setAsideFixCommits = ({ root, epicId, headBefore, why }) => {
   return { sha, ref, tip: headBefore, why };
 };
 
-export const reopenSetAsideReport = (report, setAside, { unproven = [], unchecked = null } = {}) => {
+export const reopenSetAsideReport = (report, setAside, { unproven = [], unchecked = null, failed = [] } = {}) => {
   if (!report) return report;
+  const failedProof = (entry) => failed.find((proof) => proof.id === entry.id)
+    ?? (entry.duplicateOf ? failed.find((proof) => proof.id === entry.duplicateOf) : null);
+  const proofReason = (proof) => (proof.broken
+    ? `the proof \`${proof.command}\` exited ${proof.exit ?? "before it ran"}, which reads as a broken check rather than an unfixed finding; look at the check before trusting either the fix or the finding`
+    : `the proof \`${proof.command}\` exited ${proof.exit ?? "non-zero"}, so the fix did not hold; the rest of the pass was kept`);
   const reason = (entry) => (setAside
     ? `set aside: ${setAside.why}; the commit is kept on ${setAside.ref}, not on the branch`
     : unchecked ? `the fix commit could not be checked or set aside: ${unchecked}`
-    : unproven.includes(entry.id) ? "claimed fixed with no proof command, so the runner could not re-run it" : null);
+    : unproven.includes(entry.id) ? "claimed fixed with no proof command, so the runner could not re-run it"
+    : failedProof(entry) ? proofReason(failedProof(entry)) : null);
   const reopened = report.fixed.filter((entry) => reason(entry));
   if (!reopened.length) return report;
-  const deferred = reopened.map((entry) => ({ id: entry.id, title: entry.title, reason: reason(entry), kind: "needs_human" }));
+  const deferred = reopened.map((entry) => {
+    const proof = !setAside && !unchecked ? failedProof(entry) : null;
+    return {
+      id: entry.id,
+      title: entry.title,
+      reason: reason(entry),
+      kind: "needs_human",
+      ...(proof?.broken ? { brokenProof: proof.command } : {}),
+    };
+  });
   return {
     ...report,
     fixed: report.fixed.filter((entry) => !reopened.includes(entry)),

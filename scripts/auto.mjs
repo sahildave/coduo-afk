@@ -2713,12 +2713,14 @@ export const runAuto = async ({
     const epicId = normalizeId(dag.epic?.id ?? null);
     let setAside = null;
     let unproven = [];
+    let failed = [];
     let ledger = null;
     let unchecked = null;
     try {
       if (fixReport && headSha(root) !== base) {
         const settled = await fixer.settleCloseoutFix({ root, config, dag, epicId, headBefore: base, items: fixReport.items, report: fixReport, say });
         unproven = settled.unproven;
+        failed = settled.failed ?? [];
         ledger = settled.ledger;
         if (!settled.ok) setAside = fixer.setAsideFixCommits({ root, epicId, headBefore: base, why: settled.problems.join("; ") });
       }
@@ -2748,11 +2750,18 @@ export const runAuto = async ({
       fixer.writeCloseoutGate(root, epicId, gate);
       close.fixGate = gate;
     }
-    const reopened = fixer.reopenSetAsideReport(fixReport, setAside, { unproven, unchecked });
+    const reopened = fixer.reopenSetAsideReport(fixReport, setAside, { unproven, unchecked, failed });
     if (reopened !== fixReport) {
       atomicWrite(fixer.fixerReportPath(root, epicId), `${JSON.stringify(reopened, null, 2)}\n`);
       close.fixer = fixer.fixerStateRecord(reopened);
-      if (!setAside && !unchecked) say(`AUTO: ${unproven.join(", ")} claimed fixed with no proof command; left open.`);
+      if (!setAside && !unchecked) {
+        if (unproven.length) say(`AUTO: ${unproven.join(", ")} claimed fixed with no proof command; left open.`);
+        for (const proof of failed) {
+          say(proof.broken
+            ? `AUTO: ${proof.id}'s proof \`${proof.command}\` exited ${proof.exit ?? "before it ran"} — the check may be broken; left for a person, and the rest of the fix pass is kept.`
+            : `AUTO: ${proof.id}'s proof \`${proof.command}\` exited ${proof.exit ?? "non-zero"}; that finding is open again, and the rest of the fix pass is kept.`);
+        }
+      }
     }
     saveState(state);
     return reopened;
