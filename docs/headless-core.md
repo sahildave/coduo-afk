@@ -35,33 +35,30 @@ This holds for interactive sessions and for AFK lanes alike.
 
 ## Where the rule is enforced today, and where it is not
 
-| Place | State on 2026-11-27 |
+| Place | State on 2026-12-11 |
 |---|---|
-| coduo-games `scripts/check` | Enforced. Fails a game whose `lib/core` imports Flutter or that has no `tool/game.dart`; `feature_map_test.dart` checks the map |
-| health-app | Enforced. ESLint `no-restricted-imports` on `src/lib/**`; `src/__tests__/feature-map.test.ts` |
-| shareling | Enforced for the core and the map: `kit-no-ui-import` ast-grep rule, `FeatureMapCoverageTests` |
+| coduo-games `scripts/check` | Enforced. Fails a game whose `lib/core` imports Flutter, that has no `tool/game.dart`, or whose `test/feature_map_test.dart` lacks `featureMapProblems()` |
+| health-app | Enforced. ESLint `no-restricted-imports` on `src/lib/**` (`eslint.config.js`); `src/__tests__/feature-map.test.ts` |
+| shareling | Enforced for the core and the map: `.ast-grep/rules/kit-no-ui-import.yml`, `Tests/SharelingKitTests/FeatureMapCoverageTests.swift` |
 | futari | Map enforced (`scripts/feature-coverage.sh`). Core is a folder, not a package, and the import rule does not catch what it misses (below) |
-| `afk validate` | Warns `no_feature_map` when the repo has no map (2026-11-27) |
-| Verifier prompt, Step 1d (`prompts/verifier.md`) | Reads the feature map, runs the touched rows' proofs and the teeth test, and flags behaviour that changed without its row (2026-11-27) |
-| `coduo-implement` skill | Rule 12, "Keep the headless core in sync" (`coduo` 1.5.5) |
-| `coduo-tickets` | A `## Journeys` section names the feature-map rows a ticket changes (`coduo` 1.5.5) |
+| menubar-email, folder-shelf | Enforced: `.ast-grep/rules/kit-no-ui-import.yml`, `Tests/<Name>KitTests/FeatureMapCoverageTests.swift`, a CLI target (`EmailCLI`, `ShelfCLI`) |
+| menubar-calendar, menubar-todo, menubar-habit | In progress, 2026-12-11: feature maps land in PRs open today. Each already has a UI-free Kit and a CLI target (`calendar-cli`, `todo`, `habit`) |
+| `afk validate` | Warns `no_feature_map` when the repo has no map (`scripts/epic.mjs`) |
+| Verifier prompt, Step 1d (`prompts/verifier.md`) | Reads the feature map, runs the touched rows' proofs and the teeth test, and flags behaviour that changed without its row |
+| `coduo-implement` skill | Rule 12, "Keep the headless core in sync" |
+| `coduo-tickets` | A `## Journeys` section names the feature-map rows a ticket changes |
 | `coduo-epic` | Silent |
 | `setup-coduo-toolchain` | One line, for Flutter only |
-| coduo-swiftui-factory | Generates a `<Name>Kit` package. Generates no CLI, no feature map and no import rule |
+| coduo-swiftui-factory | Both recipes generate a `<Name>Kit`, `docs/feature-map.md`, `FeatureMapCoverageTests` and `.ast-grep/rules/kit-no-ui-import.yml` (`recipes/mac-menu-bar-app/template`, `recipes/iphone-app/template`). The Mac recipe also generates a `<Name>CLI` target with `CLITranscriptTests`; the iPhone recipe generates no CLI |
+| coduo-expo-factory | Enforced in the template: every capability is an action in `core/actions/`, driven by `bun run action` and `bun run mcp`; oxlint `no-restricted-imports` on `core/**` (`template/.oxlintrc.json`); `template/AGENTS.md:78` ties a journey change to its map row, and `template/scripts/feature-map.test.ts` checks the map |
 
 ## What has to change for the rule to hold everywhere
 
-In order. Items 1 to 4 are done (2026-11-27).
+Verifier Step 1d, `afk validate`, the ticket shape, `coduo-implement` and the factory recipes
+are done. One item is left:
 
-1. **Verifier Step 1d** (this repo): read `docs/feature-map.md` and run the proofs of the rows
-   whose code the diff touches, then the teeth test. Drop the `verify-*` skill lookup.
-2. **`afk validate`** (this repo): warn `no_feature_map` when the repo has none.
-3. **Ticket shape** (`coduo-tickets`): a ticket that changes behaviour names its journey IDs.
-4. **`coduo-implement`**: add the rule above as one numbered rule, after "Show red, then green".
-5. **`setup-coduo-toolchain`**: per platform, write the import rule and the coverage check.
-6. **Factory**: recipes generate an empty feature map, its coverage test and the Kit import rule.
-
-Items 3 to 5 ship in the `coduo` plugin from `sahildave/coduo-skills`; item 6 from `coduo-swiftui-factory`.
+1. **`setup-coduo-toolchain`**: per platform, write the import rule and the coverage check.
+   It ships in the `coduo` plugin from `sahildave/coduo-skills`.
 
 ## History
 
@@ -92,14 +89,19 @@ What each step taught:
 
 | App | Core | Driver | Feature map |
 |---|---|---|---|
-| coduo-games | `<game>/lib/core`, gated | `tool/game.dart` (`run`, `next`, `solve`, `play`), gated | 22 rows, gated; `device:` rows tied to a hash of the covered code |
-| health-app | `src/lib/**`, gated | `pnpm healthy` (`day`, `goal`, `check-in`, `meal log`) | 13 rows, gated |
+| coduo-games | `<game>/lib/core`, gated | `tool/game.dart` (`run`, `next`, `solve`, `play`), gated | 3 games, 234 rows, gated; `device:` rows tied to a hash of the covered code |
+| health-app | `src/lib/**`, gated | `pnpm healthy` (`day`, `goal`, `check-in`, `meal log`) | 15 rows, gated |
 | shareling | `SharelingKit`, gated | `shareling` CLI; `scripts/verify/ui-smoke.sh <ID>` | 17 rows, gated |
-| futari | `Core/` folder, leaks (below) | none | 11 rows, gated one way |
+| menubar-email | `EmailKit`, gated | `EmailCLI` | 49 rows, gated |
+| folder-shelf | `ShelfKit`, gated | `ShelfCLI` | 30 rows, gated |
+| menubar-calendar | `MenuCalendarKit`, gated | `calendar-cli` | in progress, 2026-12-11 |
+| menubar-todo | `TodoKit`, UI-free, no rule | `todo` | in progress, 2026-12-11 |
+| menubar-habit | `HabitKit`, UI-free, no rule | `habit` | in progress, 2026-12-11 |
+| futari | `Core/` folder, leaks (below) | none | 15 rows, gated one way |
 | mico | `StageManagerKit`, UI-free today, no rule | none | none |
 | walkie-talkie | `WalkieTalkieKit`, 1 of 17 files imports UI | none | none |
-| mac-notes | `MacNotesKit`, 14 of 82 files import UI | none | none |
-| sticky-notes | `StickiesKit`, 11 of 41 files import UI | none | none |
+| mac-notes | `MacNotesKit`, 14 of 76 files import UI | none | none |
+| sticky-notes | `StickiesKit`, 11 of 38 files import UI | none | none |
 | gitback | none named | `e2e/` | none |
 
 ## Futari: why it can work, and what it takes
