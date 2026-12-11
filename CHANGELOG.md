@@ -2,6 +2,9 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **A role gets only the nested AGENTS.md / CLAUDE.md files of its own task's paths once they pass 8,000 bytes (2026-12-11).**
+  Every role was handed every tracked nested instruction file; coduo-swiftui-factory's came to 62,060 bytes per role. Root files are still always inline, and a repo whose nested files total 8,000 bytes or less sees no change. Above that, a nested file is inline only when its folder is an ancestor or a descendant of the task's scope, and every other one becomes a pointer line naming its path, size and folder. The implementer's scope is the issue's `## Allowed paths`; the integrator, verifier and fixer add the changed files; the supervisor, plan reviewer and reflector get pointers only. A task with no `## Allowed paths` section gets pointers for every nested file, so add the section to tickets in a repo with large nested files. Each role start logs `ROLES: <role> instructions inlined: …; pointed to: …` on stderr. No config change.
+
 - **One red closeout proof reopens its own finding, not the whole fix commit (2026-12-11).**
   folder-shelf #5's fixer wrote six fixes; one proof failed and the fix gate set the whole commit aside, losing five verified fixes and two lessons. A proof the current pass wrote that exits non-zero now reopens only its finding (and any finding restating it), the commit stays on the branch, and only green proofs join `.afk/fixer/<epic>/proofs.json`. A proof from an earlier pass that goes red still sets the commit aside, since that is a regression. A proof that exits 2, 126 or 127, or cannot start, is a broken check, not an unfixed finding: its deferred entry carries `brokenProof` and the closeout report lists it under **Broken check** for a person to look at. The full check chain still runs over the kept commit and sets it aside when red. No config change.
 

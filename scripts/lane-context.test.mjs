@@ -597,3 +597,98 @@ test("AFK_CRITICAL_MODEL follows a repo's critical tier, and falls back when tha
     rmSync(launchDir, { recursive: true, force: true });
   }
 });
+
+const scopedRepo = (base) => {
+  const project = join(base, "mono");
+  const file = (rel, text) => { mkdirSync(join(project, rel, ".."), { recursive: true }); writeFileSync(join(project, rel), text); };
+  const big = (tag) => `${tag}\n${"x".repeat(3000)}\n`;
+  file("AGENTS.md", "ROOT-RULE: commit small.\n");
+  file("apps/a/AGENTS.md", `${big("APP-A-RULE")}@docs/style.md\n`);
+  file("apps/a/docs/style.md", "APP-A-INCLUDE\n");
+  file("apps/b/AGENTS.md", `${big("APP-B-RULE")}@notes.md\n`);
+  file("apps/b/notes.md", "APP-B-INCLUDE\n");
+  file("apps/c/CLAUDE.md", big("APP-C-RULE"));
+  execFileSync("git", ["init", "-q"], { cwd: project });
+  execFileSync("git", ["add", "-A"], { cwd: project });
+  return project;
+};
+
+const pointer = (dir, name) => new RegExp(`^- \`${dir}/${name}\` \\(\\d+ bytes\\): read it before reading or changing anything under \`${dir}/\`$`, "m");
+
+test("over the budget, a scope inlines only its own folder's nested file and points to the rest", () => {
+  const base = mkdtempSync(join(tmpdir(), "afk-ctx-scope-"));
+  try {
+    const project = scopedRepo(base);
+    const text = laneInstructions(project, ["apps/a", "apps/a/**"]);
+    assert.ok(text.includes("ROOT-RULE"), "the root file was not inlined");
+    assert.ok(text.includes("APP-A-RULE"), "the scoped folder's file was not inlined");
+    assert.ok(text.includes("APP-A-INCLUDE"), "an include of an inlined file did not follow its parent");
+    for (const tag of ["APP-B-RULE", "APP-B-INCLUDE", "APP-C-RULE"]) assert.ok(!text.includes(tag), `${tag} was inlined outside the scope`);
+    assert.match(text, pointer("apps/b", "AGENTS.md"));
+    assert.match(text, pointer("apps/c", "CLAUDE.md"));
+    assert.doesNotMatch(text, pointer("apps/a", "AGENTS.md"));
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("a scope on a parent folder or a file below inlines every nested file it reaches", () => {
+  const base = mkdtempSync(join(tmpdir(), "afk-ctx-scope-"));
+  try {
+    const project = scopedRepo(base);
+    const all = laneInstructions(project, ["apps/**"]);
+    for (const tag of ["APP-A-RULE", "APP-B-RULE", "APP-C-RULE", "APP-B-INCLUDE"]) assert.ok(all.includes(tag), `${tag} missing under apps/**`);
+    assert.doesNotMatch(all, /read it before reading or changing/);
+    const file = laneInstructions(project, ["apps/b/Sources/View.swift"]);
+    assert.ok(file.includes("APP-B-RULE"), "a changed file did not pull in its ancestor folder's file");
+    assert.match(file, pointer("apps/a", "AGENTS.md"));
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("over the budget, a null or ** scope points to every nested file and still inlines the root", () => {
+  const base = mkdtempSync(join(tmpdir(), "afk-ctx-scope-"));
+  try {
+    const project = scopedRepo(base);
+    for (const scope of [null, ["**"]]) {
+      const text = laneInstructions(project, scope);
+      assert.ok(text.includes("ROOT-RULE"), `root dropped for ${JSON.stringify(scope)}`);
+      for (const tag of ["APP-A-RULE", "APP-B-RULE", "APP-C-RULE"]) assert.ok(!text.includes(tag), `${tag} inlined for ${JSON.stringify(scope)}`);
+      assert.match(text, pointer("apps/a", "AGENTS.md"));
+      assert.match(text, pointer("apps/b", "AGENTS.md"));
+      assert.match(text, pointer("apps/c", "CLAUDE.md"));
+    }
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("under the budget, every nested file is inlined whatever the scope", () => {
+  const base = mkdtempSync(join(tmpdir(), "afk-ctx-scope-"));
+  try {
+    const { project } = instructedRepo(base);
+    for (const scope of [null, ["apps/other/**"]]) {
+      const text = laneInstructions(project, scope);
+      assert.ok(text.includes("NESTED-UI"), `a small nested file was pointed to for ${JSON.stringify(scope)}`);
+      assert.doesNotMatch(text, /read it before reading or changing/);
+    }
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("two scopes in one process give two instruction blocks", () => {
+  const base = mkdtempSync(join(tmpdir(), "afk-ctx-scope-"));
+  const saved = process.env.AFK_CONTEXT_HOME;
+  try {
+    process.env.AFK_CONTEXT_HOME = scopedRepo(base);
+    const a = roleAgent(roleFor("implementer"), {}, "claude", undefined, null, ["apps/a/**"]).appendSystemPrompt;
+    const b = roleAgent(roleFor("implementer"), {}, "claude", undefined, null, ["apps/b/**"]).appendSystemPrompt;
+    assert.ok(a.includes("APP-A-RULE") && !a.includes("APP-B-RULE"), "scope apps/a got the wrong block");
+    assert.ok(b.includes("APP-B-RULE") && !b.includes("APP-A-RULE"), "scope apps/b reused apps/a's block");
+  } finally {
+    process.env.AFK_CONTEXT_HOME = saved;
+    rmSync(base, { recursive: true, force: true });
+  }
+});

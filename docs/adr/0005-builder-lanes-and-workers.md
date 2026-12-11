@@ -545,12 +545,46 @@ unless `pnpm test:e2e` passed on that exact tree), so every repo-scope file
 is carried, including a CLAUDE.md whose rules were never moved to AGENTS.md.
 Over-carrying costs tokens and nothing else.
 
-### `scripts/lane-context.mjs`: `export const laneInstructions = (projectRoot) => {`
+### `scripts/lane-context.mjs`: `export const laneInstructions = (projectRoot, scope = null, plan = laneInstructionPlan(projectRoot, scope)) => {`
 
 The repository's instruction files as one block for the system prompt
 (`roleAgent` appends it after the standing instruction), or "" when the repo
 has none. Each file under its repo-relative path, so a nested one reads as
-scoped to its directory.
+scoped to its directory. Files left out by the scope (below) follow as one
+pointer line each: "`<dir>/AGENTS.md` (N bytes): read it before reading or
+changing anything under `<dir>/`".
+
+### `scripts/lane-context.mjs`: `export const laneInstructionPlan = (projectRoot, scope = null) => {`
+
+Which instruction files a role gets inline and which as a pointer. Root files
+(`AGENTS.md`, `CLAUDE.md`, `.claude/CLAUDE.md`) and their includes are always
+inline. When the nested files and their includes total
+`NESTED_INLINE_BUDGET_BYTES` (8,000) or less, all of them are inline, so a
+repo with a few small nested files sees no change. Above it, a nested file is
+inline only when its folder is an ancestor or a descendant of the literal
+prefix of a scope path (`apps/a/**` gives `apps/a`; a changed file
+`apps/a/Sources/x.swift` gives its own path), and its includes follow it. Every
+other nested file becomes a pointer. A null scope, or one whose only path is
+`**`, gives all pointers, never silence.
+
+Why: coduo-swiftui-factory injected 62,060 bytes of recipe-template AGENTS.md
+into every role, and a monorepo of seven apps at about 29 KB each would carry
+about 50k tokens per role, nearly all about apps the task never touches.
+
+Where the scope comes from (`roleAgent`'s sixth argument; the memo in
+`roles.mjs` is keyed by projectRoot and scope): the worker passes the task's
+`ticketPaths` (the issue's "Allowed paths" section, or `**` without one); the
+integrator passes `ticketPaths` plus the task branch's changed files; the
+verifier and fixer pass every task's `ticketPaths` (the fixer its
+`closeoutFixScope`) plus the epic branch's changed files; the supervisor,
+plan reviewer and reflector pass nothing. Each Claude role start logs one
+`ROLES: <role> instructions inlined: …; pointed to: …` line on stderr. The
+Codex path is unchanged.
+
+FAIL DIRECTION: open. A file out of scope is never dropped or truncated, only
+pointed to, so a lane that wanders into another folder still learns that
+rules exist there. Unverified: whether a lane reads a pointed-to file before
+it edits under that folder.
 
 ### `scripts/lane-context.mjs`: `const REFERENCE_HOPS = 2;`
 

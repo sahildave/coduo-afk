@@ -33,6 +33,7 @@ import {
 } from "./reach.mjs";
 import { describeFate, findingId, readFates } from "./fate.mjs";
 import { gateOf } from "./forecast.mjs";
+import { changedPaths } from "./lane-context.mjs";
 
 export const VERIFIER_REPORT_VERSION = 1;
 
@@ -912,8 +913,8 @@ export const readVerifierReport = (root, epicId) => {
 
 export const verifierSettingsArg = (role, config = null) => settingsArg(role, config);
 
-export const verifierAgent = (role, config) => ({
-  ...roleAgent(role, config),
+export const verifierAgent = (role, config, scope = null) => ({
+  ...roleAgent(role, config, undefined, undefined, null, scope),
   bypassPermissions: role.permissions.bypassPermissions ?? true,
   permissionMode: "default",
   settings: verifierSettingsArg(role, config),
@@ -1125,7 +1126,10 @@ export const runVerifier = async ({
   ensureDir(dirname(reportPath));
   if (derivedScratch) chmodSync(dirname(reportPath), OWNER_ONLY_DIR_MODE);
 
-  const agent = verifierAgent(role, config);
+  const agent = verifierAgent(role, config, [
+    ...(dag.tasks ?? []).flatMap((task) => task.ticketPaths ?? []),
+    ...(featureBranch ? changedPaths(root, baseBranch, featureBranch) : []),
+  ]);
   const startedAt = Date.now();
   const spawnArgs = {
     root,

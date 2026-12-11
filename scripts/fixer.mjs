@@ -10,6 +10,7 @@ import { roleAgent, roleFor, rolePrompt, settingsArg } from "./roles.mjs";
 import { findingId, readFates } from "./fate.mjs";
 import { lastJsonBlock, readVerifierReport, verifierReportCounts } from "./verifier.mjs";
 import { gitMetadataDirs, taskBranch } from "./worktree.mjs";
+import { changedPaths } from "./lane-context.mjs";
 
 export const FIXER_REPORT_VERSION = 1;
 
@@ -1005,8 +1006,8 @@ export const reopenSetAsideReport = (report, setAside, { unproven = [], unchecke
   };
 };
 
-export const fixerAgent = (role, config) => ({
-  ...roleAgent(role, config),
+export const fixerAgent = (role, config, scope = null) => ({
+  ...roleAgent(role, config, undefined, undefined, null, scope),
   bypassPermissions: role.permissions.bypassPermissions ?? true,
   permissionMode: "default",
   settings: settingsArg(role, config),
@@ -1092,7 +1093,11 @@ export const runFixer = async ({
   );
   rmSync(streamPath, { force: true });
 
-  const agent = withTimeBudget(fixerAgent(role, config), dir);
+  const featureBranch = branch ?? dag.branch ?? null;
+  const agent = withTimeBudget(fixerAgent(role, config, [
+    ...closeoutFixScope({ dag, items }),
+    ...(featureBranch ? changedPaths(root, baseBranch, featureBranch) : []),
+  ]), dir);
   const startedAt = Date.now();
   let result;
   try {
