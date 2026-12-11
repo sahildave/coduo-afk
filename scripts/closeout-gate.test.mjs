@@ -19,6 +19,8 @@ import { fileURLToPath } from "node:url";
 import {
   closeoutGatePath,
   readCloseoutGate,
+  renderFixerMarkdown,
+  reopenSetAsideReport,
   runCloseoutGate,
   settleCloseoutFix,
 } from "./fixer.mjs";
@@ -144,6 +146,71 @@ test("a re-close after only status commits reuses the tip gate instead of re-run
   const again = await runCloseoutGate({ root, config, epicId: "545", headBefore: headOf(root), runChecks });
   assert.equal(runs, 1, "the status commit added no code, so the chain is not re-run");
   assert.equal(again.status, "passed");
+});
+
+test("a restart after only status commits reuses the green gate when integration ran the full chain too, and says so (#102)", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "afk-gate-restart-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  seedRepo(root);
+  const config = { baselineChecks: ["xcodebuild test"] };
+  let runs = 0;
+  const runChecks = async () => { runs += 1; return { ok: true }; };
+  const first = await runCloseoutGate({ root, config, epicId: "3", headBefore: headOf(root), force: true, runChecks, say: () => {} });
+  assert.equal(first.status, "passed");
+  for (const n of [1, 2]) {
+    mkdirSync(join(root, "docs", "progress"), { recursive: true });
+    writeFileSync(join(root, "docs", "progress", "3.md"), `status ${n}\n`);
+    gitIn(root, "add", "-A");
+    gitIn(root, "commit", "-qm", "afk: update task status");
+  }
+  const said = [];
+  const again = await runCloseoutGate({ root, config, epicId: "3", headBefore: headOf(root), force: true, runChecks, say: (line) => said.push(line) });
+  assert.equal(runs, 1, "only status commits since the green gate, so the chain is not re-run");
+  assert.equal(again.status, "passed");
+  assert.equal(again.fixSha, first.fixSha);
+  assert.equal(again.reusedAt, headOf(root));
+  assert.match(said.join("\n"), /reused the green pass at .*only runner status commits since/);
+  assert.match(renderCloseoutGateLine(again), /Reused at/);
+
+  writeFileSync(join(root, "a.txt"), "two\n");
+  gitIn(root, "add", "-A");
+  gitIn(root, "commit", "-qm", "real change");
+  const third = await runCloseoutGate({ root, config, epicId: "3", headBefore: headOf(root), force: true, runChecks, say: () => {} });
+  assert.equal(runs, 2, "a real commit since the green gate reruns the chain");
+  assert.equal(third.reusedAt, undefined);
+});
+
+test("a reused gate does not repeat an earlier pass's set-aside (#102 review)", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "afk-gate-reuse-aside-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  seedRepo(root);
+  const config = { baselineChecks: ["npm test"] };
+  const runChecks = async () => ({ ok: true });
+  const first = await runCloseoutGate({ root, config, epicId: "5", headBefore: headOf(root), force: true, runChecks, say: () => {} });
+  writeFileSync(closeoutGatePath(root, "5"), JSON.stringify({ ...first, setAside: { sha: "abc", ref: "refs/x", tip: first.fixSha, why: "red" } }));
+  mkdirSync(join(root, "docs", "progress"), { recursive: true });
+  writeFileSync(join(root, "docs", "progress", "5.md"), "status\n");
+  gitIn(root, "add", "-A");
+  gitIn(root, "commit", "-qm", "afk: update task status");
+  const again = await runCloseoutGate({ root, config, epicId: "5", headBefore: headOf(root), force: true, runChecks: async () => assert.fail("reused"), say: () => {} });
+  assert.equal(again.setAside, undefined);
+  assert.match(renderCloseoutGateLine(again), /Reused at/);
+});
+
+test("a red gate is never reused across status commits (#102)", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "afk-gate-red-restart-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  seedRepo(root);
+  const config = { baselineChecks: ["npm test"] };
+  let runs = 0;
+  const runChecks = async () => { runs += 1; return { ok: false, command: "npm test", result: { status: 1, stdout: "", stderr: "boom" } }; };
+  await runCloseoutGate({ root, config, epicId: "4", headBefore: headOf(root), force: true, runChecks, say: () => {} });
+  mkdirSync(join(root, "docs", "progress"), { recursive: true });
+  writeFileSync(join(root, "docs", "progress", "4.md"), "status\n");
+  gitIn(root, "add", "-A");
+  gitIn(root, "commit", "-qm", "afk: update task status");
+  await runCloseoutGate({ root, config, epicId: "4", headBefore: headOf(root), force: true, runChecks, say: () => {} });
+  assert.equal(runs, 2);
 });
 
 test("an `integrationChecks` that already holds the full chain adds no closeout run", async (t) => {
@@ -837,6 +904,26 @@ test("a fix pass inside the allowed paths, with a passing proof, keeps its commi
   assert.deepEqual(ledger.map((entry) => entry.command), ["grep -q price src/deal.ts"]);
 });
 
+test("a fix whose own proof exits 2 keeps the commit and lands as a broken check, not a set-aside batch (#101)", async (t) => {
+  const run = await closedEpic({
+    mustFix: ["src/deal.ts:3 drops the price"],
+    allowedPaths: ["src/**"],
+    fixAgent: fixingAgent({ files: { "src/deal.ts": "price\n" }, proof: "grep -q price src/no-such-file.ts" }),
+  });
+  t.after(run.cleanup);
+
+  assert.equal(inTip(run.repo, "src/deal.ts"), true, "the fix commit stays on the branch");
+  assert.equal(setAsideRef(run.repo), "");
+  assert.equal(run.state.epicClose.fixGate.setAside, undefined);
+  const report = fixerReport(run.repo);
+  assert.equal(report.fixed.length, 0);
+  const entry = report.deferred.find((item) => item.id === "F1");
+  assert.equal(entry.brokenProof, "grep -q price src/no-such-file.ts");
+  assert.match(entry.reason, /broken check/);
+  assert.equal(existsSync(join(run.repo, ".afk", "fixer", "203", "proofs.json")), true);
+  assert.deepEqual(JSON.parse(readFileSync(join(run.repo, ".afk", "fixer", "203", "proofs.json"), "utf8")), []);
+});
+
 test("a fix with no proof stays open, and its commit stays", async (t) => {
   const run = await closedEpic({
     mustFix: ["repair.txt is missing"],
@@ -955,6 +1042,105 @@ test("proofs run under the gate lock, and a proof that fails on the environment 
   });
   assert.deepEqual(calls, [true, true]);
   assert.equal(settled.ok, true, settled.problems.join("; "));
+});
+
+test("one red proof reopens only its own finding; the other fixes and their proofs stay (#101)", async (t) => {
+  const settled = await settle(fixRepo(t, { "src/deal.ts": "price\n", "src/cart.ts": "total\n" }), {
+    fixed: [
+      { id: "F1", title: "drops the price", proof: "grep -q price src/deal.ts" },
+      { id: "F2", title: "drops the total", proof: "grep -q subtotal src/cart.ts" },
+      { id: "F3", title: "drops the tax", proof: "grep -q tax src/missing.ts" },
+    ],
+    runProof: (command) => ({ status: command.includes("subtotal") ? 1 : command.includes("missing") ? 2 : 0 }),
+  });
+  assert.equal(settled.ok, true, "a fix's own red proof does not set the batch aside");
+  assert.deepEqual(settled.problems, []);
+  assert.deepEqual(settled.failed.map(({ id, exit, broken }) => ({ id, exit, broken })), [
+    { id: "F2", exit: 1, broken: false },
+    { id: "F3", exit: 2, broken: true },
+  ]);
+  assert.deepEqual(settled.ledger.map((entry) => entry.command), ["grep -q price src/deal.ts"], "only a green proof joins the ledger");
+  assert.equal(settled.ledger[0].id, undefined);
+});
+
+test("two fixes sharing one title and proof both reopen when that proof is red (#101 review)", async (t) => {
+  const settled = await settle(fixRepo(t, { "src/deal.ts": "price\n" }), {
+    fixed: [
+      { id: "F1", title: "drops the price", proof: "grep -q cost src/deal.ts" },
+      { id: "F2", title: "drops the price", proof: "grep -q cost src/deal.ts" },
+    ],
+    runProof: () => ({ status: 1 }),
+  });
+  assert.deepEqual(settled.failed.map((proof) => proof.id), ["F1", "F2"]);
+});
+
+test("a broken proof keeps its label when the commit is set aside anyway (#101 review)", () => {
+  const reopened = reopenSetAsideReport(
+    { status: "ok", items: [{ id: "F1" }], fixed: [{ id: "F1", title: "t", files: [], proof: "c" }], deferred: [] },
+    { sha: "abc", ref: "refs/x", tip: "def", why: "the fix gate failed" },
+    { failed: [{ id: "F1", command: "c", exit: 2, broken: true }] },
+  );
+  assert.equal(reopened.deferred[0].brokenProof, "c");
+  assert.match(reopened.deferred[0].reason, /^set aside/);
+});
+
+test("a finding re-fixed this pass with an earlier pass's proof reopens alone instead of setting the batch aside (#101 review)", async (t) => {
+  const fix = fixRepo(t, { "src/deal.ts": "price\n" });
+  mkdirSync(join(fix.repo, ".afk", "fixer", "203"), { recursive: true });
+  writeFileSync(join(fix.repo, ".afk", "fixer", "203", "proofs.json"), JSON.stringify([
+    { finding: "drops the tax", command: "grep -q tax src/deal.ts", fixedAt: "earlier" },
+  ]));
+  const settled = await settle(fix, {
+    fixed: [
+      { id: "F1", title: "drops the price", proof: "grep -q price src/deal.ts" },
+      { id: "F2", title: "drops the tax", proof: "grep -q tax src/deal.ts" },
+    ],
+    runProof: (command) => ({ status: command.includes("tax") ? 1 : 0 }),
+  });
+  assert.equal(settled.ok, true, settled.problems.join("; "));
+  assert.deepEqual(settled.failed.map((proof) => proof.id), ["F2"]);
+});
+
+test("a reopened report keeps the verified fixes and names an exit-2 proof as a broken check (#101)", () => {
+  const report = {
+    status: "ok",
+    items: [{ id: "F1" }, { id: "F2" }, { id: "F3" }],
+    summary: "",
+    fixed: [
+      { id: "F1", title: "drops the price", files: [], proof: "a" },
+      { id: "F2", title: "drops the total", files: [], proof: "b" },
+      { id: "F3", title: "drops the tax", files: [], proof: "c" },
+    ],
+    deferred: [],
+  };
+  const reopened = reopenSetAsideReport(report, null, { failed: [
+    { id: "F2", command: "b", exit: 1, broken: false },
+    { id: "F3", command: "c", exit: 2, broken: true },
+  ] });
+  assert.deepEqual(reopened.fixed.map((entry) => entry.id), ["F1"]);
+  const byId = Object.fromEntries(reopened.deferred.map((entry) => [entry.id, entry]));
+  assert.match(byId.F2.reason, /exited 1, so the fix did not hold/);
+  assert.equal(byId.F2.brokenProof, undefined);
+  assert.match(byId.F3.reason, /broken check/);
+  assert.equal(byId.F3.brokenProof, "c");
+  const markdown = renderFixerMarkdown(reopened);
+  assert.match(markdown, /\*\*Broken check — 1 proof\(s\) could not assert/);
+  assert.match(markdown, /🛠️ \*\*drops the tax\*\* — `c`/);
+  assert.match(markdown, /\*\*Not fixed — 1 left for you\.\*\*\n\n- ⬜ \*\*drops the total\*\*/);
+});
+
+test("an earlier proof that goes red still sets the commit aside, and says when the check may be broken (#101)", async (t) => {
+  const fix = fixRepo(t, { "src/deal.ts": "price\n" });
+  mkdirSync(join(fix.repo, ".afk", "fixer", "203"), { recursive: true });
+  writeFileSync(join(fix.repo, ".afk", "fixer", "203", "proofs.json"), JSON.stringify([
+    { finding: "the seed import drops a place", command: "grep -q kenny seed.txt", fixedAt: "earlier" },
+  ]));
+  const settled = await settle(fix, {
+    fixed: [{ id: "F1", title: "drops the price", proof: "grep -q price src/deal.ts" }],
+    runProof: (command) => ({ status: command.includes("kenny") ? 2 : 0 }),
+  });
+  assert.equal(settled.ok, false);
+  assert.match(settled.problems[0], /came back: `grep -q kenny seed\.txt` .* exited 2 \(the check itself may be broken\)/);
 });
 
 test("an earlier proof whose finding the owner has since fated is dropped from the ledger and not run", async (t) => {

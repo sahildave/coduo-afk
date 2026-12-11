@@ -3,6 +3,13 @@ const allPassed = (gate) => (gate.rerun?.passed
   : "all exited 0");
 
 export const renderCloseoutGateLine = (gate) => {
+  const line = closeoutGateLine(gate);
+  return gate?.reusedAt && gate.status === "passed" && !gate.setAside
+    ? `${line} Reused at \`${gate.reusedAt}\`: only runner status commits since, so the chain was not re-run.`
+    : line;
+};
+
+const closeoutGateLine = (gate) => {
   if (!gate) {
     return "closeout fix gated: **n/a** — no fix pass ran, so nothing landed after the gates.";
   }
