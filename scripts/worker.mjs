@@ -313,7 +313,7 @@ export const runBuilder = async ({ root, config, task, worktree, branch, baseSha
       .replaceAll(IMPLEMENTER_CHECKLIST_MARK, checklistScratch),
   );
 
-  const routed = roleAgent(role, config, backend, root, worktree);
+  const routed = roleAgent(role, config, backend, root, worktree, task.ticketPaths ?? null);
   const agent = withTimeBudget({
     ...routed,
     ...(model ? { model } : {}),

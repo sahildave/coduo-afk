@@ -127,18 +127,54 @@ const withIncludes = (projectRoot, seeds) => {
   return texts;
 };
 
-export const repoInstructionFiles = (projectRoot) => {
-  const top = ["AGENTS.md", "CLAUDE.md", join(".claude", "CLAUDE.md")];
+const ROOT_INSTRUCTION_FILES = ["AGENTS.md", "CLAUDE.md", join(".claude", "CLAUDE.md")];
+export const NESTED_INLINE_BUDGET_BYTES = 8000;
+
+const nestedInstructionFiles = (projectRoot) => {
   const listed = spawnSync("git", ["ls-files", "-z", "--", ":(glob)**/AGENTS.md", ":(glob)**/CLAUDE.md"], {
     cwd: projectRoot, encoding: "utf8",
   });
-  const nested = listed.status === 0 ? listed.stdout.split("\0").filter(Boolean).sort() : [];
-  return withIncludes(projectRoot, [...new Set([...top, ...nested])].map((rel) => resolve(projectRoot, rel)));
+  const top = new Set(ROOT_INSTRUCTION_FILES);
+  return listed.status === 0 ? listed.stdout.split("\0").filter((rel) => rel && !top.has(rel)).sort() : [];
 };
 
-export const laneInstructions = (projectRoot) => {
-  const files = [...repoInstructionFiles(projectRoot)].filter(([, text]) => text.trim());
-  if (!files.length) return "";
+export const repoInstructionFiles = (projectRoot) => withIncludes(
+  projectRoot,
+  [...ROOT_INSTRUCTION_FILES, ...nestedInstructionFiles(projectRoot)].map((rel) => resolve(projectRoot, rel)),
+);
+
+const GLOB_SEGMENT = /[*?[\]{}]/;
+const literalPrefix = (path) => {
+  const segments = String(path).replace(/^\.\//, "").split("/");
+  const cut = segments.findIndex((segment) => GLOB_SEGMENT.test(segment));
+  return segments.slice(0, cut === -1 ? segments.length : cut).filter(Boolean).join("/");
+};
+
+const inScope = (dir, prefixes) => prefixes.some((prefix) =>
+  prefix === dir || prefix.startsWith(`${dir}/`) || dir.startsWith(`${prefix}/`));
+
+const bytes = (text) => Buffer.byteLength(text, "utf8");
+
+export const laneInstructionPlan = (projectRoot, scope = null) => {
+  const rootTexts = withIncludes(projectRoot, ROOT_INSTRUCTION_FILES.map((rel) => resolve(projectRoot, rel)));
+  const nested = nestedInstructionFiles(projectRoot).filter((rel) => !rootTexts.has(resolve(projectRoot, rel)));
+  const nestedTexts = withIncludes(projectRoot, nested.map((rel) => resolve(projectRoot, rel)));
+  const nestedOnly = [...nestedTexts].filter(([path]) => !rootTexts.has(path));
+  const total = nestedOnly.reduce((sum, [, text]) => sum + bytes(text), 0);
+  if (total <= NESTED_INLINE_BUDGET_BYTES) return { inlined: new Map([...rootTexts, ...nestedOnly]), pointers: [] };
+  const prefixes = (scope ?? []).map(literalPrefix).filter(Boolean);
+  const chosen = nested.filter((rel) => inScope(dirname(rel), prefixes));
+  const scoped = withIncludes(projectRoot, chosen.map((rel) => resolve(projectRoot, rel)));
+  const inlined = new Map([...rootTexts, ...[...scoped].filter(([path]) => !rootTexts.has(path))]);
+  const pointers = nested
+    .filter((rel) => !inlined.has(resolve(projectRoot, rel)))
+    .map((rel) => ({ path: rel, dir: dirname(rel), bytes: bytes(nestedTexts.get(resolve(projectRoot, rel)) ?? "") }));
+  return { inlined, pointers };
+};
+
+export const laneInstructions = (projectRoot, scope = null, plan = laneInstructionPlan(projectRoot, scope)) => {
+  const files = [...plan.inlined].filter(([, text]) => text.trim());
+  if (!files.length && !plan.pointers.length) return "";
   const label = (path) => {
     const rel = relative(projectRoot, path);
     return rel.startsWith("..") ? path : rel;
@@ -149,7 +185,28 @@ export const laneInstructions = (projectRoot) => {
       + "applies to work under that directory. An `@path` a file names is included below under its own heading when it resolves to a file "
       + "Git tracks inside this repository; any other `@path` was left out on purpose.",
     ...files.map(([path, text]) => `## ${label(path)}\n\n${text.trim()}`),
+    ...(plan.pointers.length
+      ? [[
+        "## Instruction files outside this task's paths",
+        "",
+        "These apply to their folders and are not copied here. Open the file with the Read tool first if your work takes you into its folder.",
+        "",
+        ...plan.pointers.map(({ path, dir, bytes: size }) =>
+          `- \`${path}\` (${size} bytes): read it before reading or changing anything under \`${dir}/\``),
+      ].join("\n")]
+      : []),
   ].join("\n\n");
+};
+
+export const changedPaths = (projectRoot, from, to) => {
+  const diff = spawnSync("git", ["diff", "--no-renames", "--name-only", `${from}...${to}`], { cwd: projectRoot, encoding: "utf8" });
+  return diff.status === 0 ? diff.stdout.split("\n").map((line) => line.trim()).filter(Boolean) : [];
+};
+
+export const describeLaneInstructions = (projectRoot, plan) => {
+  const names = (paths) => paths.length ? paths.join(", ") : "none";
+  const inlined = [...plan.inlined.keys()].map((path) => relative(projectRoot, path));
+  return `instructions inlined: ${names(inlined)}; pointed to: ${names(plan.pointers.map(({ path }) => path))}`;
 };
 
 export const hostInventory = (projectRoot, home = homedir()) => {
