@@ -1046,6 +1046,27 @@ test("one red proof reopens only its own finding; the other fixes and their proo
   assert.equal(settled.ledger[0].id, undefined);
 });
 
+test("two fixes sharing one title and proof both reopen when that proof is red (#101 review)", async (t) => {
+  const settled = await settle(fixRepo(t, { "src/deal.ts": "price\n" }), {
+    fixed: [
+      { id: "F1", title: "drops the price", proof: "grep -q cost src/deal.ts" },
+      { id: "F2", title: "drops the price", proof: "grep -q cost src/deal.ts" },
+    ],
+    runProof: () => ({ status: 1 }),
+  });
+  assert.deepEqual(settled.failed.map((proof) => proof.id), ["F1", "F2"]);
+});
+
+test("a broken proof keeps its label when the commit is set aside anyway (#101 review)", () => {
+  const reopened = reopenSetAsideReport(
+    { status: "ok", items: [{ id: "F1" }], fixed: [{ id: "F1", title: "t", files: [], proof: "c" }], deferred: [] },
+    { sha: "abc", ref: "refs/x", tip: "def", why: "the fix gate failed" },
+    { failed: [{ id: "F1", command: "c", exit: 2, broken: true }] },
+  );
+  assert.equal(reopened.deferred[0].brokenProof, "c");
+  assert.match(reopened.deferred[0].reason, /^set aside/);
+});
+
 test("a reopened report keeps the verified fixes and names an exit-2 proof as a broken check (#101)", () => {
   const report = {
     status: "ok",

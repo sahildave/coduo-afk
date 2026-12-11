@@ -949,8 +949,10 @@ export const settleCloseoutFix = async ({
   });
   const exitText = (proof) => `exited ${proof.exit ?? "non-zero"}${proof.broken ? " (the check itself may be broken)" : ""}`;
   const regressedSetsCommitAside = proofs.filter((proof) => proof.earlier && proof.exit !== 0);
-  const failedReopensOnlyItsFinding = proofs.filter((proof) => !proof.earlier && proof.exit !== 0)
-    .map((proof) => ({ id: proof.id, finding: proof.finding, command: proof.command, exit: proof.exit, broken: proof.broken }));
+  const failedReopensOnlyItsFinding = fresh
+    .map((entry) => ({ entry, proof: proofs.find((ran) => ran.finding === entry.finding && ran.command === entry.command) }))
+    .filter(({ proof }) => proof && !proof.earlier && proof.exit !== 0)
+    .map(({ entry, proof }) => ({ id: entry.id, finding: entry.finding, command: entry.command, exit: proof.exit, broken: proof.broken }));
   const problems = regressedSetsCommitAside.map((proof) =>
     `a must-fix fixed in an earlier pass came back: \`${proof.command}\` (${proof.finding}) ${exitText(proof)} at ${head.slice(0, 12)}`);
   const ledger = toRun
@@ -984,7 +986,7 @@ export const reopenSetAsideReport = (report, setAside, { unproven = [], unchecke
   const reopened = report.fixed.filter((entry) => reason(entry));
   if (!reopened.length) return report;
   const deferred = reopened.map((entry) => {
-    const proof = !setAside && !unchecked ? failedProof(entry) : null;
+    const proof = failedProof(entry);
     return {
       id: entry.id,
       title: entry.title,
