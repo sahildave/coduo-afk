@@ -748,7 +748,8 @@ export const runCloseoutGate = async ({
       && JSON.stringify(existing.checks ?? null) === JSON.stringify(commands)
       && onlyStatusFlushSince(root, existing.fixSha, head ?? null, isStatusFlushPath)) {
       say(`AUTO: closeout fix gate reused the green pass at ${existing.fixSha.slice(0, 12)} — only runner status commits since, up to ${String(head).slice(0, 12)}; not re-running its ${commands.length} check(s).`);
-      return { ...existing, reusedAt: head };
+      const { setAside: _setAside, ...reused } = existing;
+      return { ...reused, reusedAt: head };
     }
   }
   const record = {
@@ -926,8 +927,9 @@ export const settleCloseoutFix = async ({
   const unproven = report.fixed.filter((entry) => !entry.proof && !entry.duplicateOf).map((entry) => entry.id);
   const fresh = report.fixed.filter((entry) => entry.proof)
     .map((entry) => ({ id: entry.id, finding: entry.title, command: entry.proof, fixedAt: head }));
-  const toRun = [...earlier, ...fresh]
-    .filter((entry, index, all) => all.findIndex((other) => other.finding === entry.finding && other.command === entry.command) === index);
+  const sameProof = (a, b) => a.finding === b.finding && a.command === b.command;
+  const toRun = [...earlier.filter((entry) => !fresh.some((other) => sameProof(entry, other))), ...fresh]
+    .filter((entry, index, all) => all.findIndex((other) => sameProof(entry, other)) === index);
   const timeout = config.baselineTimeoutMs ?? DEFAULT_BASELINE_TIMEOUT_MS;
   const exitOf = (result) => (result?.timedOut ? CHECK_TIMEOUT_EXIT_CODE : result?.status ?? null);
   const proofs = await withGateLock({ root, config, epic: id, kind: "proof", say }, async () => {
