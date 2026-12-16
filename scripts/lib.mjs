@@ -175,6 +175,7 @@ export const loadConfig = (projectRoot = root) => {
   const config = blank ? {} : parseYamlSubset(text) ?? {};
   validateMergeConfig(config);
   validateLandConfig(config);
+  validateMergeChecksConfig(config);
   return config;
 };
 
@@ -187,6 +188,39 @@ export const validateLandConfig = (config) => {
   }
   if (land.ownerApproval !== undefined && !["required", "delegated"].includes(land.ownerApproval)) {
     throw new Error(`${where}: \`land.ownerApproval\` must be \`required\` or \`delegated\`, got ${JSON.stringify(land.ownerApproval)}.`);
+  }
+};
+
+export const MERGE_CHECK_KEYS = ["statuses", "describes", "paths", "run"];
+const isText = (value) => typeof value === "string" && value.trim() !== "";
+const isTextList = (value) => Array.isArray(value) && value.length > 0 && value.every(isText);
+export const validateMergeChecksConfig = (config) => {
+  if (!Object.hasOwn(config ?? {}, "mergeChecks")) return;
+  const checks = config.mergeChecks;
+  const where = ".afk-setup/config.yaml";
+  if (checks === null || typeof checks !== "object" || Array.isArray(checks)) {
+    throw new Error(`${where}: \`mergeChecks:\` must be a mapping of check names.`);
+  }
+  for (const [name, check] of Object.entries(checks)) {
+    const key = `mergeChecks.${name}`;
+    if (check === null || typeof check !== "object" || Array.isArray(check)) {
+      throw new Error(`${where}: \`${key}\` must be a mapping of ${MERGE_CHECK_KEYS.join(", ")}.`);
+    }
+    const unknown = Object.keys(check).filter((field) => !MERGE_CHECK_KEYS.includes(field));
+    if (unknown.length) {
+      throw new Error(`${where}: unknown key(s) under \`${key}:\`: ${unknown.join(", ")} (allowed: ${MERGE_CHECK_KEYS.join(", ")}).`);
+    }
+    if (!isTextList(check.statuses)) {
+      throw new Error(`${where}: \`${key}.statuses\` must be a list of commit status names, got ${JSON.stringify(check.statuses)}.`);
+    }
+    if (check.paths !== undefined && !isTextList(check.paths)) {
+      throw new Error(`${where}: \`${key}.paths\` must be a list of paths, got ${JSON.stringify(check.paths)}.`);
+    }
+    for (const field of ["describes", "run"]) {
+      if (check[field] !== undefined && !isText(check[field])) {
+        throw new Error(`${where}: \`${key}.${field}\` must be text, got ${JSON.stringify(check[field])}.`);
+      }
+    }
   }
 };
 
