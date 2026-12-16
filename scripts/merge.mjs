@@ -4,6 +4,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { isMainModule, lifecycleOf, loadConfig, normalizeId, parseArgv, run, shellQuote } from "./lib.mjs";
 import { evaluateGuard, evaluateMergeGuards, guardsPassed } from "./merge-guards.mjs";
+import { mergeChecksGuard } from "./merge-checks.mjs";
 import { findEpicPr, landReviewGuard, prMarker } from "./pr.mjs";
 import { outstandingGates } from "./scheduler.mjs";
 import { takeOver } from "./gate-lock.mjs";
@@ -230,7 +231,9 @@ export const mergeVerb = async ({
     }
     guards.push(epicClosedGuard(state));
     guards.push(prHeadGuard({ pr, epic, branch, root, git }));
-    guards.push(landReviewGuard(pr, { missing: "wait" }));
+    const review = landReviewGuard(pr, { missing: "wait" });
+    guards.push(review);
+    guards.push(mergeChecksGuard({ repo: slug, number: pr.number, head: pr.headRefOid, gh: exec, review }));
     return { pr, guards };
   };
 

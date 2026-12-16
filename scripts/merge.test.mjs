@@ -17,7 +17,8 @@ process.env.AFK_MEASURE_ROOT = join(SCRATCH, "measure");
 test.after(() => rmSync(SCRATCH, { recursive: true, force: true }));
 
 const WRITES = /^gh (pr (merge|ready|comment|close|edit)|issue (close|comment|edit)|api (?!graphql))/;
-const READS = /^gh (issue view|pr list|pr view|pr checks|api graphql) /;
+const API_GET = /^gh api (?:'-H' '[^']*' |'--paginate' '--slurp' )?'repos\/[^']+'$/;
+const READS = new RegExp(`^gh (issue view|pr list|pr view|pr checks|api graphql) |${API_GET.source}`);
 
 const git = (cwd, ...args) => {
   const result = spawnSync("git", args, { cwd, encoding: "utf8" });
@@ -132,8 +133,11 @@ const MERGED_PRS = JSON.stringify({ data: { repository: { pullRequests: { nodes:
 ] } } } });
 const MERGE_SHA = "feedfacefeedfacefeedfacefeedfacefeedface";
 
-const script = (fx, { checks = [{ name: "test", state: "SUCCESS" }], pr = {}, comments = [], omit = [] } = {}) => {
+const script = (fx, { checks = [{ name: "test", state: "SUCCESS" }], pr = {}, comments = [], omit = [], mergeChecks = null, statuses = () => [] } = {}) => {
   const rows = [
+    [/^gh api .*\/contents\/\.afk-setup\/config\.yaml/, mergeChecks === null ? { status: 1, stderr: "gh: Not Found (HTTP 404)" } : { stdout: mergeChecks }],
+    [/^gh api 'repos\/acme\/app\/pulls\/42'/, { stdout: JSON.stringify({ base: { ref: "main", repo: { default_branch: "main" } }, head: { ref: "feat" } }) }],
+    [/^gh api .*\/commits\/[0-9a-f]+\/status/, () => ({ stdout: JSON.stringify([{ statuses: statuses() }]) })],
     [/^gh pr list /, { stdout: JSON.stringify([{ number: PR, state: "OPEN", isDraft: true }]) }],
     [/^gh pr view 42 .*--json number,url/, { stdout: prJson(fx, pr) }],
     [/^gh pr view 42 .*--json comments/, { stdout: JSON.stringify({ comments }) }],
@@ -158,7 +162,7 @@ const drive = async (fx, { gh, config = CONFIG, env = {}, lockPath = join(fx.dir
   return { code, out: lines.join("\n") };
 };
 
-const writes = (calls) => calls.filter((call) => WRITES.test(call));
+const writes = (calls) => calls.filter((call) => WRITES.test(call) && !API_GET.test(call));
 const remoteHas = (fx, branch) => git(fx.root, "ls-remote", "origin", `refs/heads/${branch}`) !== "";
 const measureRows = () => {
   const path = join(process.env.AFK_MEASURE_ROOT, "app.jsonl");
@@ -173,7 +177,7 @@ test("every guardrail passes: ready, one guarded merge, the issue closes, the br
     const before = measureRows().length;
     const { code, out } = await drive(fx, { gh });
     assert.equal(code, 0, out);
-    for (const name of ["review-at-head", "must-fix-cleared", "must-fix-count", "must-fix-one-way", "ci-green", "trial-merge", "one-way-door-paths", "launch-status", "epic-closed", "pr-head", "land-pr-review"]) {
+    for (const name of ["review-at-head", "must-fix-cleared", "must-fix-count", "must-fix-one-way", "ci-green", "trial-merge", "one-way-door-paths", "launch-status", "epic-closed", "pr-head", "land-pr-review", "merge-checks"]) {
       assert.match(out, new RegExp(`^PASS ${name}: `, "m"), name);
     }
     const w = writes(gh.calls);
@@ -630,5 +634,43 @@ test("no coduo-land-pr review at the PR's head waits on both merge paths, names 
     } finally {
       cleanup(fx);
     }
+  }
+});
+
+const JOURNEYS_CHECK = "mergeChecks:\n  journeys:\n    statuses: [journeys]\n";
+const journeys = (state) => ({ context: "journeys", state, description: state });
+
+test("a red mergeChecks status refuses on both merge paths and merges nothing", async () => {
+  for (const config of [CONFIG, AUTHORED]) {
+    const fx = makeRun();
+    try {
+      const before = git(fx.root, "ls-remote", "origin", "refs/heads/main");
+      const gh = fakeGh(script(fx, { mergeChecks: JOURNEYS_CHECK, statuses: () => [journeys("failure")] }));
+      const { code, out } = await drive(fx, { gh, config, wait: 8 });
+      assert.equal(code, 1, out);
+      assert.match(out, /^FAIL merge-checks: .*journeys: failed/m);
+      assert.match(gh.comments[0], /failed: merge-checks\./);
+      assert.equal(gh.calls.some((call) => /^gh pr (merge|ready) /.test(call)), false, gh.calls.join("\n"));
+      assert.equal(git(fx.root, "ls-remote", "origin", "refs/heads/main"), before, "nothing was pushed to the base");
+    } finally {
+      cleanup(fx);
+    }
+  }
+});
+
+test("a pending mergeChecks status waits like pending CI, and merges under --wait once it is green", async () => {
+  const fx = makeRun();
+  try {
+    let reads = 0;
+    const statuses = () => [journeys((reads += 1) === 1 ? "pending" : "success")];
+    const gh = fakeGh(script(fx, { mergeChecks: JOURNEYS_CHECK, statuses }));
+    let clock = 0;
+    const { code, out } = await drive(fx, { gh, wait: 8, sleep: async (ms) => { clock += ms; }, now: () => clock });
+    assert.equal(code, 0, out);
+    assert.match(out, /^WAIT merge-checks: .*journeys: pending/m);
+    assert.match(out, /^PASS merge-checks: journeys green/m);
+    assert.equal(reads, 2);
+  } finally {
+    cleanup(fx);
   }
 });

@@ -670,7 +670,10 @@ export const HELP_SECTIONS = {
                                --finding= are accepted too.`,
   land: `  land <pr> [--repo=] [--dry-run]
                                Merge a non-epic PR once CI is green, it is not
-                               a base-branch push, and the owner approved it.
+                               a base-branch push, the owner approved it, its
+                               head has a coduo-land-pr review, and the
+                               default branch's \`mergeChecks\` statuses are
+                               green.
                                With \`land: { ownerApproval: delegated }\` in
                                .afk-setup/config.yaml the approval is not
                                needed (an owner request for changes still

@@ -20,12 +20,15 @@ const PR = {
 
 const REVIEWED = { author: { login: "reviewer-bot" }, body: `## Review\n\nNo findings.\n\n<!-- coduo-land-pr:reviewed ${HEAD.slice(0, 12)} -->`, createdAt: "2026-10-13T09:00:00Z" };
 
-const machine = (t, { pr = PR, checks = GREEN, checksExit = 0, reviewed = true } = {}) => {
+const machine = (t, { pr = PR, checks = GREEN, checksExit = 0, reviewed = true, defaultBranchConfig = null, statuses = [] } = {}) => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "afk-land-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(join(dir, "bin"));
   writeFileSync(join(dir, "pr.json"), JSON.stringify(reviewed ? { ...pr, comments: [...(pr.comments ?? []), REVIEWED] } : pr));
   writeFileSync(join(dir, "checks.json"), JSON.stringify(checks));
+  if (defaultBranchConfig) writeFileSync(join(dir, "default-config.yaml"), defaultBranchConfig);
+  writeFileSync(join(dir, "pull.json"), JSON.stringify({ base: { ref: pr.baseRefName, repo: { default_branch: "main" } }, head: { ref: pr.headRefName } }));
+  writeFileSync(join(dir, "statuses.json"), JSON.stringify([{ statuses }]));
   writeFileSync(join(dir, "bin", "gh"), `#!/bin/sh
 echo "gh $*" >> "${dir}/calls.log"
 case "$1 $2" in
@@ -34,6 +37,9 @@ case "$1 $2" in
   "pr merge") echo "merged" ;;
   "pr comment") echo "commented" ;;
   "api graphql") echo '{"data":{"repository":{"pullRequests":{"nodes":[]}}}}' ;;
+  "api -H") cat "${dir}/default-config.yaml" 2>/dev/null || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; } ;;
+  "api repos/acme/app/pulls/42") cat "${dir}/pull.json" ;;
+  "api --paginate") cat "${dir}/statuses.json" ;;
   *) echo "unscripted: $*" >&2; exit 1 ;;
 esac
 `, { mode: 0o755 });
@@ -267,4 +273,25 @@ test("with land.ownerApproval: delegated, a PR with no review marker is still re
   assert.match(result.stdout, /PASS owner-approval: delegated/);
   assert.match(result.stdout, /FAIL land-pr-review/);
   assert.equal(merged(calls()), false);
+});
+
+test("afk land enforces the default branch's mergeChecks, also in a dry run, whatever the local config says", (t) => {
+  const defaultBranchConfig = "mergeChecks:\n  journeys:\n    statuses: [journeys]\n";
+  const red = { context: "journeys", state: "failure", description: "2 failed" };
+  const green = { context: "journeys", state: "success", description: "passed" };
+  for (const args of [[], ["--dry-run"]]) {
+    const refused = machine(t, { defaultBranchConfig, statuses: [red] });
+    mkdirSync(join(refused.dir, ".afk-setup"));
+    writeFileSync(join(refused.dir, ".afk-setup", "config.yaml"), "maxParallel: 1\n");
+    const result = refused.land("42", "--repo=acme/app", ...args);
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stdout, /FAIL merge-checks: .*journeys: failed/);
+    assert.match(result.stdout, /LAND: not merged; merge-checks did not pass/);
+    assert.equal(merged(refused.calls()), false);
+  }
+  const landed = machine(t, { defaultBranchConfig, statuses: [green] });
+  const result = landed.land("42", "--repo=acme/app");
+  assert.equal(result.status, 0, result.stdout);
+  assert.match(result.stdout, /PASS merge-checks: journeys green/);
+  assert.match(landed.calls(), /gh pr merge 42/);
 });

@@ -154,9 +154,9 @@ failed lanes and miss the 14 devices for pruned worktrees the issue counted.
 
 scripts/land.mjs — `afk land <pr>` (#228).
 
-Merges a NON-epic pull request after four checks of its own, so one narrow, checked verb (with one allow line naming it) replaces a `gh pr merge` the auto-mode classifier refuses:
+Merges a NON-epic pull request after five checks of its own, so one narrow, checked verb (with one allow line naming it) replaces a `gh pr merge` the auto-mode classifier refuses:
 
-ci-green         every check on the PR concluded success, skipped or neutral; zero checks pass only with `merge.ci: none` in config not-a-base-push  the PR's head is not its own base branch owner-approval   the repository owner approved the PR, or commented an explicit approval with no agent's mark, and no review since takes it back. With `land: { ownerApproval: delegated }` in .afk-setup/config.yaml the owner delegated non-epic merges: the approval is not required (an owner request for changes still fails it), and after the merge the PR gets a comment recording the delegation. land-pr-review   a comment carries `<!-- coduo-land-pr:reviewed <sha> -->` whose sha is a 7-40 hex prefix of the PR's current head, the same marker coduo-gate's require-review hook demands of a Bash `gh pr merge`. Delegation does not waive it: it replaces the owner's approval, not the review.
+ci-green         every check on the PR concluded success, skipped or neutral; zero checks pass only with `merge.ci: none` in config not-a-base-push  the PR's head is not its own base branch owner-approval   the repository owner approved the PR, or commented an explicit approval with no agent's mark, and no review since takes it back. With `land: { ownerApproval: delegated }` in .afk-setup/config.yaml the owner delegated non-epic merges: the approval is not required (an owner request for changes still fails it), and after the merge the PR gets a comment recording the delegation. land-pr-review   a comment carries `<!-- coduo-land-pr:reviewed <sha> -->` whose sha is a 7-40 hex prefix of the PR's current head, the same marker coduo-gate's require-review hook demands of a Bash `gh pr merge`. Delegation does not waive it: it replaces the owner's approval, not the review. merge-checks   the commit statuses `mergeChecks` lists, see `scripts/merge-checks.mjs` below.
 
 An epic PR (it carries `prMarker`) is refused: `afk merge` owns those, with the full guardrails. `--dry-run` prints the checks and the merge it would run, and changes nothing. The merge itself is `gh pr merge --match-head-commit` at the head the checks read, so a push after the checks fails the merge.
 
@@ -563,11 +563,25 @@ review, and the fixer's report still answering the first review.
 
 Without the re-review mark, a stale fixer still answers nothing.
 
+### `scripts/merge-checks.mjs`: `export const evaluateMergeChecks = ({ repo, number, head, gh = run }) => {`
+
+The one implementation of `mergeChecks`. `afk land` and `afk merge` run it as the `merge-checks` guard, and coduo-gate's `gh pr merge` hook imports it from this checkout, so the three cannot disagree. Renaming the file or this export breaks that hook.
+
+The config is read from the default branch on GitHub, never from the PR or the local checkout, so a PR cannot loosen its own rule. A config.yaml with no top-level `mergeChecks` is not parsed at all: an unrelated fault in another repo's config must not start refusing its merges.
+
+Fail direction: closed. An answer that cannot be read refuses, because a wrong merge reaches users and a wrong refusal costs one retry.
+
+A check that only needs time (pending, or missing with no `run` command) is a WAIT, like pending CI, so `afk merge --wait` polls it. Anything a person must act on, including a missing status that has a `run` command, is a FAIL. Neither verb starts the run.
+
+### `scripts/merge-checks.mjs`: `export const mergeChecksGuard = ({ review, ...pr }) => {`
+
+Until the head is reviewed the guard is a WAIT that names no next step. The run it would name can cost money, and a fix from the review makes it void. A repo with no `mergeChecks` passes either way.
+
 ### `scripts/merge.mjs`: `import { randomUUID } from "node:crypto";`
 
 `afk merge <epic>` — merge one epic's PR when every guardrail passes (#189).
 
-The verb evaluates every guardrail in scripts/merge-guards.mjs (#188), plus three of its own (`epic-closed`, `pr-head`, `land-pr-review`), prints each as `PASS|FAIL|WAIT <name>: <evidence>`, and merges only when all pass: `gh pr ready` for a draft, then `gh pr merge <n> --<method> --match-head-commit <sha>`. After the merge it runs the project's health probe and, when the probe is green, lands the PR the `coduo-land-pr` way: closes the issues, deletes the remote branch, prunes the lanes and removes a clean epic worktree.
+The verb evaluates every guardrail in scripts/merge-guards.mjs (#188), plus four of its own (`epic-closed`, `pr-head`, `land-pr-review`, `merge-checks`), prints each as `PASS|FAIL|WAIT <name>: <evidence>`, and merges only when all pass: `gh pr ready` for a draft, then `gh pr merge <n> --<method> --match-head-commit <sha>`. After the merge it runs the project's health probe and, when the probe is green, lands the PR the `coduo-land-pr` way: closes the issues, deletes the remote branch, prunes the lanes and removes a clean epic worktree.
 
 Fail direction: CLOSED. Any `fail` or `wait` is a refusal, posted once on the PR. There is no flag that skips a guardrail: no --force, no --admin, no --skip-*. One PR per call, one merge per machine at a time (`merge.lock` in the Runner's home), and nothing here ever reverts: a red probe prints the revert for a human.
 

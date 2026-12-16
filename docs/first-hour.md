@@ -204,6 +204,34 @@ parser the epic's `afk:` block uses, so the runner stays dependency-free.
   land:
     ownerApproval: delegated
   ```
+- **`mergeChecks`** (optional) lists the commit statuses a PR into the default
+  branch needs before it merges. `afk land`, `afk merge` and the coduo-gate hook
+  on `gh pr merge` all run the same check (`scripts/merge-checks.mjs`), and all
+  read this key from the default branch on GitHub, so a PR cannot loosen its own
+  rule. It is a mapping by name, and file order is the order of checking: list
+  cheap checks first, because only the first unmet one is reported. Each check
+  takes four keys; any other is a validation error:
+  - `statuses` (required): commit status names that must be green on the PR's
+    exact head commit.
+  - `describes`: text each green status's description must contain, so a partial
+    run does not count as a full one.
+  - `paths`: the check applies only to a PR that changes one of these. A path
+    ending in `/` is a directory, any other is one exact file; globs are not
+    read. If the default branch gained commits on these paths, the PR must merge
+    it in before the run counts. Without `paths`, the check applies to every PR.
+  - `run`: the command that starts the run, shown in the refusal with `<branch>`
+    filled in. Nothing here runs it.
+
+  ```yaml
+  mergeChecks:
+    unit:
+      statuses: [unit]
+    smoke:
+      statuses: [smoke/free, smoke/plus]
+      describes: "--all"
+      paths: [app/, package.json]
+      run: depot ci dispatch --repo acme/app --workflow smoke.yml --ref <branch>
+  ```
 - **`preflight`** (optional) declares the host checks only this project knows
   about. Each runs before any lane is spawned, and also on demand with
   `afk preflight`; `afk validate` checks the block's shape and runs none of
