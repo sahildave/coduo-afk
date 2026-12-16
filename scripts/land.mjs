@@ -114,12 +114,13 @@ export const cli = (args = process.argv.slice(2), { root = process.cwd(), gh = r
 
   const owner = repo.split("/")[0];
   const review = landReviewGuard(pr);
+  const ci = ciGreen({ gh: exec, repo, number, config });
   const checks = [
-    ciGreen({ gh: exec, repo, number, config }),
+    ci,
     notABasePush(pr),
     ownerApproval(pr, owner, { delegated }),
     review,
-    mergeChecksGuard({ repo, number, head: pr.headRefOid, gh, review }),
+    mergeChecksGuard({ repo, number, head: pr.headRefOid, gh, review, ci }),
   ];
   for (const result of checks) say(`  ${renderGuardLine(result)}`);
   if (checks.some((result) => result.status !== "pass")) {

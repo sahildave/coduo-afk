@@ -30,6 +30,8 @@ const FREE = { context: "smoke/free", state: "success", description: "12/12 flow
 const PLUS = { context: "smoke/plus", state: "success", description: "4/4 flows (--all)" };
 const SERVER_ERROR = { fails: "gh: Bad Gateway (HTTP 502)" };
 const REVIEWED = { name: "land-pr-review", status: "pass" };
+const CI_RUNNING = { name: "ci-green", status: "wait" };
+const CI_FINISHED = { name: "ci-green", status: "pass" };
 
 const github = ({ base = "main", config = CHECKS, files = ["app/index.tsx"], statuses = [JOURNEYS, FREE, PLUS], mainGained = [], answers = {} } = {}) => {
   const asFiles = (names) => names.map((file) => (typeof file === "string" ? { filename: file } : file));
@@ -68,6 +70,8 @@ const refuses = (status, scenario, ...messages) => {
   for (const message of messages) assert.match(result.evidence, message);
   return result;
 };
+
+const guardWith = ({ scenario, ci, review = REVIEWED }) => mergeChecksGuard({ repo: "acme/app", number: 12, head: HEAD, gh: github(scenario).gh, review, ci });
 
 test("a repo with no config.yaml, or no mergeChecks in it, passes on one read", () => {
   for (const config of [null, "maxParallel: 3\n", "# mergeChecks:\nmaxParallel: 3\n", "land:\n  mergeChecks: no\n"]) {
@@ -178,7 +182,7 @@ test("a malformed mergeChecks is refused by loadConfig and on the default branch
 });
 
 test("the guard names no next step before the review, and still passes a repo with no mergeChecks", () => {
-  const guard = (scenario, review) => mergeChecksGuard({ repo: "acme/app", number: 12, head: HEAD, gh: github(scenario).gh, review });
+  const guard = (scenario, review) => guardWith({ scenario, review, ci: CI_FINISHED });
   const unreviewed = { name: "land-pr-review", status: "fail" };
   const early = guard({ statuses: [JOURNEYS] }, unreviewed);
   assert.equal(early.status, "wait");
@@ -186,4 +190,30 @@ test("the guard names no next step before the review, and still passes a repo wi
   assert.doesNotMatch(early.evidence, /start-smoke/);
   assert.equal(guard({ config: null }, unreviewed).status, "pass");
   assert.match(guard({ statuses: [JOURNEYS] }, REVIEWED).evidence, /start-smoke/);
+});
+
+test("a missing or failed smoke waits while CI runs, and is refused with the command once CI has finished", () => {
+  for (const statuses of [[JOURNEYS], [JOURNEYS, FREE], [JOURNEYS, { ...FREE, state: "failure" }]]) {
+    const running = guardWith({ scenario: { statuses }, ci: CI_RUNNING });
+    assert.equal(running.status, "wait", running.evidence);
+    assert.match(running.evidence, /CI is still running/);
+    assert.doesNotMatch(running.evidence, /start-smoke/);
+    const finished = guardWith({ scenario: { statuses }, ci: CI_FINISHED });
+    assert.equal(finished.status, "fail", finished.evidence);
+    assert.match(finished.evidence, /start-smoke --ref fix\/swipe/);
+  }
+});
+
+test("running CI does not excuse an out of date branch, a partial run or an unreadable answer", () => {
+  const partial = { ...FREE, description: "1/1 flows" };
+  for (const [scenario, reason] of [
+    [{ statuses: [JOURNEYS], mainGained: ["app/new.tsx"] }, /out of date/],
+    [{ statuses: [JOURNEYS, partial, PLUS] }, /not the full run/],
+    [{ statuses: [JOURNEYS, partial] }, /not the full run.*smoke\/plus: missing/],
+    [{ answers: { [STATUSES]: SERVER_ERROR } }, /could not read .*commit statuses/],
+  ]) {
+    const result = guardWith({ scenario, ci: CI_RUNNING });
+    assert.equal(result.status, "fail", result.evidence);
+    assert.match(result.evidence, reason);
+  }
 });

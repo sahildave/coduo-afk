@@ -232,8 +232,9 @@ export const mergeVerb = async ({
     guards.push(epicClosedGuard(state));
     guards.push(prHeadGuard({ pr, epic, branch, root, git }));
     const review = landReviewGuard(pr, { missing: "wait" });
+    const ci = guards.find(({ name }) => name === "ci-green");
     guards.push(review);
-    guards.push(mergeChecksGuard({ repo: slug, number: pr.number, head: pr.headRefOid, gh: exec, review }));
+    guards.push(mergeChecksGuard({ repo: slug, number: pr.number, head: pr.headRefOid, gh: exec, review, ci }));
     return { pr, guards };
   };
 

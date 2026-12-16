@@ -54,9 +54,10 @@ const problemWith = (name, describes, statuses) => {
   return null;
 };
 
-const unmet = ({ problems, number, run: command, base, branch, found }) => {
+const unmet = ({ problems, number, run: command, base, branch, found, ciRunning }) => {
   const states = new Set(problems.map(({ state }) => state));
   if (states.has("pending")) return wait(`${found} A run is already going. Wait for it, then merge.`);
+  if (ciRunning && !states.has("partial")) return wait(`${found} CI is still running on this PR, and that can be the run that sets them. Wait for it to end.`);
   const look = `Look at \`gh pr checks ${number}\` first: if that run is already going, wait for it.`;
   if (states.has("failed")) {
     const rerun = command ? ` Run it again on this commit only if the code did not cause it: ${command}` : "";
@@ -67,7 +68,7 @@ const unmet = ({ problems, number, run: command, base, branch, found }) => {
   return wait(`${found} Wait until \`gh pr checks ${number}\` shows it green, then merge.${start}`);
 };
 
-const readMergeChecks = ({ repo, number, head, gh }) => {
+const readMergeChecks = ({ repo, number, head, gh, ciRunning }) => {
   const { text, json, pages } = ghReader(gh);
   const api = `repos/${repo}`;
   const configName = `${CONFIG_PATH} on the default branch of ${repo}`;
@@ -105,22 +106,22 @@ const readMergeChecks = ({ repo, number, head, gh }) => {
     const problems = check.statuses.map((name) => problemWith(name, check.describes, statuses)).filter(Boolean);
     if (problems.length === 0) continue;
     const found = `its head commit ${head.slice(0, 12)} needs ${check.statuses.join(", ")} green, and a run on an earlier commit does not count. ${problems.map(({ text: said }) => said).join("; ")}.`;
-    return unmet({ problems, number, run: runFor(check), base, branch, found });
+    return unmet({ problems, number, run: runFor(check), base, branch, found, ciRunning });
   }
   return pass(`${needed.flatMap((check) => check.statuses).join(", ")} green at ${head.slice(0, 12)}`);
 };
 
-export const evaluateMergeChecks = ({ repo, number, head, gh = run }) => {
+export const evaluateMergeChecks = ({ repo, number, head, gh = run, ciRunning = false }) => {
   try {
-    return readMergeChecks({ repo, number, head, gh });
+    return readMergeChecks({ repo, number, head, gh, ciRunning });
   } catch (error) {
     return fail(`${error.message}, so it could not confirm the checks this merge needs. Fix that, then merge again.`);
   }
 };
 
-export const mergeChecksGuard = ({ review, ...pr }) => {
+export const mergeChecksGuard = ({ review, ci, ...pr }) => {
   const name = "merge-checks";
-  const result = evaluateMergeChecks(pr);
+  const result = evaluateMergeChecks({ ...pr, ciRunning: ci.status === "wait" });
   if (result.status === "pass" || review.status === "pass") return { name, ...result };
   return { name, ...wait(`not all met, but ${review.name} comes first: the next step is named once the head is reviewed`) };
 };

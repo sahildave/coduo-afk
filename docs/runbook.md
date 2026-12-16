@@ -757,7 +757,8 @@ the epic worktree.
    command, and writes nothing.
 2. Read the lines. A `FAIL` names what to fix. A `WAIT` is usually a CI check
    that is still running. If `merge-checks` fails with a command to run, start
-   that run yourself: `afk merge` never starts it.
+   that run yourself: `afk merge` never starts it. Once the run shows in
+   `gh pr checks`, `afk merge <epic> --wait` waits for it.
 3. Run `afk merge <epic> --root=<run root>`. If any guardrail is not `PASS`,
    it posts one comment on the PR and exits 1. It does not post the same
    comment twice. If all pass, it merges, runs the health probe and lands the

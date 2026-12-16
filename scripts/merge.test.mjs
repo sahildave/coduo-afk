@@ -674,3 +674,36 @@ test("a pending mergeChecks status waits like pending CI, and merges under --wai
     cleanup(fx);
   }
 });
+
+const SMOKE_CHECK = "mergeChecks:\n  smoke:\n    statuses: [smoke/free, smoke/plus]\n    run: start-smoke --ref <branch>\n";
+
+test("a smoke run in progress waits although its statuses are missing, and merges under --wait once they are green", async () => {
+  const fx = makeRun();
+  try {
+    let smokeEnded = false;
+    const checks = () => ({ stdout: JSON.stringify([{ name: "test", state: "SUCCESS" }, { name: "smoke / smoke", state: smokeEnded ? "SUCCESS" : "IN_PROGRESS" }]) });
+    const statuses = () => (smokeEnded ? ["smoke/free", "smoke/plus"].map((context) => ({ context, state: "success" })) : []);
+    const gh = fakeGh(script(fx, { checks, mergeChecks: SMOKE_CHECK, statuses }));
+    let clock = 0;
+    const { code, out } = await drive(fx, { gh, wait: 8, sleep: async (ms) => { clock += ms; smokeEnded = true; }, now: () => clock });
+    assert.equal(code, 0, out);
+    assert.match(out, /^WAIT merge-checks: .*smoke\/free: missing/m);
+    assert.match(out, /^PASS merge-checks: smoke\/free, smoke\/plus green/m);
+    assert.equal(gh.comments.some((comment) => /afk merge refused/.test(comment)), false, "no refusal is posted while the run goes");
+  } finally {
+    cleanup(fx);
+  }
+});
+
+test("a missing smoke with CI finished refuses at once under --wait and names the command", async () => {
+  const fx = makeRun();
+  try {
+    const gh = fakeGh(script(fx, { mergeChecks: SMOKE_CHECK }));
+    const { code, out } = await drive(fx, { gh, wait: 8, sleep: async () => assert.fail("nothing is running, so there is nothing to wait for") });
+    assert.equal(code, 1, out);
+    assert.match(out, /^FAIL merge-checks: .*smoke\/free: missing.*start-smoke --ref feat/m);
+    assert.match(gh.comments[0], /failed: merge-checks\./);
+  } finally {
+    cleanup(fx);
+  }
+});

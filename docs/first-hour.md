@@ -222,6 +222,11 @@ parser the epic's `afk:` block uses, so the runner stays dependency-free.
   - `run`: the command that starts the run, shown in the refusal with `<branch>`
     filled in. Nothing here runs it.
 
+  While the PR's CI is still running, `afk land` and `afk merge` report a missing
+  status as `WAIT`, because the run that sets it may still be going.
+  `afk merge --wait` polls until it ends. An out of date branch or a partial run
+  is a `FAIL` either way.
+
   ```yaml
   mergeChecks:
     unit:

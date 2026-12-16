@@ -295,3 +295,15 @@ test("afk land enforces the default branch's mergeChecks, also in a dry run, wha
   assert.match(result.stdout, /PASS merge-checks: journeys green/);
   assert.match(landed.calls(), /gh pr merge 42/);
 });
+
+test("afk land says wait for a missing status while its run is going, and names the command once CI has finished", (t) => {
+  const defaultBranchConfig = "mergeChecks:\n  smoke:\n    statuses: [smoke/free]\n    run: start-smoke --ref <branch>\n";
+  const going = machine(t, { defaultBranchConfig, checks: [...GREEN, { name: "smoke / smoke", state: "IN_PROGRESS" }], checksExit: 8 });
+  const waiting = going.land("42", "--repo=acme/app");
+  assert.equal(waiting.status, 1, waiting.stdout);
+  assert.match(waiting.stdout, /WAIT merge-checks: .*smoke\/free: missing/);
+  assert.doesNotMatch(waiting.stdout, /start-smoke/);
+  assert.equal(merged(going.calls()), false);
+  const finished = machine(t, { defaultBranchConfig }).land("42", "--repo=acme/app");
+  assert.match(finished.stdout, /FAIL merge-checks: .*smoke\/free: missing.*start-smoke --ref fix\/41-keymap/);
+});

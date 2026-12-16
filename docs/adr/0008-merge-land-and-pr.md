@@ -563,7 +563,7 @@ review, and the fixer's report still answering the first review.
 
 Without the re-review mark, a stale fixer still answers nothing.
 
-### `scripts/merge-checks.mjs`: `export const evaluateMergeChecks = ({ repo, number, head, gh = run }) => {`
+### `scripts/merge-checks.mjs`: `export const evaluateMergeChecks = ({ repo, number, head, gh = run, ciRunning = false }) => {`
 
 The one implementation of `mergeChecks`. `afk land` and `afk merge` run it as the `merge-checks` guard, and coduo-gate's `gh pr merge` hook imports it from this checkout, so the three cannot disagree. Renaming the file or this export breaks that hook.
 
@@ -571,9 +571,13 @@ The config is read from the default branch on GitHub, never from the PR or the l
 
 Fail direction: closed. An answer that cannot be read refuses, because a wrong merge reaches users and a wrong refusal costs one retry.
 
-A check that only needs time (pending, or missing with no `run` command) is a WAIT, like pending CI, so `afk merge --wait` polls it. Anything a person must act on, including a missing status that has a `run` command, is a FAIL. Neither verb starts the run.
+A check that only needs time (pending, or missing with no `run` command) is a WAIT, like pending CI, so `afk merge --wait` polls it. Anything a person must act on, including a missing status that has a `run` command once CI has finished, is a FAIL. Neither verb starts the run.
 
-### `scripts/merge-checks.mjs`: `export const mergeChecksGuard = ({ review, ...pr }) => {`
+### `scripts/merge-checks.mjs`: `export const mergeChecksGuard = ({ review, ci, ...pr }) => {`
+
+`ci` is the verb's own `ci-green` result. While it is a WAIT, a missing or failed status is a WAIT too, so `afk merge --wait` polls until CI ends. Kosho's smoke posts its statuses only when each half ends, about 21 minutes after the start, and never posts pending, so its check run is the only sign that it is going. Before this, `afk merge --wait` started after a smoke dispatch refused at once. An out of date branch, a partial run and an unreadable answer stay a FAIL, because waiting cannot fix them. The coduo-gate hook calls `evaluateMergeChecks` without `ciRunning`, so its answers do not depend on CI.
+
+A failed status that `gh pr checks` lists makes `ci-green` a FAIL, not a WAIT, so a rerun over a red status still refuses until the new status replaces it.
 
 Until the head is reviewed the guard is a WAIT that names no next step. The run it would name can cost money, and a fix from the review makes it void. A repo with no `mergeChecks` passes either way.
 
