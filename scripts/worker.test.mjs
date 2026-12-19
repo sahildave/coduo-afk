@@ -203,9 +203,6 @@ const path = require('node:path');
 const cp = require('node:child_process');
 const argv = process.argv.slice(2);
 const flag = (name) => { const i = argv.indexOf(name); return i === -1 ? null : argv[i + 1]; };
-// Codex takes its workspace from --cd and nothing else; Claude takes it from
-// the shell it was spawned in. So the fake refuses a Codex invocation that
-// names no directory, and that refusal is what gives --cd teeth.
 const codex = argv.includes('--sandbox');
 const dir = codex ? flag('--cd') : process.cwd();
 fs.writeFileSync(process.env.AFK_FAKE_ARGV, JSON.stringify(argv));
@@ -221,13 +218,9 @@ process.stdin.on('end', () => {
     return full;
   });
   if (process.env.AFK_FAKE_TOUCH_PROTECTED) {
-    // What the herdr lane teardown used to do: remove the whole .claude/
-    // directory, taking the project's own tracked settings.json with it.
     fs.rmSync(path.resolve(dir, '.claude'), { recursive: true, force: true });
   }
   if (process.env.AFK_FAKE_BROKER_PATH) {
-    // What the permission broker does while the agent runs: append its rulings
-    // to broker.jsonl in the attempt's run directory.
     fs.appendFileSync(process.env.AFK_FAKE_BROKER_PATH, process.env.AFK_FAKE_BROKER_LINES);
   }
   if (process.env.AFK_FAKE_COMMIT) {
