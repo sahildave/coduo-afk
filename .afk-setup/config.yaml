@@ -115,7 +115,7 @@ roles:
 
   # --- builders: write code ---------------------------------------------------
   implementer:
-    always: [coduo-implement, karpathy-guidelines]
+    always: [coduo-implement]
     # offer: []
     # notes: ""
   integrator:
