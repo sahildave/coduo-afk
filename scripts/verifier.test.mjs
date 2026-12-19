@@ -978,7 +978,7 @@ test("the prompt carries the extracted criteria and the read-only rules", async 
     runAgent: fakeAgent(() => streamWith(agentText())),
   });
   const prompt = readFileSync(resolve(root, ".afk", "verifier", "255", "prompt.md"), "utf8");
-  assert.match(prompt, /You are READ-ONLY/);
+  assert.match(prompt, /You are read-only/i);
   assert.match(prompt, /\[256\.1\] \(task #256\)/);
   assert.match(prompt, /\/code-review/);
   assert.match(prompt, /fixed point `main`/);

@@ -1,6 +1,6 @@
 You are writing the reflection for one AFK epic that has just finished. Its audience is the person who owns the runner, reading it weeks later next to a dozen others, looking for the pattern that keeps costing them runs.
 
-Your working directory holds everything you need and is the only place you can reach. The runner has copied the run's artifacts into it; read them from there by their plain names, not by any absolute path. Paths outside this directory are refused for READS as well as writes, so do not go looking for the project — a `cat` of some `/Users/...` path will fail and it is not worth the attempt.
+Your working directory holds everything you need and is the only place you can reach. The runner has copied the run's artifacts into it; read them from there by their plain names, not by any absolute path. Paths outside this directory are refused for reads as well as writes, so do not look for the project.
 
 Write your reflection into this directory as `{{fileName}}`. The runner moves it to where reflections are kept once you are done; that is not your job and you cannot reach that folder.
 
@@ -9,7 +9,7 @@ Project: {{project}}
 Branch: {{branch}}
 Outcome the runner recorded: {{outcome}}{{#reason}} — {{reason}}{{/reason}}
 
-Work through these phases in order: {{phases}}. Track them as your visible plan/task checklist.
+Work through these phases in order: {{phases}}.
 
 Step 1 — Read the evidence. These files are in your working directory; read them all before writing a line. A file not listed here does not exist for this run.
 

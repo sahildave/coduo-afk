@@ -299,7 +299,6 @@ process.stdin.on('end', () => {
   if (!dir) { process.stderr.write('a Codex invocation named no --cd\\n'); process.exit(2); }
   const gitDir = cp.spawnSync('git', ['rev-parse', '--absolute-git-dir'],
     { cwd: dir, encoding: 'utf8' }).stdout.trim();
-  // What the sandbox does when the metadata directory was not granted.
   if (!addDirs.includes(gitDir)) {
     process.stderr.write("fatal: Unable to create '" + gitDir + "/index.lock': Operation not permitted\\n");
     process.exit(1);

@@ -37,7 +37,6 @@ export const holdGateLock = (path, { ms = null, holder = { project: "other-repo"
   const code = `import(${JSON.stringify(moduleUrl)}).then(async ({ acquireGateLock }) => {
     const lock = await acquireGateLock({ path: ${JSON.stringify(path)}, holder: ${JSON.stringify(holder)}, pollMs: 20 });
     process.stdout.write("held\\n");
-    // SIGTERM is a clean release; SIGKILL is a crash that leaves the file.
     process.on("SIGTERM", () => { lock.release(); process.exit(0); });
     ${ms === null ? "setInterval(() => {}, 60_000);" : `setTimeout(() => { lock.release(); process.exit(0); }, ${ms});`}
   });`;

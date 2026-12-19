@@ -80,7 +80,7 @@ test("the prompt states the five questions and nothing else, and says read-only"
   assert.match(text, /3\. `unsatisfied_criterion` — [^\n]*Every numbered user story in the epic body counts as a stated criterion/);
   assert.match(text, /4\. `needs_human` — does any criterion or instruction in a child issue need a human decision, approval or secret \(a key, a token, a login\) during the run\?/);
   assert.match(text, /"kind": "missing_dependency" \| "scope_overlap" \| "unsatisfied_criterion" \| "needs_human"/, "the contract carries the kind");
-  assert.match(text, /READ-ONLY/);
+  assert.match(text, /read-only/i);
   assert.match(text, /\{"findings": \[\]\}` is a complete and correct answer/);
 });
 
