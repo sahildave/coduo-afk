@@ -28,9 +28,8 @@ those descriptions only, not over that project's coding standards or review rule
 
 ## Failure modes this runner has already paid for
 
-Found running this runner against a real project (Lumina, 24 tasks). Before changing
-the file a failure mode names, read its write-up. Eight are fixed and held by a test;
-one is open.
+Found running this runner against a real project (Lumina, 24 tasks). Each fixed one
+is held by a test; their write-ups are in git history before #114. The open one is #115.
 
 **Fail direction.** Every guard here names which error is worse and fails the
 safer way — and says so at the guard, so the choice is visible in review instead
@@ -45,9 +44,6 @@ runs. A new guard that cannot say which way it fails is not finished.
 "failure mode N" anywhere in the repo means the N in the list below; a reference
 to any other document's list must say so ("this document's failure mode 4").
 
-Full write-ups, with the fix and the test that holds each, are in `docs/failure-modes.md`
-under "AGENTS.md failure modes in full".
-
 1. A failed integration deletes the user's untracked files — FIXED
 2. Unrelated untracked files fail an otherwise clean integration — FIXED
 3. Two files both claimed to know a task's status — FIXED, differently
@@ -56,7 +52,7 @@ under "AGENTS.md failure modes in full".
 6. In-repo worktrees poison the project's own checks — FIXED
 7. Tasks failing back to back march the whole plan into the same wall — FIXED
 8. The main-only guard refuses feature-branch checkouts, silently — FIXED
-9. A builder that exhausts its context loses its reasoning, not its diff — OPEN
+9. A builder that exhausts its context loses its reasoning, not its diff — OPEN (#115)
 
 ## Working on this runner
 
