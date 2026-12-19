@@ -1998,6 +1998,7 @@ export const runAuto = async ({
   let infraFailures = 0;
   const recentFailures = [];
   let halted = null;
+  let gatedReady = [];
   let infisicalHalt = false;
   const recordOutcome = (taskId, terminal, durationMs, facts = {}) => {
     if (!terminal) {
@@ -3270,6 +3271,7 @@ export const runAuto = async ({
               dependenciesPassed(task, dag, state),
           )
           .map((task) => task.id);
+        gatedReady = gated;
         say(
           gated.length
             ? `AUTO: no automatic work remains; human-gated task(s) ready: ${gated.join(", ")}.`
@@ -3394,6 +3396,10 @@ export const runAuto = async ({
   }
 
   const finalOutcome = explicitTaskId ? null : epicOutcome(dag, state);
+  const notYetRun = (finalOutcome?.pending ?? []).filter((id) => !gatedReady.includes(id));
+  const finalReason = finalOutcome?.status === "in_progress" && gatedReady.length && !halted
+    ? `waiting on human gate(s) ${gatedReady.join(", ")}${notYetRun.length ? `; task(s) ${notYetRun.join(", ")} have not run yet` : ""}`
+    : finalOutcome?.reason ?? null;
   if (dag.tasks.length) await observe("onEpicEnded", {
     epic: supervisorEpic(),
     branch: dag.branch ?? baseBranch,
@@ -3401,11 +3407,12 @@ export const runAuto = async ({
     delivery: state.prDelivery ?? null,
     tally: {
       status: finalOutcome?.status ?? (explicitTaskId ? "single_task" : null),
-      reason: finalOutcome?.reason ?? null,
+      reason: finalReason,
       passed: finalOutcome ? dag.tasks.filter((task) => lifecycleOf(task, state) === "passed").map((task) => task.id) : [],
       failed: finalOutcome?.failed ?? [],
       pending: finalOutcome?.pending ?? [],
       awaiting: finalOutcome?.awaiting ?? [],
+      gated: gatedReady,
       epicClose: close.lifecycle ?? null,
       outcome: close.outcome ?? null,
     },
