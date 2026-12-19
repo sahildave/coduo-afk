@@ -950,6 +950,53 @@ test("the supervisor observes the epic ending and its commands are printed, not 
   assert.match(log, /proposes `afk status` — dag dag\.json \(advisory; not run\)/);
 });
 
+const epicEndedOn = async (tasks, lifecycles) => {
+  const { repo, dag } = makeRepo(tasks, lifecycles);
+  const calls = [];
+  await close({
+    repo,
+    dag,
+    supervisor: fakeSupervisor(calls),
+    notify: () => {},
+    verify: async () => report(),
+    commentOnEpic: () => ({ status: 0 }),
+  });
+  return calls.filter(([event]) => event === "onEpicEnded").map(([, context]) => context);
+};
+
+test("an epic stopped on a ready gate: before task tells onEpicEnded it waits on a human (#111)", async () => {
+  const [context, ...rest] = await epicEndedOn(
+    [task("204"), task("205", { humanGated: true, dependsOn: ["204"] })],
+    { 204: "passed", 205: "pending" },
+  );
+  assert.equal(rest.length, 0);
+  assert.deepEqual(context.tally.gated, ["205"]);
+  assert.deepEqual(context.tally.pending, ["205"]);
+  assert.match(context.tally.reason, /waiting on human gate\(s\) 205/);
+});
+
+test("a real halt with a non-gated task left unrun reaches onEpicEnded unchanged (#111)", async () => {
+  const [context, ...rest] = await epicEndedOn(
+    [task("204"), task("205", { dependsOn: ["204"] })],
+    { 204: "failed", 205: "pending" },
+  );
+  assert.equal(rest.length, 0);
+  assert.equal(context.tally.status, "incomplete");
+  assert.equal(context.tally.reason, "task(s) 204, 205 did not pass");
+  assert.deepEqual(context.tally.failed, ["204", "205"]);
+  assert.deepEqual(context.tally.gated, []);
+});
+
+test("a ready gate with non-gated work behind it names the gate first (#111)", async () => {
+  const [context] = await epicEndedOn(
+    [task("204"), task("205", { humanGated: true, dependsOn: ["204"] }), task("206", { dependsOn: ["205"] })],
+    { 204: "passed", 205: "pending", 206: "pending" },
+  );
+  assert.equal(context.tally.status, "in_progress");
+  assert.deepEqual(context.tally.gated, ["205"]);
+  assert.equal(context.tally.reason, "waiting on human gate(s) 205; task(s) 206 have not run yet");
+});
+
 test("AFK_SUPERVISOR=off consults nothing at all", async () => {
   const { repo, dag } = makeRepo([task("204")], { 204: "passed" });
   const calls = [];

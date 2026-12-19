@@ -2,6 +2,9 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **An epic stopped on a `gate: before` task tells `onEpicEnded` it waits on a person (2026-12-19).**
+  The run logged the ready gate and called `onGateReached`, then called `onEpicEnded` with a reason of "task(s) <id> have not run yet", so the supervisor answered `halted` and woke a human with "No reason was recorded". The epic-ended `tally` now has `gated`, the ready human-gated ids, and its `reason` reads `waiting on human gate(s) <ids>` when the run stopped on them without a halt. A halt or a failed task reaches `onEpicEnded` unchanged. No config change.
+
 - **`mergeChecks` in `.afk-setup/config.yaml`: `afk land` and `afk merge` refuse a PR whose listed commit statuses are not green (2026-12-16).**
   coduo-gate 0.4.0 held a Bash `gh pr merge` to a list of commit statuses, and both verbs merged from Node without reading it. The list now lives in this new optional key, and one script, `scripts/merge-checks.mjs`, enforces it for all three (coduo-gate 0.5.0 imports it). Each named check takes `statuses`, and optionally `describes`, `paths` and `run`; `loadConfig` refuses any other key. The key is read from the default branch on GitHub, applies only to PRs into that branch, and needs the statuses on the PR's exact head, with the default branch's changes to the listed `paths` merged in. Both verbs print a `merge-checks` line after `land-pr-review`. A pending status is a WAIT, and so is a missing one while `ci-green` is WAIT: a run that posts its status only at the end may still be going. `afk merge --wait` polls through both. Once CI has finished, a missing status with a `run` command is a FAIL that prints the command, and neither verb starts it. An out of date branch or a partial run is a FAIL even while CI runs. Anything unreadable refuses. New optional key; a repo without it merges as before.
 
