@@ -1,11 +1,11 @@
 import { spawn } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { isBaselineInertPath } from "./auto.mjs";
 import { isFresh, readRepo, recordBaseline } from "./baseline-record.mjs";
-import { baselineCommands, ensureDir, run, runnerRoot, shellQuote } from "./lib.mjs";
+import { baselineCommands, ensureDir, loadConfigAt, run, runnerRoot, shellQuote } from "./lib.mjs";
 import { readGateEvents } from "./measure.mjs";
 import { mainCheckout } from "./runtime-herdr.mjs";
+import { isBaselineInertPath } from "./sweep.mjs";
 
 const FULL_GATE_KINDS = new Set(["baseline", "fix"]);
 
@@ -18,7 +18,7 @@ export const greenGateFor = ({ root, sha, commands, now = Date.now() }) => {
   const latest = readGateEvents(resolve(root, ".afk"))
     .filter((event) => FULL_GATE_KINDS.has(event.kind) && event.treeSha && JSON.stringify(event.declared) === JSON.stringify(commands))
     .findLast((event) => sameFiles(root, event.treeSha, sha));
-  const green = latest && !latest.skipped?.length && isFresh(latest.at, now)
+  const green = latest?.clean === true && !latest.skipped?.length && isFresh(latest.at, now)
     && latest.commands?.length === commands.length && latest.commands.every((command) => command.code === 0);
   return green ? latest : null;
 };
@@ -38,14 +38,14 @@ export const startMainCheck = ({ root, branch }) => {
 };
 
 export const checkMainAfterMerge = ({ root, repo, branch, mergeSha = null, config, exec = run, start = startMainCheck, say }) => {
-  const commands = baselineCommands(config);
-  if (!commands.length) return;
+  if (!baselineCommands(config).length) return;
   try {
     const { fullName, defaultBranch } = readRepo({ root, exec });
     if (fullName.toLowerCase() !== repo.toLowerCase() || branch !== defaultBranch) return;
     if (mergeSha) {
       run(`git fetch -q origin ${shellQuote(branch)}`, { cwd: root });
-      const gate = greenGateFor({ root, sha: mergeSha, commands });
+      const commands = baselineCommands(loadConfigAt(root, mergeSha));
+      const gate = commands.length ? greenGateFor({ root, sha: mergeSha, commands }) : null;
       if (gate) {
         say(`${branch} at ${mergeSha.slice(0, 12)} has the files this epic's ${gate.kind} gate passed on ${gate.at}; not checking it again.`);
         recordBaseline({ root, sha: mergeSha, commands, results: gate.commands.map(() => ({ ok: true })), exec, say });

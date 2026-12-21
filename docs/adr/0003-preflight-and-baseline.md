@@ -21,7 +21,7 @@ Every command that ran, with its timing, for the gate event (#181).
 
 The lane skip's record shape: `code: null`, never 0 (`checkFailed`).
 
-### `scripts/auto.mjs`: `export const isBaselineInertPath = (file) =>`
+### `scripts/sweep.mjs`: `export const isBaselineInertPath = (file) =>`
 
 The paths the baseline skip treats as changing nothing a check reads (#176
 W2): the runner's status commits, plus the paths its own closeout sweep
@@ -706,7 +706,7 @@ however the run ends; what a SIGKILL leaves, the next check sweeps.
 Fail CLOSED, as the gate does: an `infisical run` check without a session
 can sit on an interactive login prompt.
 
-### `scripts/preflight.mjs`: `const made = makeCwd({ root, cwd, ref: base, setup: config?.worktreeSetup ?? null, onError: (message) => { makeError = message; } });`
+### `scripts/preflight.mjs`: `const made = makeCwd({ root, cwd, ref: tip ?? base, setup: config?.worktreeSetup ?? null, onError: (message) => { makeError = message; } });`
 
 Removed in `finally` even when this answers null: a worktreeSetup step
 that threw leaves the `git worktree add` behind (verifier's reachReportAt).
@@ -883,3 +883,18 @@ start and stop. A check asked for later runs again, so a person can always retes
 
 The latest full gate over these files decides, so a red after a green does not count as green. Lane and
 integration gates are left out: only the baseline and the closeout fix gate run the whole list alone.
+
+A gate counts only if its event says the checkout was `clean`. The event names the committed tree, so a
+gate that passed with a file nobody committed says nothing about the merged commit. An event without
+the field does not count. This fails toward running the check again.
+
+### `scripts/preflight.mjs`: `const fetchOriginBase = ({ root, base }) => {`
+
+For an `origin/<branch>` base the config comes from the fetched commit. After a merge that changes the
+checks, the checkout still holds the old list: it would report a false red, and write a status whose hash
+the next epic rejects. The commit and its config are read again once the lock is held, because another
+merge can land during the wait. Only `gateLock` comes from the read before the lock.
+
+### `scripts/auto.mjs`: `if (result.status !== 0 || result.timedOut) return { ok: false, command, result, skipped, ran };`
+
+A command can catch the timeout's SIGTERM and exit 0. It did not finish, so it did not pass.

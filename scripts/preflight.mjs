@@ -12,7 +12,7 @@ import {
   withRuntime,
 } from "./auto.mjs";
 import { baselineState, readBaselineRecord, recordBaseline } from "./baseline-record.mjs";
-import { baselineCommands, configPath, currentRepo, headSha, isMainModule, loadConfig, notify, parseArgv, root as cwdRoot, run, shellQuote } from "./lib.mjs";
+import { baselineCommands, configPath, currentRepo, headSha, isMainModule, loadConfig, loadConfigAt, notify, parseArgv, root as cwdRoot, run, shellQuote } from "./lib.mjs";
 import { preflightBlockers, preflightWarnings } from "./scheduler.mjs";
 import { checkoutSettingsProbe, grantsProbe, permissionsProbe, renderCheckoutSettings, renderGrants, renderPermissions } from "./cos/permissions.mjs";
 import { openRun } from "./cos/store.mjs";
@@ -63,6 +63,17 @@ const tailOf = (output) => String(output ?? "").split("\n").map((line) => line.t
 
 const ORIGIN_PREFIX = "origin/";
 
+const originBranch = (base) => (typeof base === "string" && base.startsWith(ORIGIN_PREFIX) ? base.slice(ORIGIN_PREFIX.length) : null);
+
+const fetchOriginBase = ({ root, base }) => {
+  const fetched = run(`git fetch -q origin ${shellQuote(originBranch(base))}`, { cwd: root });
+  if (fetched.status !== 0) throw new Error(`could not fetch \`${base}\`: ${fetched.stderr.trim()}`);
+  const tip = run(`git rev-parse ${shellQuote(base)}`, { cwd: root }).stdout.trim();
+  const config = loadConfigAt(root, tip);
+  if (!config) throw new Error(`\`${base}\` @ ${tip.slice(0, 12)} has no .afk-setup/config.yaml.`);
+  return { tip, config };
+};
+
 const recordedSince = ({ root, sha, commands, since, exec }) => {
   try {
     const record = readBaselineRecord({ root, sha, commands, exec });
@@ -74,7 +85,7 @@ const recordedSince = ({ root, sha, commands, since, exec }) => {
 
 export const runBaselinePreflight = async ({
   root,
-  config,
+  config: launchConfig,
   base = "main",
   env = process.env,
   say = () => {},
@@ -88,26 +99,37 @@ export const runBaselinePreflight = async ({
   notifyRed = notify,
 }) => {
   const requestedAt = Math.floor(Date.now() / 1000) * 1000;
-  const remoteBranch = base.startsWith(ORIGIN_PREFIX) ? base.slice(ORIGIN_PREFIX.length) : null;
-  const commands = baselineCommands(config);
-  const report = { ok: true, base, sha: null, commands, results: [], blocker: null };
-  if (!commands.length) return report;
-  const infisical = infisicalBlocker({ config, env, cwd: root, ...(infisicalProbe ? { probe: infisicalProbe } : {}) });
-  if (infisical) return { ...report, ok: false, blocker: `${infisical} The baseline was not run.` };
-  const cwd = baselineCwd(root);
-  return lock({ root, config, kind: "preflight baseline", say }, async () => {
-    await quietHost({ threshold: quietHostLoad(config, env), kind: "preflight baseline", say });
-    if (remoteBranch) {
-      const fetched = run(`git fetch -q origin ${shellQuote(remoteBranch)}`, { cwd: root });
-      if (fetched.status !== 0) return { ...report, ok: false, blocker: `could not fetch \`${base}\`: ${fetched.stderr.trim()}` };
-      const tip = run(`git rev-parse ${shellQuote(base)}`, { cwd: root }).stdout.trim();
-      const record = recordedSince({ root, sha: tip, commands, since: requestedAt, exec });
-      if (record) return { ...report, ok: record.state === "success", sha: tip.slice(0, 12), recorded: record };
+  const remoteBranch = originBranch(base);
+  const prepare = () => {
+    const report = { ok: true, base, sha: null, commands: [], results: [], blocker: null };
+    try {
+      const { tip, config } = remoteBranch ? fetchOriginBase({ root, base }) : { tip: null, config: launchConfig };
+      const commands = baselineCommands(config);
+      Object.assign(report, { commands, sha: tip?.slice(0, 12) ?? null });
+      if (!commands.length) return { report };
+      const infisical = infisicalBlocker({ config, env, cwd: root, ...(infisicalProbe ? { probe: infisicalProbe } : {}) });
+      if (infisical) return { report: { ...report, ok: false, blocker: `${infisical} The baseline was not run.` } };
+      return { report, config, tip, runnable: true };
+    } catch (error) {
+      return { report: { ...report, ok: false, blocker: error.message } };
     }
+  };
+  const queued = prepare();
+  if (!queued.runnable) return queued.report;
+  const cwd = baselineCwd(root);
+  return lock({ root, config: queued.config, kind: "preflight baseline", say }, async () => {
+    const { report, config, tip, runnable } = remoteBranch ? prepare() : queued;
+    if (!runnable) return report;
+    const { commands } = report;
+    if (remoteBranch) {
+      const record = recordedSince({ root, sha: tip, commands, since: requestedAt, exec });
+      if (record) return { ...report, ok: record.state === "success", recorded: record };
+    }
+    await quietHost({ threshold: quietHostLoad(config, env), kind: "preflight baseline", say });
     pruneBaselineCwds(root);
     let makeError = null;
     try {
-      const made = makeCwd({ root, cwd, ref: base, setup: config?.worktreeSetup ?? null, onError: (message) => { makeError = message; } });
+      const made = makeCwd({ root, cwd, ref: tip ?? base, setup: config?.worktreeSetup ?? null, onError: (message) => { makeError = message; } });
       if (!made) {
         const why = makeError ? `\n${tailOf(makeError).map((line) => `    ${line}`).join("\n")}` : "";
         return { ...report, ok: false, blocker: `could not create a worktree of \`${base}\` to run the baseline in.${why}` };
@@ -191,7 +213,16 @@ if (isMainModule(import.meta.url)) {
   if (flags.cos && flags.epic && !epicNumber) console.log("PREFLIGHT: grant check skipped — --epic has no issue number.");
   const cosOk = (permissions?.ok ?? true) && (checkout?.ok ?? true) && (grants?.ok ?? true);
   if (permissions && !existsSync(configPath(cwdRoot))) process.exit(cosOk ? 0 : 1);
-  if (!existsSync(configPath(cwdRoot))) {
+  const base = typeof flags.base === "string" && flags.base ? flags.base : "main";
+  let config = null;
+  if (originBranch(base)) {
+    try {
+      ({ config } = fetchOriginBase({ root: cwdRoot, base }));
+    } catch (error) {
+      console.log(`PREFLIGHT: baseline: ${error.message}`);
+      process.exit(1);
+    }
+  } else if (!existsSync(configPath(cwdRoot))) {
     console.log(`PREFLIGHT: no .afk-setup/config.yaml at ${configPath(cwdRoot)} — nothing to probe against.`);
     process.exit(1);
   }
@@ -207,12 +238,11 @@ if (isMainModule(import.meta.url)) {
       process.exit(1);
     }
   }
-  const report = runPreflight({ root: cwdRoot, config: loadConfig(cwdRoot), runtime: flags.runtime ?? null, tasks });
+  config ??= loadConfig(cwdRoot);
+  const report = runPreflight({ root: cwdRoot, config, runtime: flags.runtime ?? null, tasks });
   console.log(renderPreflight(report));
   let baseline = null;
   if (flags.baseline) {
-    const config = loadConfig(cwdRoot);
-    const base = typeof flags.base === "string" && flags.base ? flags.base : "main";
     console.log(`PREFLIGHT: baseline: running ${baselineCommands(config).length} baselineChecks command(s) on \`${base}\` in a throwaway worktree.`);
     baseline = await runBaselinePreflight({ root: cwdRoot, config, base, say: (line) => console.log(line) });
     console.log(renderBaselinePreflight(baseline));

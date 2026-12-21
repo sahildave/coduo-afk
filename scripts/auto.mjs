@@ -14,7 +14,6 @@ import {
   ensureDir,
   isBookkeeping,
   isMainModule,
-  isStatusFlushPath,
   onlyStatusFlushSince,
   reviewIsCurrentAt,
   headSha,
@@ -102,7 +101,7 @@ import {
 } from "./verifier.mjs";
 import { noteLaneDefect, recordIntegrationDefect, recordLaneDefect, renderMidRunDefects } from "./defects.mjs";
 import { lessonCounts, partitionDeferred, partitionFixed, readCloseoutGate, renderMinorsComment, renderUnpassedLanes, unpassedLanes, unpassedTaskIds } from "./fixer.mjs";
-import { ARTEFACT_PREFIXES } from "./sweep.mjs";
+import { isBaselineInertPath } from "./sweep.mjs";
 import { recordBaseline, sharedGreenBaseline } from "./baseline-record.mjs";
 import { appendCloseRow, appendLaunchRow, recordGate } from "./measure.mjs";
 import { GATE_HEARTBEAT_MS, gateWaitPath, quietHostLoad, readGateHolder, waitForQuietHost, withGateLock } from "./gate-lock.mjs";
@@ -259,13 +258,10 @@ export const runBaselineChecks = async ({
       clearInterval(heartbeat);
     }
     ran.push(checkResult(command, result));
-    if (result.status !== 0) return { ok: false, command, result, skipped, ran };
+    if (result.status !== 0 || result.timedOut) return { ok: false, command, result, skipped, ran };
   }
   return { ok: true, skipped, ran };
 };
-
-export const isBaselineInertPath = (file) =>
-  isStatusFlushPath(file) || ARTEFACT_PREFIXES.some((prefix) => file.startsWith(prefix));
 
 export const baselineRustSkipReason = (root, greenHead, head) => {
   if (!greenHead || !head) return null;
@@ -1628,10 +1624,6 @@ export const runAuto = async ({
     };
     const sharedGreen = greenRecord ? null : findSharedGreen();
     const baselineSkipped = Boolean(greenRecord || sharedGreen);
-    if (sharedGreen) {
-      state.lastGreenBaseline = { ...baselineKey, at: sharedGreen.at };
-      saveState(state);
-    }
     if (greenRecord) {
       const green = greenRecord.headSha;
       const since = mergesSinceGreen.length
@@ -1665,6 +1657,10 @@ export const runAuto = async ({
         exitBeforeScheduler();
         return 1;
       }
+    }
+    if (sharedGreen) {
+      state.lastGreenBaseline = { ...baselineKey, at: sharedGreen.at };
+      saveState(state);
     }
     let baselineFailure = baselineSkipped ? { ok: true } : await runBaselineGate();
     if (!baselineFailure.ok) {

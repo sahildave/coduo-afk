@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runAuto } from "./auto.mjs";
+import { runAuto, runBaselineChecks } from "./auto.mjs";
 import { BASELINE_GREEN_MAX_AGE_MS, baselineContext, recordBaseline, sharedGreenBaseline } from "./baseline-record.mjs";
 import { freePort } from "./free-port.mjs";
 import { cli as land } from "./land.mjs";
@@ -198,15 +198,29 @@ test("a run with a skipped command, a timeout or a killed check writes nothing",
   assert.deepEqual(fx.statuses(), []);
 });
 
-test("a shared skip still refuses on an expired Infisical session", async (t) => {
+test("a check that outlives its timeout and exits 0 fails the gate and is never recorded green", async (t) => {
+  const ignoresTheTimeout = `node -e 'process.on("SIGTERM",()=>process.exit(0));setInterval(()=>{},1000)'`;
+  const fx = makeRepo(t, { checks: () => [ignoresTheTimeout] });
+  const gate = await runBaselineChecks({ commands: fx.commands, cwd: fx.repo, timeoutMs: 1500, say: () => {} });
+  assert.deepEqual([gate.result?.status, gate.result?.timedOut], [0, true], "fixture precondition: timed out, then exited 0");
+  assert.equal(gate.ok, false);
+  const { code, log } = await startEpic(fx, { config: { ...readConfig(fx.repo), baselineTimeoutMs: 1500 } });
+  assert.equal(code, 1, log);
+  assert.match(log, /baseline check timed out after 1\.5s/);
+  assert.deepEqual(fx.statuses(), []);
+});
+
+test("a shared skip still refuses on an expired Infisical session, at every start", async (t) => {
   const fx = makeRepo(t, { checks: () => ["infisical run -- true"] });
   recordBaseline({ root: fx.repo, sha: fx.head, commands: fx.commands, results: GREEN });
-  const { code, log } = await startEpic(fx, {
-    preflightProbeOverrides: { infisicalProbe: () => ({ status: 0 }) }, infisicalProbe: () => false,
-  });
-  assert.match(log, /baseline check skipped/, "fixture precondition: the shared record was used");
-  assert.match(log, /baseline gate not run; no builders were spawned/);
-  assert.equal(code, 1);
+  const signedOut = { preflightProbeOverrides: { infisicalProbe: () => ({ status: 0 }) }, infisicalProbe: () => false };
+  const first = await startEpic(fx, signedOut);
+  assert.match(first.log, /baseline check skipped/, "fixture precondition: the shared record was used");
+  assert.match(first.log, /baseline gate not run; no builders were spawned/);
+  assert.equal(first.code, 1);
+  const second = await startEpic(fx, signedOut);
+  assert.equal(second.log.match(/baseline gate not run; no builders were spawned/g).length, 2, second.log);
+  assert.equal(second.code, 1);
 });
 
 test("an epic that waited for the gate lock uses the green the lock's holder recorded", async (t) => {
@@ -225,11 +239,17 @@ test("an epic that waited for the gate lock uses the green the lock's holder rec
   assert.equal(fx.statuses().length, 1, "it did not record a run it did not make");
 });
 
-const mergeEpic = async (fx, { gate = {}, late = {} } = {}) => {
+const gateEventsFile = (fx) => join(fx.repo, ".afk", "runs", "gate-events.jsonl");
+
+const mergeEpic = async (fx, { gate = {}, late = {}, beforeGate = () => {}, duringGate = () => {}, afterGate = () => {} } = {}) => {
   fx.git("checkout", "-q", "-b", "epic/9");
   fx.commit("lane work", { "src/a.js": "1\n" });
-  await recordGate({ root: fx.repo, kind: "fix", commands: fx.commands, say: () => {} },
-    async () => ({ ok: true, ran: fx.commands.map((command) => ({ command, code: 0 })), ...gate }));
+  beforeGate(fx);
+  await recordGate({ root: fx.repo, kind: "fix", commands: readConfig(fx.repo).baselineChecks, say: () => {} }, async () => {
+    duringGate(fx);
+    return { ok: true, ran: fx.commands.map((command) => ({ command, code: 0 })), ...gate };
+  });
+  afterGate(fx);
   fx.commit("runner status", { "docs/progress/9.md": "done\n", ...late });
   fx.git("checkout", "-q", "main");
   fx.git("merge", "-q", "--no-ff", "--no-edit", "epic/9");
@@ -252,7 +272,33 @@ test("a merge whose files a full green epic gate already passed is recorded gree
   assert.ok(sharedGreenBaseline({ root: fx.repo, sha: mergeSha, commands: fx.commands }));
 });
 
+test("runner files left uncommitted during the gate do not stop the reuse", async (t) => {
+  const fx = makeRepo(t);
+  const { said, started } = await mergeEpic(fx, { beforeGate: () => {
+    for (const path of ["docs/progress/9.md", ".agents/evidence/9/shot.txt"]) {
+      mkdirSync(join(fx.repo, path, ".."), { recursive: true });
+      writeFileSync(join(fx.repo, path), "x\n");
+    }
+  } });
+  assert.deepEqual(started, [], said);
+});
+
+const forgottenFile = (fx) => writeFileSync(join(fx.repo, "forgotten file.js"), "3\n");
+const dropForgottenFile = (fx) => rmSync(join(fx.repo, "forgotten file.js"));
+const withoutCleanField = (fx) => {
+  const { clean, ...event } = JSON.parse(readFileSync(gateEventsFile(fx), "utf8"));
+  assert.equal(clean, true, "fixture precondition: only the missing field stops the reuse");
+  writeFileSync(gateEventsFile(fx), `${JSON.stringify(event)}\n`);
+};
+
 for (const [name, options] of [
+  ["a gate that ran with a file nobody committed", { beforeGate: forgottenFile, afterGate: dropForgottenFile }],
+  ["a gate that removed the uncommitted file it started with", { beforeGate: forgottenFile, duringGate: dropForgottenFile }],
+  ["a gate that left a file behind", { duringGate: forgottenFile, afterGate: dropForgottenFile }],
+  ["a gate that ran on an uncommitted edit", {
+    beforeGate: (fx) => writeFileSync(join(fx.repo, "src/a.js"), "edited\n"), afterGate: (fx) => fx.git("checkout", "-q", "src/a.js"),
+  }],
+  ["a gate recorded before the runner noted a clean checkout", { afterGate: withoutCleanField }],
   ["files the gate did not see", { late: { "src/late.js": "2\n" } }],
   ["a gate that skipped a command", { gate: { ran: [], skipped: [{ command: "cargo test" }] } }],
   ["a red gate", { gate: { ok: false, ran: [{ command: "x", code: 1 }] } }],
@@ -265,6 +311,23 @@ for (const [name, options] of [
     assert.deepEqual(fx.statuses(), []);
   });
 }
+
+test("a merge that changed the checks does not reuse a gate that ran the old ones", async (t) => {
+  const fx = makeRepo(t);
+  const stale = readConfig(fx.repo);
+  fx.git("checkout", "-q", "-b", "epic/9");
+  writeConfig(fx.repo, { ...stale, baselineChecks: ["exit 0"] });
+  fx.commit("change the checks");
+  await recordGate({ root: fx.repo, kind: "fix", commands: fx.commands, say: () => {} },
+    async () => ({ ok: true, ran: fx.commands.map((command) => ({ command, code: 0 })) }));
+  const started = [];
+  checkMainAfterMerge({
+    root: fx.repo, repo: REPO, branch: "main", mergeSha: fx.git("rev-parse", "HEAD"), config: stale,
+    start: (args) => { started.push(args); return { pid: 1, logPath: "x.log" }; }, say: () => {},
+  });
+  assert.equal(started.length, 1);
+  assert.deepEqual(fx.statuses(), []);
+});
 
 test("a merge into another branch, or from a checkout of another repo, starts nothing", (t) => {
   const fx = makeRepo(t);
@@ -332,8 +395,7 @@ test("a killed check's worktree is removed by the next check", async (t) => {
   assert.equal(existsSync(dead), false);
 });
 
-test("the background check outlives the caller, runs on origin's main and records it", async (t) => {
-  const fx = makeRepo(t);
+const backgroundCheck = async (fx) => {
   const { pid, logPath } = startMainCheck({ root: fx.repo, branch: "main" });
   const deadline = Date.now() + 60_000;
   while (!/baseline (ok|red|:)/.test(readFileSync(logPath, "utf8")) && Date.now() < deadline) await new Promise((done) => setTimeout(done, 100));
@@ -341,9 +403,43 @@ test("the background check outlives the caller, runs on origin's main and record
     try { process.kill(pid, 0); } catch { break; }
     await new Promise((done) => setTimeout(done, 50));
   }
-  assert.match(readFileSync(logPath, "utf8"), /baseline ok — all 1/);
+  return readFileSync(logPath, "utf8");
+};
+
+test("the background check outlives the caller, runs on origin's main and records it", async (t) => {
+  const fx = makeRepo(t);
+  assert.match(await backgroundCheck(fx), /baseline ok — all 1/);
   assert.deepEqual(fx.ran(), [fx.head]);
   assert.deepEqual(fx.statuses().map(({ sha, state }) => [sha, state]), [[fx.head, "success"]]);
+});
+
+test("a check of origin's branch takes its commands, timeout and setup from the fetched commit, not from the checkout", async (t) => {
+  const fx = makeRepo(t, { checks: () => ["exit 3"] });
+  const merged = {
+    ...readConfig(fx.repo), baselineChecks: ["test -f set-up", "sleep 1.5"], baselineTimeoutMs: 20_000, worktreeSetup: { run: ["touch set-up"] },
+  };
+  writeConfig(fx.repo, merged);
+  const newest = fx.commit("change the checks");
+  fx.git("push", "-q", "origin", "main");
+  fx.git("reset", "-q", "--hard", "HEAD^");
+  writeConfig(fx.repo, { ...readConfig(fx.repo), baselineTimeoutMs: 100 });
+  assert.deepEqual(readConfig(fx.repo).baselineChecks, ["exit 3"], "fixture precondition: nobody pulled the checkout");
+  assert.match(await backgroundCheck(fx), /baseline ok — all 2/);
+  assert.deepEqual(fx.statuses().map(({ sha, state }) => [sha, state]), [[newest, "success"]]);
+  assert.ok(sharedGreenBaseline({ root: fx.repo, sha: newest, commands: merged.baselineChecks }), "the next epic accepts it");
+});
+
+test("a merge that changes the checks while a check waits for the gate lock is tested with its own checks", async (t) => {
+  const fx = makeRepo(t, { checks: () => ["exit 3"] });
+  const stale = readConfig(fx.repo);
+  const lock = async (_options, gate) => {
+    writeConfig(fx.repo, { ...stale, baselineChecks: ["exit 0"] });
+    fx.commit("change the checks");
+    fx.git("push", "-q", "origin", "main");
+    return gate({ lockWaitS: 1 });
+  };
+  const report = await runBaselinePreflight({ root: fx.repo, config: stale, base: "origin/main", lock, notifyRed: () => assert.fail("a false red") });
+  assert.deepEqual([report.ok, report.commands], [true, ["exit 0"]]);
 });
 
 test("afk land starts the check after it merges, and keeps its exit code when the check cannot start", (t) => {

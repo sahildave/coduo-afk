@@ -14,7 +14,7 @@ import { holdGateLock, readConfig, writeConfig } from "./test-helpers.mjs";
 import { closeoutGatePath, runCloseoutGate } from "./fixer.mjs";
 import * as lib from "./lib.mjs";
 import * as auto from "./auto.mjs";
-import { sweepRunArtefacts } from "./sweep.mjs";
+import { isBaselineInertPath, sweepRunArtefacts } from "./sweep.mjs";
 import { freePort } from "./free-port.mjs";
 
 test("a baseline command is killed at its configured timeout and named", async () => {
@@ -423,10 +423,10 @@ test("onlyStatusFlushSince keeps its own path list unless the caller widens it (
     const base = fx.head();
     const swept = commitFile(fx, ".agents/evidence/204/01.png", "png");
     assert.equal(onlyStatusFlushSince(fx.repo, base, swept), false, "the default predicate is unchanged");
-    assert.equal(onlyStatusFlushSince(fx.repo, base, swept, auto.isBaselineInertPath), true, "the baseline's predicate admits the sweep");
+    assert.equal(onlyStatusFlushSince(fx.repo, base, swept, isBaselineInertPath), true, "the baseline's predicate admits the sweep");
     assert.equal(lib.isStatusFlushPath(".agents/evidence/204/01.png"), false);
-    assert.equal(auto.isBaselineInertPath("src/app.js"), false);
-    assert.equal(auto.isBaselineInertPath("docs/progress/203.md"), true);
+    assert.equal(isBaselineInertPath("src/app.js"), false);
+    assert.equal(isBaselineInertPath("docs/progress/203.md"), true);
   } finally {
     fx.cleanup();
   }

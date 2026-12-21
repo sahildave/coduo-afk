@@ -4,6 +4,7 @@ import { dirname, resolve } from "node:path";
 import {
   ensureDir, isMainModule, normalizeId, parseArgv, run, runnerRoot,
 } from "./lib.mjs";
+import { isBaselineInertPath } from "./sweep.mjs";
 import { depthsOf } from "./dashboard-data.mjs";
 import { buildForecast, declaredGates } from "./forecast.mjs";
 
@@ -59,6 +60,12 @@ const shas = (root) => {
   return { headSha: head, treeSha: tree };
 };
 
+const isCleanCheckout = (root) => {
+  const status = run("git status --porcelain -z --no-renames --untracked-files=all", { cwd: root });
+  return status.status === 0
+    && status.stdout.split("\0").filter(Boolean).every((entry) => isBaselineInertPath(entry.slice(3)));
+};
+
 const commandRecord = (check) => ({
   command: check.command,
   startedAt: check.startedAt ?? null,
@@ -68,6 +75,7 @@ const commandRecord = (check) => ({
 
 export const recordGate = async (meta, runner = null) => {
   const startLoad = loadavg()[0];
+  const cleanBefore = runner ? isCleanCheckout(meta.root) : null;
   const outcome = runner ? await runner() : null;
   try {
     const { root, kind, taskId = null, say = say0 } = meta;
@@ -83,7 +91,7 @@ export const recordGate = async (meta, runner = null) => {
       const ran = Array.isArray(outcome?.ran) ? outcome.ran.map(commandRecord) : null;
       const skipped = Array.isArray(outcome?.skipped) ? outcome.skipped.map((check) => check.command) : [];
       events.push({
-        ...base, kind, load1: startLoad, lockWaitS,
+        ...base, kind, load1: startLoad, lockWaitS, clean: cleanBefore && isCleanCheckout(root),
         declared: meta.commands ?? ran?.map((check) => check.command) ?? null,
         commands: ran,
         ...(skipped.length ? { skipped } : {}),

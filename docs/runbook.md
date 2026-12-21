@@ -320,10 +320,14 @@ To see it: `gh api repos/<owner>/<repo>/commits/main/statuses`. To force a new r
 
 **After a merge.** `afk land` and `afk merge` check the default branch and print one of two lines:
 
-- `main at <sha> has the files this epic's fix gate passed`: recorded green, nothing runs.
+- `main at <sha> has the files this epic's fix gate passed`: recorded green, nothing runs. A gate that
+  ran with uncommitted files in the checkout does not count.
 - `checking main in the background (pid <pid>); log: <path>`: the full list runs on `origin/main`.
   If it is red you get a desktop notification, and the log has the failing command. If several
   merges queue up, one run tests the newest commit.
+
+With `--base=origin/<branch>`, the commands, timeout and every other setting come from
+`.afk-setup/config.yaml` in the fetched commit, so the checkout does not have to be pulled first.
 
 A merge made on github.com starts no check. The next epic runs the baseline and records it.
 
