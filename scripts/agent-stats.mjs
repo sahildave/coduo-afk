@@ -323,7 +323,7 @@ export const parseStream = (text) => {
       s.result = e.subtype ?? (e.is_error ? 'error' : 'success');
       s.costUsd = e.total_cost_usd ?? s.costUsd;
       if (typeof e.result === 'string' && e.result.trim()) recordText(e.result.trim());
-      recordFailure(s, e);
+      if (s.result !== 'success' || e.is_error === true) recordFailure(s, e);
       activeItems.clear();
       refreshActive();
     }
