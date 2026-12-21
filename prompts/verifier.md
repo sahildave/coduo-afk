@@ -17,7 +17,9 @@ The epic and child issues are reproduced below, verbatim. That is the spec: read
 
 Work through these phases in order: {{phases}}. Resolve and Diff come before Step 1: establish the branch and the fixed point, and read the diff between them.
 
-Step 1 — Run the `/code-review` skill over this branch with the fixed point `{{baseBranch}}`. It reviews two axes in parallel, Standards and Spec; the Spec axis reads the issue text above. Let it finish and read both reports.
+Step 1 — Run `/code-review {{baseBranch}}...HEAD`. It reviews two axes in parallel, Standards and Spec; the Spec axis reads the issue text above. Let it finish and read both reports.
+
+If it reports no diff, no base or a different target while `git diff {{baseBranch}}...HEAD` is non-empty, the review did not run. Retry once with shas: `/code-review <merge-base sha>...<HEAD sha>`. If it still does not run, review both axes yourself and list `/code-review` in `skipped` with the reason.
 
 Step 1a — Lessons, as part of the Standards axis. A lesson is a mechanical rule a past fix left behind so the same mistake cannot land twice. Find the repo's lessons home before you judge standards: an ESLint lessons plugin file that the ESLint config loads, `sgconfig.yml` with its `.ast-grep/rules/`, or a `custom_rules` section in `.swiftlint.yml`. None of them present is a complete answer; say so in `summary`.
 
