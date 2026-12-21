@@ -783,10 +783,10 @@ A different command list on the same tree is not a repeat.
 
 A FILE where the root directory should be: no mkdir under it can succeed.
 
-### `scripts/measure.test.mjs`: `t.after(() => { try { chmodSync(join(afk, "runs"), 0o700); } catch {} });`
+### `scripts/measure.test.mjs`: `mkdirSync(join(afk, "runs", "gate-events.jsonl"), { recursive: true });`
 
-The fixture's own cleanup is registered first and runs first; an empty
-read-only directory still removes, so this restore may find nothing.
+A directory where the event file should be: the write fails for root too,
+which a read-only `runs/` does not.
 
 ### `scripts/measure.test.mjs`: `const archive = join(base, "archive", "epic-9");`
 

@@ -521,6 +521,7 @@ test("`afk epic` refuses a branch that is on origin but not here, and names both
   assert.match(result.stderr, /`feat\/255-keymap` is on origin but not on this machine, so this run's state is not here either/);
   assert.match(result.stderr, /Continue it on the machine that has the state/);
   assert.match(result.stderr, /git push origin --delete 'feat\/255-keymap'/);
+  assert.match(result.stderr, /That closes its pull request, and the new run opens no other: open one by hand once the run has pushed/);
   assertNothingCreated(fx);
   rmSync(fx.dir, { recursive: true, force: true });
 });

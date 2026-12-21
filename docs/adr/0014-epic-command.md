@@ -43,7 +43,7 @@ same way scripts/selftest.mjs's happy path does it.
 
 ### `scripts/epic-e2e.test.mjs`: `writeFileSync(`
 
-`gh pr list` answers from a file the fake `pr create` writes, so "does the
+The fake pull request list answers from a file the fake create call writes, so "does the
 PR already exist" behaves the way GitHub does across separate runs — which
 is the property `ensureDraftPr` relies on instead of remembering a number.
 
@@ -94,7 +94,7 @@ The review runs when the epic STOPS, and an epic parked on a human's
 acceptance has stopped. It runs BEFORE the acceptance on purpose: that is
 the only order in which it can inform the person doing the accepting.
 
-### `scripts/epic-e2e.test.mjs`: `const created = ghCalls(fx).filter((call) => call.startsWith("pr create"));`
+### `scripts/epic-e2e.test.mjs`: `const created = ghCalls(fx).filter(isPrCreate);`
 
 The regression this pins: the PR hook used to run ONLY at feature-branch
 creation, where the branch is identical to its base and GitHub refuses to
@@ -151,7 +151,7 @@ the epic's PR could not exist until the close.
 
 `pr: each` opts into the per-merge push that this test checks (#130).
 
-### `scripts/epic-e2e.test.mjs`: `assert.match(renders[0], /^pr create/);`
+### `scripts/epic-e2e.test.mjs`: `assert.ok(isPrCreate(renders[0]), renders[0]);`
 
 Opened at the first merge, not at the close: everything after it is an edit.
 
@@ -169,7 +169,7 @@ existed. Five epic reflections reached that separately.
 
 Two: this one, and the reflection that follows it.
 
-### `scripts/epic-e2e.test.mjs`: `assert.equal(ghCalls(fx).filter((call) => call.startsWith("issue comment")).length, 1);`
+### `scripts/epic-e2e.test.mjs`: `assert.equal(ghCalls(fx).filter((call) => commentedIssue(call) === String(EPIC_NUMBER)).length, 1);`
 
 The issue comment still happens; the PR comment is additional, not a swap.
 

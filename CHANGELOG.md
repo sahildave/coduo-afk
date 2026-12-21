@@ -3,7 +3,7 @@
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
 - **`afk epic` talks to GitHub through REST only, so it runs in a Claude Code cloud session (2026-12-21).**
-  The cloud session's proxy refuses GraphQL, which `gh pr`, `gh issue` and `gh repo view` all use. The epic, its sub-issues, the draft PR and every closeout comment now go through `gh api` REST calls on every machine; no config change. All sub-issues are read, where the old query stopped at 50. `afk merge` and `afk land` still use GraphQL. Setup is in `docs/cloud.md`, with `scripts/cloud-setup.sh` for the environment.
+  The cloud session's proxy refuses GraphQL, which `gh pr`, `gh issue` and `gh repo view` all use. The epic, its sub-issues, the draft PR and every closeout comment now go through `gh api` REST calls on every machine; no config change. All sub-issues are read, where the old query stopped at 50. `afk merge`, `afk land` and the checks behind a delegated gate still use GraphQL. Setup is in `docs/cloud.md`, with `scripts/cloud-setup.sh` for the environment.
 
 - **The GitHub preflight reads the repo instead of running `gh auth status` (2026-12-21).** It now also blocks when `gh` is signed in but cannot read this repo.
 

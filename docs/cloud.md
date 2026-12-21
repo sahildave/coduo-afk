@@ -2,7 +2,7 @@
 
 `node afk.mjs epic <n>` runs in an Anthropic-hosted cloud session with no special mode. The runner
 reads and writes GitHub through REST only, because the session's GitHub proxy refuses GraphQL.
-Merging stays on your Mac.
+You merge the pull request on github.com.
 
 ## Set up the environment once
 
@@ -33,14 +33,22 @@ Never use `afk start` here. It detaches the run, and an idle session's machine p
   find its pid, then hold the session open with `tail --pid=<pid> -f /dev/null` as a background
   command with the same timeout.
 - **The machine was reclaimed.** It comes back as a fresh clone, without `.afk/state.json` or local
-  branches. If the epic's branch had reached GitHub, `afk epic` refuses to start: it would rebuild
-  finished tickets and its push would be rejected. To start over, delete the remote branch from your
-  Mac (the proxy refuses branch deletion), then run the epic again.
+  branches, so the finished tickets are lost and the epic starts again. If the epic's branch had
+  reached GitHub, `afk epic` refuses to start, because its push would be rejected. To start over:
+  1. Delete the remote branch from your Mac. The proxy refuses branch deletion, and GitHub closes the
+     branch's pull request.
+  2. Run the epic again.
+  3. Once the run has pushed, open a pull request for the branch by hand. The runner sees the closed
+     one and opens no other.
 
 ## Finish
 
-Merge from your Mac with `afk merge` or `afk land`. Accept a `gate: after` task with
-`--accept=<id> --delegated` from your Mac too: that check reads CI through GraphQL.
+Read the pull request and merge it on github.com. `afk merge` needs the run's `.afk/` folder, which
+is only on the cloud machine, and `afk land` refuses an epic's pull request.
+
+Accept a `gate: after` task in the same session with `afk epic <n> --accept=<id>`. A delegated gate
+cannot release itself here, because its checks read CI and the ticket through GraphQL. It stays
+waiting until you accept it.
 
 ## Not proven yet
 

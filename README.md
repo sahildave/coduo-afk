@@ -347,7 +347,7 @@ than letting a dead login trip the circuit breaker as if the tickets were bad:
 The same preflight (and `afk preflight [--epic=<n>]` on demand) also runs owner checks that need no
 config:
 
-- `gh auth status`, when the checkout's origin is on GitHub.
+- A read of the repo through `gh api`, when the checkout's origin is on GitHub.
 - An Infisical login probe (`infisical user get token`), when any `*Checks` list or task `checks:`
   runs `infisical run`. Fails with "run `infisical login`, then rerun".
 - On macOS, when a child ticket names `agent-device`, `XCUITest` or `xcodebuild test`: a short

@@ -191,7 +191,8 @@ export const branchElsewhere = ({ root, branch, exec = run }) => {
   if (asked.status !== 0)
     return `cannot tell whether \`${branch}\` is already on origin: ${(asked.stderr || asked.error?.message || "").trim()}. Rerun when origin answers.`;
   return `\`${branch}\` is on origin but not on this machine, so this run's state is not here either. Starting would rebuild its finished tickets.`
-    + ` Continue it on the machine that has the state, or, to start over, run \`git push origin --delete ${shellQuote(branch)}\` and rerun.`;
+    + ` Continue it on the machine that has the state, or, to start over, run \`git push origin --delete ${shellQuote(branch)}\` and rerun.`
+    + ` That closes its pull request, and the new run opens no other: open one by hand once the run has pushed.`;
 };
 
 const quotePaths = (paths) => paths.map((path) => `\`${path}\``).join(", ");
