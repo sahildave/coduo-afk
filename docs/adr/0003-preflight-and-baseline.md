@@ -694,17 +694,19 @@ it does not stop at the first red (each command runs on its own, so a red
 `test:db` cannot hide behind a red `test:e2e`), and it skips nothing (the
 gate's Rust skip and green-head reuse key on a run's own history).
 
-The worktree is the one a read-only role gets (`createRoleCwd`), with the
+The worktree is made as a read-only role's is (`createRoleCwd`), with the
 project's `worktreeSetup` applied, so `node_modules` links in as in a lane.
-It is removed however the run ends; a SIGKILL leaves a `role-cwd-*` that the
-next run's `pruneRoleCwds` sweeps.
+It sits beside the lane root, not in it (`baselineCwd`): an epic that resumes in
+the same checkout prunes `role-cwd-*`, and one that ends stops every process
+under the lane root, and either would turn a running check red. It is removed
+however the run ends; what a SIGKILL leaves, the next check sweeps.
 
 ### `scripts/preflight.mjs`: `const infisical = infisicalBlocker({ config, env, cwd: root, ...(infisicalProbe ? { probe: infisicalProbe } : {}) });`
 
 Fail CLOSED, as the gate does: an `infisical run` check without a session
 can sit on an interactive login prompt.
 
-### `scripts/preflight.mjs`: `const cwd = makeCwd({ root, key, ref: base, setup: config?.worktreeSetup ?? null, onError: (message) => { makeError = message; } });`
+### `scripts/preflight.mjs`: `const made = makeCwd({ root, cwd, ref: base, setup: config?.worktreeSetup ?? null, onError: (message) => { makeError = message; } });`
 
 Removed in `finally` even when this answers null: a worktreeSetup step
 that threw leaves the `git worktree add` behind (verifier's reachReportAt).

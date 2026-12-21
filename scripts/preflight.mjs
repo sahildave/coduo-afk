@@ -11,7 +11,7 @@ import {
   runAuthProbe,
   withRuntime,
 } from "./auto.mjs";
-import { readBaselineRecord, recordBaseline } from "./baseline-record.mjs";
+import { baselineState, readBaselineRecord, recordBaseline } from "./baseline-record.mjs";
 import { baselineCommands, configPath, currentRepo, headSha, isMainModule, loadConfig, notify, parseArgv, root as cwdRoot, run, shellQuote } from "./lib.mjs";
 import { preflightBlockers, preflightWarnings } from "./scheduler.mjs";
 import { checkoutSettingsProbe, grantsProbe, permissionsProbe, renderCheckoutSettings, renderGrants, renderPermissions } from "./cos/permissions.mjs";
@@ -19,7 +19,7 @@ import { openRun } from "./cos/store.mjs";
 import { quietHostLoad, waitForQuietHost, withGateLock } from "./gate-lock.mjs";
 import { infisicalBlocker } from "./infisical.mjs";
 import { mainCheckout } from "./runtime-herdr.mjs";
-import { createRoleCwd, removeRoleCwd } from "./worktree.mjs";
+import { baselineCwd, createRoleCwd, pruneBaselineCwds, removeRoleCwd } from "./worktree.mjs";
 
 
 export const runPreflight = ({
@@ -94,7 +94,7 @@ export const runBaselinePreflight = async ({
   if (!commands.length) return report;
   const infisical = infisicalBlocker({ config, env, cwd: root, ...(infisicalProbe ? { probe: infisicalProbe } : {}) });
   if (infisical) return { ...report, ok: false, blocker: `${infisical} The baseline was not run.` };
-  const key = `preflight-baseline-${process.pid}`;
+  const cwd = baselineCwd(root);
   return lock({ root, config, kind: "preflight baseline", say }, async () => {
     await quietHost({ threshold: quietHostLoad(config, env), kind: "preflight baseline", say });
     if (remoteBranch) {
@@ -104,10 +104,11 @@ export const runBaselinePreflight = async ({
       const record = recordedSince({ root, sha: tip, commands, since: requestedAt, exec });
       if (record) return { ...report, ok: record.state === "success", sha: tip.slice(0, 12), recorded: record };
     }
+    pruneBaselineCwds(root);
     let makeError = null;
     try {
-      const cwd = makeCwd({ root, key, ref: base, setup: config?.worktreeSetup ?? null, onError: (message) => { makeError = message; } });
-      if (!cwd) {
+      const made = makeCwd({ root, cwd, ref: base, setup: config?.worktreeSetup ?? null, onError: (message) => { makeError = message; } });
+      if (!made) {
         const why = makeError ? `\n${tailOf(makeError).map((line) => `    ${line}`).join("\n")}` : "";
         return { ...report, ok: false, blocker: `could not create a worktree of \`${base}\` to run the baseline in.${why}` };
       }
@@ -132,13 +133,14 @@ export const runBaselinePreflight = async ({
       }
       report.ok = report.results.every((entry) => entry.ok);
       recordBaseline({ root, sha, commands, results: report.results, exec, say: (line) => say(`PREFLIGHT: ${line}`) });
-      if (remoteBranch && !report.ok) {
+      if (remoteBranch && baselineState(report) === "failure") {
         const failed = report.results.filter((entry) => !entry.ok).map((entry) => entry.command);
         notifyRed({ title: "AFK runner", subtitle: `${basename(mainCheckout(root))}: ${remoteBranch} is red`, message: `${report.sha}: ${failed.join(", ")}`, level: "error" });
       }
       return report;
     } finally {
-      removeCwd({ root, key });
+      removeCwd({ root, cwd });
+      pruneBaselineCwds(root);
     }
   });
 };

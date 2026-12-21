@@ -12,6 +12,7 @@ import { checkMainAfterMerge, startMainCheck } from "./main-check.mjs";
 import { recordGate } from "./measure.mjs";
 import { renderBaselinePreflight, runBaselinePreflight } from "./preflight.mjs";
 import { holdGateLock, isolateEnv, readConfig, writeConfig } from "./test-helpers.mjs";
+import { pruneRoleCwds, worktreeRoot } from "./worktree.mjs";
 
 const REPO = "acme/app";
 
@@ -295,16 +296,40 @@ test("two queued checks test only the newest commit, once", async (t) => {
 });
 
 test("a red check of origin's branch notifies; a red check of a local base does not", async (t) => {
-  const notesFor = async (base) => {
-    const fx = makeRepo(t, { checks: () => ["exit 3"] });
+  const notesFor = async (base, command = "exit 3") => {
+    const fx = makeRepo(t, { checks: () => [command] });
     const sent = [];
-    await runBaselinePreflight({ root: fx.repo, config: readConfig(fx.repo), base, notifyRed: (note) => sent.push(`${note.subtitle} ${note.message}`) });
+    await runBaselinePreflight({ root: fx.repo, config: { ...readConfig(fx.repo), baselineTimeoutMs: 2_000 }, base, notifyRed: (note) => sent.push(`${note.subtitle} ${note.message}`) });
     return sent;
   };
   assert.deepEqual(await notesFor("main"), []);
+  assert.deepEqual(await notesFor("origin/main", "sleep 20"), [], "a timeout says nothing about the commit");
   const [note, ...more] = await notesFor("origin/main");
   assert.match(note, /^repo: main is red [0-9a-f]{12}: exit 3$/);
   assert.deepEqual(more, []);
+});
+
+test("an epic that resumes or ends in the same checkout does not touch a running check's worktree", async (t) => {
+  const fx = makeRepo(t);
+  let cwd = null;
+  const runChecks = async (args) => {
+    cwd = args.cwd;
+    pruneRoleCwds(fx.repo);
+    assert.ok(existsSync(join(cwd, ".gitignore")), "the resuming epic removed it");
+    assert.ok(!cwd.startsWith(`${worktreeRoot(fx.repo)}/`), "the ending epic would stop its processes");
+    return { ok: true };
+  };
+  const report = await runBaselinePreflight({ root: fx.repo, config: readConfig(fx.repo), runChecks });
+  assert.equal(report.ok, true);
+  assert.equal(existsSync(join(cwd, "..")), false, "nothing is left behind");
+});
+
+test("a killed check's worktree is removed by the next check", async (t) => {
+  const fx = makeRepo(t);
+  const dead = join(`${worktreeRoot(fx.repo)}-preflight-baseline`, "999999999");
+  fx.git("worktree", "add", "-q", "--detach", dead, "main");
+  await runBaselinePreflight({ root: fx.repo, config: readConfig(fx.repo) });
+  assert.equal(existsSync(dead), false);
 });
 
 test("the background check outlives the caller, runs on origin's main and records it", async (t) => {
