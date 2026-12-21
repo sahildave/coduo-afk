@@ -8,6 +8,7 @@ import { mergeVerb, verdictMarker } from "./merge.mjs";
 import { closeoutGatePath, fixerReportPath } from "./fixer.mjs";
 import { verifierReportPath } from "./verifier.mjs";
 import { prMarker } from "./pr.mjs";
+import { restPull } from "./test-helpers.mjs";
 
 const EPIC = "186";
 const REPO = "acme/app";
@@ -138,7 +139,7 @@ const script = (fx, { checks = [{ name: "test", state: "SUCCESS" }], pr = {}, co
     [/^gh api .*\/contents\/\.afk-setup\/config\.yaml/, mergeChecks === null ? { status: 1, stderr: "gh: Not Found (HTTP 404)" } : { stdout: mergeChecks }],
     [/^gh api 'repos\/acme\/app\/pulls\/42'/, { stdout: JSON.stringify({ base: { ref: "main", repo: { default_branch: "main" } }, head: { ref: "feat" } }) }],
     [/^gh api .*\/commits\/[0-9a-f]+\/status/, () => ({ stdout: JSON.stringify([{ statuses: statuses() }]) })],
-    [/^gh pr list /, { stdout: JSON.stringify([{ number: PR, state: "OPEN", isDraft: true }]) }],
+    [/^gh api 'repos\/acme\/app\/pulls\?/, { stdout: JSON.stringify([restPull({ number: PR })]) }],
     [/^gh pr view 42 .*--json number,url/, { stdout: prJson(fx, pr) }],
     [/^gh pr view 42 .*--json comments/, { stdout: JSON.stringify({ comments }) }],
     [/^gh pr view 42 .*--json mergeCommit,mergedAt/, { stdout: JSON.stringify({ mergeCommit: { oid: MERGE_SHA }, mergedAt: "2026-10-06T03:00:00Z" }) }],
@@ -474,7 +475,7 @@ test("with no PR for the branch it exits 1, says so, and makes only reads", asyn
   const fx = makeRun();
   try {
     for (const dryRun of [false, true]) {
-      const gh = fakeGh([[/^gh pr list /, { stdout: "[]" }]]);
+      const gh = fakeGh([[/^gh api 'repos\/acme\/app\/pulls\?/, { stdout: "[]" }]]);
       const { code, out } = await drive(fx, { gh, dryRun });
       assert.equal(code, 1, out);
       assert.match(out, /no PR exists for feat in acme\/app\. Nothing to merge\./);

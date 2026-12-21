@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { cpus, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { writeConfig } from "./test-helpers.mjs";
+import { GH_NO_PULLS_ROUTE, ghIssueRoutes, ghRepoRoute, writeConfig } from "./test-helpers.mjs";
 import { parseEpicBlock } from "./epic-spec.mjs";
 import { LEDGER_RELATIVE, addEntry } from "./ledger.mjs";
 import {
@@ -1271,22 +1271,15 @@ const codexFixture = () => {
   const ran = join(dir, "agent-ran");
   mkdirSync(repo, { recursive: true });
   mkdirSync(bin, { recursive: true });
-  const payload = join(dir, "epic.json");
-  writeFileSync(payload, JSON.stringify({
-    data: { repository: { issue: {
-      number: 900, title: "Codex on herdr", state: "OPEN", body: HERDR_EPIC,
-      subIssues: { totalCount: 1, nodes: [{
-        number: 901, title: "Build", state: "OPEN",
-        body: "## Acceptance criteria\n\n- `file-901.txt` exists.\n",
-      }] },
-    } } },
-  }));
   writeFileSync(join(bin, "gh"), [
     "#!/bin/sh",
     'case "$1 $2" in',
-    `  "api graphql") cat ${JSON.stringify(payload)} ;;`,
-    '  "repo view") echo "owner/e2e" ;;',
-    '  "pr list") echo "[]" ;;',
+    ...ghIssueRoutes(dir, {
+      number: 900, title: "Codex on herdr", body: HERDR_EPIC,
+      children: [{ number: 901, title: "Build", body: "## Acceptance criteria\n\n- `file-901.txt` exists.\n" }],
+    }),
+    ghRepoRoute("owner/e2e"),
+    GH_NO_PULLS_ROUTE,
     "esac",
     "exit 0",
   ].join("\n"), { mode: 0o755 });

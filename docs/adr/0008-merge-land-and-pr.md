@@ -876,6 +876,9 @@ This is the create-or-update discriminator, and it deliberately holds no local
 memory: GitHub owns the mapping branch → PR number, so a restart, a wiped
 `.afk/`, or a PR opened by hand all resolve the same way.
 
+REST has no MERGED state: a merged pull request is `closed` with a `merged_at`. `state` stays
+OPEN, CLOSED or MERGED because `afk merge` and `afk land`'s guards read it too.
+
 @returns {{number: number, state: string, isDraft: boolean}|null}
 
 ### `scripts/pr.mjs`: `export const ensureDraftPr = ({`

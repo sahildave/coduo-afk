@@ -456,6 +456,12 @@ The backstop for `afk auto` invoked directly. `cliEpic`'s hoisted preflight
 is the path an operator normally takes and refuses first; this one says the
 same thing, from the same source, for the one who skipped it.
 
+### `scripts/auto.mjs`: `if (lockedPid !== process.pid && pidAlive(lockedPid)) {`
+
+A lock holding this process's own pid is a dead run's: a rebooted machine hands out the same
+pids again, and this process has not taken the lock yet. The recovery below runs whenever a
+state was loaded from disk, for the same reason.
+
 ### `scripts/auto.mjs`: `const release = () => {`
 
 Defined before the preflight block below, which calls it on failure.

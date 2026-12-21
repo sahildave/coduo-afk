@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { buildForecast, declaredGates, unattendedVerdict, withReviewStops } from "./forecast.mjs";
 import { parseEpicBlock, validateEpicSpec } from "./epic-spec.mjs";
 import { renderValidation, validateEpic } from "./epic.mjs";
-import { writeConfig } from "./test-helpers.mjs";
+import { GH_NO_PULLS_ROUTE, ghIssueRoutes, ghRepoRoute, writeConfig } from "./test-helpers.mjs";
 
 const AFK = fileURLToPath(new URL("../afk.mjs", import.meta.url));
 
@@ -217,19 +217,12 @@ const cliFixture = (t, { body, config = CONFIG }) => {
   const bin = join(dir, "bin");
   mkdirSync(repo, { recursive: true });
   mkdirSync(bin, { recursive: true });
-  const payload = join(dir, "epic.json");
-  writeFileSync(payload, JSON.stringify({
-    data: { repository: { issue: {
-      number: 203, title: "Stripe subscriptions", state: "OPEN", body,
-      subIssues: { totalCount: CHILDREN.length, nodes: CHILDREN },
-    } } },
-  }));
   writeFileSync(join(bin, "gh"), [
     "#!/bin/sh",
     'case "$1 $2" in',
-    `  "api graphql") cat ${JSON.stringify(payload)} ;;`,
-    '  "repo view") echo "owner/forecast" ;;',
-    '  "pr list") echo "[]" ;;',
+    ...ghIssueRoutes(dir, epicOf(body)),
+    ghRepoRoute("owner/forecast"),
+    GH_NO_PULLS_ROUTE,
     "esac",
     "exit 0",
   ].join("\n"), { mode: 0o755 });

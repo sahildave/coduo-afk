@@ -13,7 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { fixture, readConfig, writeConfig } from "./test-helpers.mjs";
+import { fixture, ghRepoRoute, readConfig, writeConfig } from "./test-helpers.mjs";
 import {
   acceptedGateIds,
   ensureEpicClose,
@@ -1700,7 +1700,7 @@ test("runAuto with redoClose refuses a lane in flight and changes nothing", asyn
 
 const reflectorBin = (() => {
   const bin = mkdtempSync(join(tmpdir(), "afk-close-reflect-bin-"));
-  writeFileSync(join(bin, "gh"), '#!/bin/sh\ncase "$1 $2" in\n  "repo view") echo "owner/close" ;;\n  *) exit 1 ;;\nesac\n', { mode: 0o755 });
+  writeFileSync(join(bin, "gh"), `#!/bin/sh\ncase "$1 $2" in\n${ghRepoRoute("owner/close")}\n  *) exit 1 ;;\nesac\n`, { mode: 0o755 });
   writeFileSync(join(bin, "claude"), [
     "#!/usr/bin/env node",
     "const fs = require('node:fs');",

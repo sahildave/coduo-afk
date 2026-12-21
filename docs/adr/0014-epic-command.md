@@ -43,7 +43,7 @@ same way scripts/selftest.mjs's happy path does it.
 
 ### `scripts/epic-e2e.test.mjs`: `writeFileSync(`
 
-`gh pr list` answers from a file the fake `pr create` writes, so "does the
+The fake pull request list answers from a file the fake create call writes, so "does the
 PR already exist" behaves the way GitHub does across separate runs — which
 is the property `ensureDraftPr` relies on instead of remembering a number.
 
@@ -94,7 +94,7 @@ The review runs when the epic STOPS, and an epic parked on a human's
 acceptance has stopped. It runs BEFORE the acceptance on purpose: that is
 the only order in which it can inform the person doing the accepting.
 
-### `scripts/epic-e2e.test.mjs`: `const created = ghCalls(fx).filter((call) => call.startsWith("pr create"));`
+### `scripts/epic-e2e.test.mjs`: `const created = ghCalls(fx).filter(isPrCreate);`
 
 The regression this pins: the PR hook used to run ONLY at feature-branch
 creation, where the branch is identical to its base and GitHub refuses to
@@ -151,7 +151,7 @@ the epic's PR could not exist until the close.
 
 `pr: each` opts into the per-merge push that this test checks (#130).
 
-### `scripts/epic-e2e.test.mjs`: `assert.match(renders[0], /^pr create/);`
+### `scripts/epic-e2e.test.mjs`: `assert.ok(isPrCreate(renders[0]), renders[0]);`
 
 Opened at the first merge, not at the close: everything after it is an edit.
 
@@ -169,7 +169,7 @@ existed. Five epic reflections reached that separately.
 
 Two: this one, and the reflection that follows it.
 
-### `scripts/epic-e2e.test.mjs`: `assert.equal(ghCalls(fx).filter((call) => call.startsWith("issue comment")).length, 1);`
+### `scripts/epic-e2e.test.mjs`: `assert.equal(ghCalls(fx).filter((call) => commentedIssue(call) === String(EPIC_NUMBER)).length, 1);`
 
 The issue comment still happens; the PR comment is additional, not a swap.
 
@@ -366,8 +366,12 @@ the epic" beats "graph shape changed".
 
 ### `scripts/epic.mjs`: `export const fetchEpic = ({ repo, number, exec = run }) => {`
 
-Fetch the epic and its sub-issues in one `gh` call. Read-only by construction:
-a GraphQL query, never a mutation.
+Fetch the epic and every page of its sub-issues, over REST. Read-only: only `gh api` GETs.
+A Claude Code cloud session's GitHub proxy answers 403 to GraphQL, which `gh issue view`
+uses too, so the run path has REST calls only, on every machine. Callers still get upper-case
+states and a string body. A sub-issue page that cannot be read throws: a short list would
+read as "the epic does not own this ticket". REST answers an issue read with a pull request
+of the same number, so that is refused by name.
 
 ### `scripts/epic.mjs`: `export const branchStatusOf = ({ root, branch, baseBranch = "main", exec = run }) => {`
 
@@ -847,6 +851,27 @@ operator's business and not this command's — that separation is the whole
 point of the flag. What must be clean is the tree the integrator commits
 into, which is the epic's own worktree: absent on a first run, and worth
 checking on a restart into one left mid-edit.
+
+### `scripts/epic.mjs`: `const elsewhere = pr === PR_OFF ? null : branchElsewhere({ root, branch: report.branch, epicId: report.epic.id, savedStateRerun });`
+
+Starting on an epic branch that origin has and this clone lacks would cut a new branch from
+the base and end in a rejected push, so it is always refused. Asked before the plan review, so
+the refusal costs nothing.
+
+The missing branch says nothing about the run, so the message goes by the saved state, read
+from this checkout and from the epic's own worktree. State here (the PR merged on github.com
+and the local branch deleted): fetch the branch and rerun. State in the epic's worktree: check
+the branch out there too, or `createEpicWorktree` refuses the detached worktree. No state here: the runner cannot
+tell a run that never started from one that ran elsewhere or lost its state, so it names each
+case with its own way out. Fetching is wrong for the last two, because without the state the
+finished tickets are built again. Deleting the remote branch is offered only for lost state,
+because it discards the commits.
+
+With `pr: off` the runner never pushes the branch, so origin is not asked.
+
+A failed origin lookup fails CLOSED. The worse error is hours of paid lanes on a branch that
+cannot be pushed; a wrong refusal costs one rerun, and the same command has just read the epic
+from GitHub. A repo with no `origin` has nowhere for the branch to be, so it starts.
 
 ### `scripts/epic.mjs`: `for (const found of sharedBuildPaths(root)) {`
 

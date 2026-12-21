@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readConfig, writeConfig } from "./test-helpers.mjs";
+import { commentedIssue, ghIssueRoutes, ghRepoRoute, isPrCreate, isPrEdit, readConfig, restPull, writeConfig } from "./test-helpers.mjs";
 import { runAuto } from "./auto.mjs";
 import { LEDGER_RELATIVE } from "./ledger.mjs";
 import { freePort } from "./free-port.mjs";
@@ -41,21 +41,9 @@ const CHILD = (number, title) => ({
 });
 
 const payloadFor = (body, children) =>
-  JSON.stringify({
-    data: {
-      repository: {
-        issue: {
-          number: EPIC_NUMBER,
-          title: "End to end",
-          state: "OPEN",
-          body,
-          subIssues: { totalCount: children.length, nodes: children },
-        },
-      },
-    },
-  });
+  ({ number: EPIC_NUMBER, title: "End to end", body, children });
 
-const GH_PAYLOAD = payloadFor(EPIC_BODY, [
+const EPIC_ISSUE = payloadFor(EPIC_BODY, [
   CHILD(301, "Provision"),
   CHILD(302, "Widget"),
   CHILD(303, "Rollout"),
@@ -116,18 +104,18 @@ process.stdin.on('end', () => {
 });
 `;
 
-const fixture = (payload_ = GH_PAYLOAD) => {
+const OPENED_PR = restPull({ number: 77, headRefOid: "0".repeat(40) });
+
+const fixture = (epicIssue = EPIC_ISSUE) => {
   const dir = mkdtempSync(join(tmpdir(), "afk-e2e-"));
   const repo = join(dir, "work");
   const remote = join(dir, "remote.git");
   const bin = join(dir, "bin");
   const log = join(dir, "gh.log");
-  const payload = join(dir, "epic.json");
   const prState = join(dir, "pr.json");
   mkdirSync(bin, { recursive: true });
   mkdirSync(repo, { recursive: true });
   spawnSync("git", ["init", "--bare", "-b", "main", remote]);
-  writeFileSync(payload, payload_);
   writeFileSync(prState, "[]");
 
   writeFileSync(
@@ -136,14 +124,17 @@ const fixture = (payload_ = GH_PAYLOAD) => {
       "#!/bin/sh",
       `printf '%s\\n' "$*" >> ${JSON.stringify(log)}`,
       'case "$1 $2" in',
-      `  "api graphql") cat ${JSON.stringify(payload)} ;;`,
-      `  "repo view") echo "owner/e2e" ;;`,
-      `  "pr list") cat ${JSON.stringify(prState)} ;;`,
-      `  "pr create")`,
-      `    printf '%s' '[{"number":77,"state":"OPEN","isDraft":true}]' > ${JSON.stringify(prState)}`,
-      '    echo "https://github.com/owner/e2e/pull/77" ;;',
-      '  "pr edit") echo "https://github.com/owner/e2e/pull/77" ;;',
-      '  "issue comment") echo "https://github.com/owner/e2e/issues/300#c1" ;;',
+      ...ghIssueRoutes(dir, epicIssue),
+      ghRepoRoute("owner/e2e"),
+      `  "api repos/"*"/pulls?"*) cat ${JSON.stringify(prState)} ;;`,
+      `  "api repos/"*"/pulls/77") echo '${JSON.stringify(OPENED_PR)}' ;;`,
+      '  "api repos/"*"/issues/77/comments?"*) echo "[]" ;;',
+      '  "api -X") case "$3 $4" in',
+      '    "POST repos/"*"/pulls")',
+      `      printf '%s' '[${JSON.stringify(OPENED_PR)}]' > ${JSON.stringify(prState)}`,
+      `      echo '${JSON.stringify(OPENED_PR)}' ;;`,
+      '    "POST repos/"*"/comments") echo "https://github.com/owner/e2e/issues/300#issuecomment-1" ;;',
+      "  esac ;;",
       "esac",
       "exit 0",
     ].join("\n"),
@@ -301,16 +292,16 @@ test("the whole epic lifecycle: gates, lanes, ledger, PR and close", { timeout: 
       true,
     );
     assert.ok(
-      ghCalls(fx).some((call) => call.startsWith("issue comment")),
+      ghCalls(fx).some((call) => commentedIssue(call) === String(EPIC_NUMBER)),
       "the closeout reached the epic issue",
     );
   });
 
   await t.test("7 — the draft PR exists by the time the epic closes", () => {
-    const created = ghCalls(fx).filter((call) => call.startsWith("pr create"));
+    const created = ghCalls(fx).filter(isPrCreate);
     assert.equal(created.length, 1, `expected exactly one PR to be opened:\n${created.join("\n")}`);
-    assert.match(created[0], /--draft/);
-    assert.match(created[0], new RegExp(`--base main --head ${BRANCH}`));
+    assert.match(created[0], /draft=true/);
+    assert.match(created[0], new RegExp(`base=main -f head=${BRANCH}`));
   });
 });
 
@@ -327,9 +318,9 @@ test("an epic that finishes in ONE run still opens its draft PR", { timeout: 300
   assert.equal(state.tasks["302"].lifecycle, "passed", output);
   assert.equal(state.epicClose.lifecycle, "closed", JSON.stringify(state.epicClose));
 
-  const created = ghCalls(fx).filter((call) => call.startsWith("pr create"));
+  const created = ghCalls(fx).filter(isPrCreate);
   assert.equal(created.length, 1, `no PR was opened in a single-run epic:\n${output}`);
-  assert.match(created[0], /--draft/);
+  assert.match(created[0], /draft=true/);
 });
 
 test("--worktree runs the whole epic without touching the checkout", { timeout: 300_000 }, (t) => {
@@ -372,13 +363,13 @@ test("the PR is pushed and re-rendered on every merge, not only at the close", {
   const output = `${result.stdout}\n${result.stderr}`;
   assert.equal(result.status, 0, output);
 
-  const renders = ghCalls(fx).filter((call) => /^pr (create|edit)/.test(call));
+  const renders = ghCalls(fx).filter((call) => isPrCreate(call) || isPrEdit(call));
   assert.ok(
     renders.length >= 3,
     `expected a render per merge plus the close, got ${renders.length}:\n${renders.join("\n")}`,
   );
-  assert.match(renders[0], /^pr create/);
-  assert.ok(renders.slice(1).every((call) => call.startsWith("pr edit")), renders.join("\n"));
+  assert.ok(isPrCreate(renders[0]), renders[0]);
+  assert.ok(renders.slice(1).every(isPrEdit), renders.join("\n"));
 
   const remote = spawnSync("git", ["ls-remote", "--heads", "origin", BRANCH], {
     cwd: fx.repo, encoding: "utf8",
@@ -394,12 +385,12 @@ test("default config (pr: once) pushes exactly once, at close", { timeout: 300_0
   const output = `${result.stdout}\n${result.stderr}`;
   assert.equal(result.status, 0, output);
 
-  const pushes = ghCalls(fx).filter((call) => /^pr (create|edit)/.test(call));
+  const pushes = ghCalls(fx).filter((call) => isPrCreate(call) || isPrEdit(call));
   assert.equal(
     pushes.length, 1,
     `expected exactly 1 push (at close) under pr: once, got ${pushes.length}:\n${pushes.join("\n")}`,
   );
-  assert.match(pushes[0], /^pr create/, "the single push opens the PR at close");
+  assert.ok(isPrCreate(pushes[0]), "the single push opens the PR at close");
 
   const remote = spawnSync("git", ["ls-remote", "--heads", "origin", BRANCH], {
     cwd: fx.repo, encoding: "utf8",
@@ -415,14 +406,14 @@ test("the run account is posted as a PR comment, not left in the body", { timeou
   const output = `${result.stdout}\n${result.stderr}`;
   assert.equal(result.status, 0, output);
 
-  const comments = ghCalls(fx).filter((call) => call.startsWith("pr comment"));
+  const comments = ghCalls(fx).filter((call) => commentedIssue(call) === "77");
   assert.equal(comments.length, 2, `expected the run account and the reflection:\n${ghCalls(fx).join("\n")}`);
-  assert.match(comments[0], /--body-file/);
+  assert.match(comments[0], /body=@/);
 
   const body = readFileSync(join(fx.repo, ".afk", "epic-close", "300", "pr-comment.md"), "utf8");
   assert.match(body, /<!-- afk:run-account:300 -->/);
   assert.match(body, /## Closeout fixes/, body);
-  assert.equal(ghCalls(fx).filter((call) => call.startsWith("issue comment")).length, 1);
+  assert.equal(ghCalls(fx).filter((call) => commentedIssue(call) === String(EPIC_NUMBER)).length, 1);
 });
 
 test("the reflection is written to the runner's docs and posted as its own comment", { timeout: 300_000 }, (t) => {
@@ -442,7 +433,7 @@ test("the reflection is written to the runner's docs and posted as its own comme
 
   assert.equal(fx.git("status", "--porcelain").stdout.trim(), "", "the reflection dirtied the project");
 
-  const comments = ghCalls(fx).filter((call) => call.startsWith("pr comment"));
+  const comments = ghCalls(fx).filter((call) => commentedIssue(call) === "77");
   assert.equal(comments.length, 2, `expected the account AND the reflection:\n${comments.join("\n")}`);
   const posted = readFileSync(join(fx.repo, ".afk", "epic-close", "300", "pr-reflection.md"), "utf8");
   assert.match(posted, /<!-- afk:reflection:300 -->/);

@@ -254,7 +254,9 @@ down — the blocker reads its `status:` line, not its exit code.
 
 ### `scripts/auto.mjs`: `ghAuthProbe: GITHUB_ORIGIN.test(run("git remote get-url origin", { cwd: root }).stdout ?? "")`
 
-Only a checkout with a GitHub origin talks to GitHub through gh.
+Only a checkout with a GitHub origin talks to GitHub through gh. The probe reads the repo over
+REST, which is what the run needs. `gh auth status` exits 1 in a cloud session where `gh api`
+works, and exits 0 for a login that cannot see this repo.
 
 ### `scripts/auto.mjs`: `export const readPackageJson = (root) => {`
 

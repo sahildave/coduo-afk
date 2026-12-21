@@ -25,6 +25,7 @@ import {
 } from "./forecast.mjs";
 import { childLints, epicLints, sectionNamed } from "./criteria-lints.mjs";
 import { mergeDelegations } from "./merge-guards.mjs";
+import { restGet, restList } from "./gh-rest.mjs";
 
 export class EpicBridgeError extends Error {
   constructor(errors) {
@@ -155,35 +156,16 @@ export const describeShapeChange = (before, after) => {
   return lines;
 };
 
-const GRAPHQL = (owner, name, number) =>
-  `{repository(owner:"${owner}",name:"${name}"){issue(number:${number}){number title state body subIssues(first:50){totalCount nodes{number title state body}}}}}`;
+const epicIssue = ({ number, title, state, body }) => ({ number, title, state: state.toUpperCase(), body: body ?? "" });
 
 export const fetchEpic = ({ repo, number, exec = run }) => {
   const [owner, name] = String(repo).split("/");
   if (!owner || !name) throw new Error(`--repo must be <owner>/<name>, got "${repo}"`);
-  const result = exec(
-    `gh api graphql -f query=${shellQuote(GRAPHQL(owner, name, number))}`,
-  );
-  if (result.status !== 0) {
-    throw new Error(
-      `gh could not read ${repo}#${number}: ${(result.stderr || result.stdout || "").trim()}`,
-    );
-  }
-  let payload;
-  try {
-    payload = JSON.parse(result.stdout);
-  } catch {
-    throw new Error(`gh returned something that is not JSON for ${repo}#${number}`);
-  }
-  const issue = payload?.data?.repository?.issue;
-  if (!issue) throw new Error(`no issue ${repo}#${number}`);
-  return {
-    number: issue.number,
-    title: issue.title,
-    state: issue.state,
-    body: issue.body ?? "",
-    children: issue.subIssues?.nodes ?? [],
-  };
+  const path = `repos/${owner}/${name}/issues/${number}`;
+  const issue = restGet({ path, what: `read ${repo}#${number}`, exec });
+  if (issue.pull_request) throw new Error(`no issue ${repo}#${number}: it is a pull request`);
+  const children = restList({ path: `${path}/sub_issues`, what: `read ${repo}#${number}'s sub-issues`, exec });
+  return { ...epicIssue(issue), children: children.map(epicIssue) };
 };
 
 export const branchStatusOf = ({ root, branch, baseBranch = "main", exec = run }) => {
@@ -196,6 +178,28 @@ export const branchStatusOf = ({ root, branch, baseBranch = "main", exec = run }
     { cwd: root },
   );
   return { exists: true, divergent: merged.status !== 0, sha };
+};
+
+const ORIGIN_LOOKUP_TIMEOUT_MS = 30_000;
+const REF_NOT_FOUND = 2;
+
+export const branchElsewhere = ({ root, branch, epicId, savedStateRerun, exec = run }) => {
+  if (branchStatusOf({ root, branch, exec }).exists) return null;
+  if (exec("git remote get-url origin", { cwd: root }).status !== 0) return null;
+  const asked = exec(`GIT_TERMINAL_PROMPT=0 git ls-remote --exit-code origin ${shellQuote(`refs/heads/${branch}`)}`, { cwd: root, timeout: ORIGIN_LOOKUP_TIMEOUT_MS });
+  if (asked.status === REF_NOT_FOUND) return null;
+  if (asked.status !== 0)
+    return `cannot tell whether \`${branch}\` is already on origin: ${(asked.stderr || asked.error?.message || "").trim()}. Rerun when origin answers.`;
+  const fetchBranch = `\`git fetch origin ${shellQuote(`${branch}:${branch}`)}\``;
+  const missing = `\`${branch}\` is on origin but not in this clone`;
+  if (savedStateRerun)
+    return `${missing}. Its saved run state is here, so get the branch first: run ${fetchBranch}, ${savedStateRerun}.`;
+  return [
+    `${missing}, and neither this checkout nor the epic's own worktree has saved run state for epic #${epicId}. Pick the case that fits:`,
+    `  - No run ever started: run ${fetchBranch}, then rerun.`,
+    "  - The run is in another clone or on another machine: continue it there. Fetching the branch here would rebuild its finished tickets.",
+    `  - The run's state is lost: to start over, run \`git push origin --delete ${shellQuote(branch)}\`, then rerun. That closes its pull request and discards its commits, and the new run opens no other: open one by hand once the run has pushed.`,
+  ].join("\n");
 };
 
 const quotePaths = (paths) => paths.map((path) => `\`${path}\``).join(", ");
@@ -837,6 +841,30 @@ const cliEpic = async ({
     }
   }
 
+  const { prMode, PR_EACH, PR_OFF, ensureDraftPr, persistPrDelivery, readRunState, renderPrOutcome } = await import("./pr.mjs");
+  let pr;
+  try {
+    pr = prMode(config);
+  } catch (error) {
+    console.error(`EPIC: ${error.message} Nothing was created.`);
+    return 1;
+  }
+
+  const { epicOf } = await import("./ps.mjs");
+  const holdsThisRun = (checkout) => epicOf(readRunState(checkout)) === report.epic.id;
+  const ownWorktree = epicWorktree(root, report.epic.id);
+  const stateRoot = [runRoot, root, ownWorktree].find(holdsThisRun);
+  const savedStateRerun = stateRoot === undefined
+    ? null
+    : stateRoot === ownWorktree
+      ? `run \`git -C ${shellQuote(ownWorktree)} checkout ${shellQuote(report.branch)}\`, then rerun with \`--worktree\``
+      : useWorktree ? "then rerun without `--worktree`" : "then rerun";
+  const elsewhere = pr === PR_OFF ? null : branchElsewhere({ root, branch: report.branch, epicId: report.epic.id, savedStateRerun });
+  if (elsewhere) {
+    console.error(`EPIC: ${elsewhere} Nothing was created.`);
+    return 1;
+  }
+
   for (const found of sharedBuildPaths(root)) {
     console.error(
       `EPIC: warning — ${found.file} sets ${found.key} = "${found.value}", which resolves to ${found.resolved},`
@@ -924,14 +952,6 @@ const cliEpic = async ({
     }
   }
 
-  const { prMode, PR_EACH, ensureDraftPr, persistPrDelivery, readRunState, renderPrOutcome } = await import("./pr.mjs");
-  let pr;
-  try {
-    pr = prMode(config ?? {});
-  } catch (error) {
-    console.error(`EPIC: ${error.message}`);
-    return 1;
-  }
   if (pr === PR_EACH) {
     const prOutcome = ensureDraftPr({
       root: runRoot,

@@ -78,6 +78,8 @@ says **how** your stack is verified, and `.afk/state.json` says what is happenin
 
 Every `afk` command runs **from the project you are working on**, not from this repo.
 
+To run an epic in a Claude Code cloud session instead of on your machine, see [`docs/cloud.md`](docs/cloud.md).
+
 ## Set up a project
 
 Four things, once per repo. [docs/first-hour.md](docs/first-hour.md) is the long version.
@@ -345,7 +347,7 @@ than letting a dead login trip the circuit breaker as if the tickets were bad:
 The same preflight (and `afk preflight [--epic=<n>]` on demand) also runs owner checks that need no
 config:
 
-- `gh auth status`, when the checkout's origin is on GitHub.
+- A read of the repo through `gh api`, when the checkout's origin is on GitHub.
 - An Infisical login probe (`infisical user get token`), when any `*Checks` list or task `checks:`
   runs `infisical run`. Fails with "run `infisical login`, then rerun".
 - On macOS, when a child ticket names `agent-device`, `XCUITest` or `xcodebuild test`: a short

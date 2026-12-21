@@ -86,7 +86,7 @@ export const supabaseJourneyBlockers = ({ config, root }) => {
     .map((command) => `the repo has supabase/config.toml but this journeys gate never starts local Supabase, so every journey fails at integration: \`${command}\`. Start it in the same command (\`bunx supabase start || exit 1\` before the journeys run, \`bunx supabase stop --no-backup\` after), as coduo-expo-factory's config does, then rerun.`);
 };
 
-export const GH_AUTH_LINE = 'gh is not logged in: run `gh auth login`, then rerun.';
+export const GH_AUTH_LINE = 'gh cannot read this repo on GitHub: run `gh auth login`, then rerun.';
 export const INFISICAL_LOGIN_LINE = 'Infisical login expired or missing: a gate runs `infisical run`. Run `infisical login`, then rerun.';
 export const DEVICE_IN_USE_LINE = 'macOS automation not checked: the device is DEVICE_IN_USE, claimed by another agent-device session. If no lane or epic is using it, a stale daemon holds it: find it with `pgrep -fl agent-device` and stop it, then rerun `afk preflight`.';
 export const MAC_AUTOMATION_LINE = 'macOS automation not granted: approve the Accessibility/Screen Recording prompt, then rerun';

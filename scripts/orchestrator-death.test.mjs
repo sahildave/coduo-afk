@@ -12,7 +12,7 @@ import { freePort } from "./free-port.mjs";
 import { restoreMain, runIntegration } from "./integrate.mjs";
 import { flushNotifications, resetNotifyState, run } from "./lib.mjs";
 import { fatalLine } from "./status.mjs";
-import { readConfig, writeConfig } from "./test-helpers.mjs";
+import { readConfig, skipAsRoot, writeConfig } from "./test-helpers.mjs";
 import { removeTaskWorktree, taskWorktree, worktreeRoot } from "./worktree.mjs";
 
 const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" });
@@ -170,6 +170,25 @@ test("a restart clears the previous run's fatal record", async (t) => {
   const code = await runIn(repo, { dag: dagOf({ ...TASK, humanGated: true }) });
   assert.equal(code, 0, logOf(repo));
   assert.equal(stateOf(repo).fatal, undefined);
+});
+
+test("a rebooted machine that gives the new process the old pid still takes the lock over and recovers the dead run", async (t) => {
+  const { repo } = makeRepo(t, { maxParallel: 1, defaultChecks: ["true"], baselineChecks: [] });
+  mkdirSync(join(repo, ".afk"), { recursive: true });
+  writeFileSync(join(repo, ".afk", "orchestrator.lock"), `${process.pid}\n`);
+  writeFileSync(join(repo, ".afk", "state.json"), JSON.stringify({
+    version: 1,
+    orchestratorPid: process.pid,
+    activeWorkers: { 401: { pid: null } },
+    integrationQueue: [],
+    activeIntegrator: null,
+    tasks: { 401: { lifecycle: "running", builderAttempt: 1, integrationAttempt: 0 } },
+  }));
+  const code = await runIn(repo, { dag: dagOf({ ...TASK, humanGated: true }) });
+  assert.equal(code, 0, logOf(repo));
+  assert.match(logOf(repo), /reconciled stale runtime state/);
+  assert.equal(stateOf(repo).tasks["401"].lifecycle, "pending");
+  assert.deepEqual(stateOf(repo).activeWorkers, {});
 });
 
 const BASELINE_MARK = "echo BASELINE-RAN >> .afk/agent-auto.log";
@@ -640,7 +659,7 @@ test("a branch check git could not answer is never read as 'branch gone'", (t) =
   assert.equal(direct.branchDeleted, false, "unknown is not deleted");
 });
 
-test("a disk-full builder whose agent cannot be signalled (EPERM) and is still alive is fatal, not rebuilt", async (t) => {
+test("a disk-full builder whose agent cannot be signalled (EPERM) and is still alive is fatal, not rebuilt", { skip: skipAsRoot("root may signal pid 1, so there is no EPERM") }, async (t) => {
   const { repo } = makeRepo(t, { maxParallel: 1, defaultChecks: ["true"], baselineChecks: [] });
   let calls = 0;
   await assert.rejects(

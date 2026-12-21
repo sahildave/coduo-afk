@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { writeConfig } from "./test-helpers.mjs";
+import { restPull, writeConfig } from "./test-helpers.mjs";
 import { buildAgentCommand } from "./lib.mjs";
 import { ROLES, roleAgent, roleFor } from "./roles.mjs";
 import { postMergeChecks, runIntegration } from "./integrate.mjs";
@@ -175,6 +175,9 @@ const fakeExec = (answers = []) => {
   return exec;
 };
 
+const LIST_PRS = /gh api 'repos\/owner\/voice-studio\/pulls\?/;
+const CREATE_PR = /gh api -X POST 'repos\/owner\/voice-studio\/pulls' /;
+const EDIT_PR = /gh api -X PATCH 'repos\/owner\/voice-studio\/pulls\/43' /;
 const AHEAD = [/git rev-list --count/, ok("6\n")];
 
 const ensure = (answers, overrides = {}) => {
@@ -198,12 +201,12 @@ const ensure = (answers, overrides = {}) => {
 test("refreshing an existing PR pushes the branch first, in the same step", () => {
   const { outcome, exec } = ensure([
     AHEAD,
-    [/gh pr list/, ok(JSON.stringify([{ number: 43, state: "OPEN", isDraft: true }]))],
+    [LIST_PRS, ok(JSON.stringify([restPull({ number: 43 })]))],
   ]);
   assert.equal(outcome.action, "updated");
   assert.equal(outcome.number, 43);
   const pushed = exec.at(/git push -u origin/);
-  const edited = exec.at(/gh pr edit 43 /);
+  const edited = exec.at(EDIT_PR);
   assert.ok(pushed !== -1, "the refresh pushed");
   assert.ok(pushed < edited, `push (${pushed}) must precede the render (${edited})`);
   assert.ok(
@@ -215,17 +218,17 @@ test("refreshing an existing PR pushes the branch first, in the same step", () =
 test("opening a PR pushes the branch first, in the same step", () => {
   const { outcome, exec } = ensure([
     AHEAD,
-    [/gh pr list/, ok("[]")],
-    [/gh pr create/, ok("https://github.com/owner/voice-studio/pull/43\n")],
+    [LIST_PRS, ok("[]")],
+    [CREATE_PR, ok(JSON.stringify(restPull({ number: 43 })))],
   ]);
   assert.equal(outcome.action, "created");
-  assert.ok(exec.at(/git push -u origin/) < exec.at(/gh pr create/));
+  assert.ok(exec.at(/git push -u origin/) < exec.at(CREATE_PR));
 });
 
 test("a failed push renders no body at all, rather than one the remote cannot back", () => {
   for (const [answers, where] of [
-    [[/gh pr list/, ok(JSON.stringify([{ number: 43, state: "OPEN", isDraft: true }]))], "gh pr edit"],
-    [[/gh pr list/, ok("[]")], "gh pr create"],
+    [[LIST_PRS, ok(JSON.stringify([restPull({ number: 43 })]))], EDIT_PR],
+    [[LIST_PRS, ok("[]")], CREATE_PR],
   ]) {
     const { outcome, exec } = ensure([
       AHEAD,
@@ -233,7 +236,7 @@ test("a failed push renders no body at all, rather than one the remote cannot ba
       answers,
     ]);
     assert.equal(outcome.action, "failed");
-    assert.equal(exec.at(new RegExp(where)), -1, `${where} must not run after a failed push`);
+    assert.equal(exec.at(where), -1, `${where} must not run after a failed push`);
     assert.match(outcome.warnings[0], /could not push/);
     assert.match(
       outcome.warnings[0],
@@ -246,7 +249,7 @@ test("a failed push renders no body at all, rather than one the remote cannot ba
 test("a branch with nothing to push is still not a failure", () => {
   const { outcome, exec } = ensure([
     [/git rev-list --count/, ok("0\n")],
-    [/gh pr list/, ok("[]")],
+    [LIST_PRS, ok("[]")],
   ]);
   assert.equal(outcome.action, "skipped");
   assert.deepEqual(outcome.warnings, []);

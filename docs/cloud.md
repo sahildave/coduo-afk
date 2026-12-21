@@ -1,0 +1,57 @@
+# Running an epic in a Claude Code cloud session
+
+`node afk.mjs epic <n>` runs in an Anthropic-hosted cloud session with no special mode. The runner
+reads and writes GitHub through REST only, because the session's GitHub proxy refuses GraphQL.
+You merge the pull request on github.com.
+
+## Set up the environment once
+
+1. In the environment's **Setup script** box, paste the contents of
+   [`scripts/cloud-setup.sh`](../scripts/cloud-setup.sh). It installs `bubblewrap` and `socat`, which
+   the lanes' sandbox needs, and `lsof`, which the runner uses to check ports and stop leftover
+   processes.
+2. Add the environment variable `BASH_MAX_TIMEOUT_MS=43200000`. Without it a background command stops
+   after 2 hours at most.
+3. In the project's `.afk-setup/config.yaml`, set `maxParallel: 2`. The machine has 4 CPUs and about
+   15 GB of memory. If the epic's `afk:` block has no `max_parallel`, the runner may raise the number,
+   so set `max_parallel: 2` there too.
+
+## Start a run
+
+1. Have the runner and the project checked out in the session, with the project on its base branch.
+2. Ask Claude to run `node <path to coduo-afk>/afk.mjs epic <n>` from the project with the Bash tool,
+   with `run_in_background: true` and `timeout: 43200000`.
+3. Wait. The session wakes when the command ends. Do not poll: each wake re-reads the conversation
+   from cache.
+
+Never use `afk start` here. It detaches the run, and an idle session's machine pauses after about
+5 minutes and loses detached processes.
+
+## If something stops
+
+- **The runner hit a fatal error and restarted itself.** The new process is detached. Run `afk ps` to
+  find its pid, then hold the session open with `tail --pid=<pid> -f /dev/null` as a background
+  command with the same timeout.
+- **The machine was reclaimed.** It comes back as a fresh clone, without `.afk/state.json` or local
+  branches, so the finished tickets are lost and the epic starts again. If the epic's branch had
+  reached GitHub, `afk epic` refuses to start, because its push would be rejected. Do not fetch the
+  branch: without the state, the run would build the finished tickets again. To start over:
+  1. Delete the remote branch from your Mac. This discards its commits, and GitHub closes its pull
+     request. The cloud session's proxy refuses branch deletion.
+  2. Run the epic again.
+  3. Once the run has pushed, open a pull request for the branch by hand. The runner sees the closed
+     one and opens no other.
+
+## Finish
+
+Read the pull request and merge it on github.com. `afk merge` needs the run's `.afk/` folder, which
+is only on the cloud machine, and `afk land` refuses an epic's pull request.
+
+Accept a `gate: after` task in the same session with `afk epic <n> --accept=<id>`. A delegated gate
+cannot release itself here, because its checks read CI and the ticket through GraphQL. It stays
+waiting until you accept it.
+
+## Not proven yet
+
+- Runs longer than 25 minutes.
+- REST writes (opening the pull request, posting comments) through the proxy. Reads are confirmed.

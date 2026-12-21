@@ -64,7 +64,7 @@ const descendants = (processes, rootPid) => {
   return found;
 };
 
-const epicOf = (state) => {
+export const epicOf = (state) => {
   const epic = state?.dag?.epic ?? state?.epic ?? null;
   const id = epic && typeof epic === "object" ? epic.id : epic;
   return id == null ? null : String(id);

@@ -5,6 +5,7 @@ import { atomicWrite, details, lifecycleOf, renderProgress, renderTaskGraphSecti
 import { readVerifierReport, renderVerifierMarkdown } from "./verifier.mjs";
 import { modelSwitchLine } from "./model-check.mjs";
 import { renderMidRunDefects } from "./defects.mjs";
+import { ghFailure, restGet } from "./gh-rest.mjs";
 
 export const PR_OFF = "off";
 export const PR_ONCE = "once";
@@ -189,18 +190,13 @@ export const readRunState = (root) => {
   }
 };
 
+const prState = ({ state, merged_at }) => (merged_at ? "MERGED" : state.toUpperCase());
+
 export const findEpicPr = ({ repo, branch, exec = run, cwd }) => {
-  const result = exec(
-    `gh pr list --repo ${shellQuote(repo)} --head ${shellQuote(branch)} --state all --limit 1 --json number,state,isDraft`,
-    cwd ? { cwd } : {},
-  );
-  if (result.status !== 0) {
-    throw new Error(
-      `gh could not list pull requests for ${repo}: ${(result.stderr || result.stdout || "").trim()}`,
-    );
-  }
-  const rows = JSON.parse(result.stdout || "[]");
-  return rows.length > 0 ? rows[0] : null;
+  const [owner] = String(repo).split("/");
+  const newest = `state=all&head=${owner}:${encodeURIComponent(branch)}&per_page=1`;
+  const [pull] = restGet({ path: `repos/${repo}/pulls?${newest}`, what: `list pull requests for ${repo}`, exec, cwd });
+  return pull ? { number: pull.number, state: prState(pull), isDraft: pull.draft } : null;
 };
 
 const withBodyFile = (body, fn) => {
@@ -294,15 +290,15 @@ export const ensureDraftPr = ({
       }
       const edited = withBodyFile(body, (path) =>
         exec(
-          `gh pr edit ${existing.number} --repo ${shellQuote(repo)} --title ${shellQuote(title)} --body-file ${shellQuote(path)}`,
+          `gh api -X PATCH ${shellQuote(`repos/${repo}/pulls/${existing.number}`)} -f ${shellQuote(`title=${title}`)} -F ${shellQuote(`body=@${path}`)}`,
           { cwd: root },
         ),
       );
       if (edited.status !== 0) {
         warnings.push(
-          `could not refresh PR #${existing.number}: ${(edited.stderr || edited.stdout || "").trim()}. The run continues; the PR body is stale.`,
+          `could not refresh PR #${existing.number}: ${ghFailure(edited)}. The run continues; the PR body is stale.`,
         );
-        return done("failed", existing.number, { step: "edit", message: (edited.stderr || edited.stdout || "").trim() });
+        return done("failed", existing.number, { step: "edit", message: ghFailure(edited) });
       }
       return done("updated", existing.number);
     }
@@ -316,20 +312,17 @@ export const ensureDraftPr = ({
 
     const created = withBodyFile(body, (path) =>
       exec(
-        `gh pr create --repo ${shellQuote(repo)} --draft --base ${shellQuote(baseBranch)} --head ${shellQuote(branch)} --title ${shellQuote(title)} --body-file ${shellQuote(path)}`,
+        `gh api -X POST ${shellQuote(`repos/${repo}/pulls`)} -F draft=true -f ${shellQuote(`base=${baseBranch}`)} -f ${shellQuote(`head=${branch}`)} -f ${shellQuote(`title=${title}`)} -F ${shellQuote(`body=@${path}`)}`,
         { cwd: root },
       ),
     );
     if (created.status !== 0) {
       warnings.push(
-        `could not open the draft PR: ${(created.stderr || created.stdout || "").trim()}. If this is an auth problem, \`gh auth login\`. The run continues.`,
+        `could not open the draft PR: ${ghFailure(created)}. If this is an auth problem, \`gh auth login\`. The run continues.`,
       );
-      return done("failed", null, { step: "create", message: (created.stderr || created.stdout || "").trim() });
+      return done("failed", null, { step: "create", message: ghFailure(created) });
     }
-    const number = Number(
-      /\/pull\/(\d+)/.exec(created.stdout || "")?.[1] ?? NaN,
-    );
-    return done("created", Number.isInteger(number) ? number : null);
+    return done("created", JSON.parse(created.stdout).number);
   } catch (error) {
     warnings.push(
       `the epic's draft PR could not be reconciled: ${error.message}. If \`gh\` is unauthenticated or offline, \`gh auth login\`. The run continues; nothing reads the PR body.`,

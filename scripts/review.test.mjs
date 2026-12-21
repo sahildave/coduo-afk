@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { writeConfig } from "./test-helpers.mjs";
+import { ghIssueRoutes, writeConfig } from "./test-helpers.mjs";
 import {
   auditFindings,
   carriedFindings,
@@ -232,25 +232,20 @@ const EPIC_BODY = [
   "```",
 ].join("\n");
 
-const issueJson = (number, title, body, children = []) => JSON.stringify({
-  data: { repository: { issue: { number, title, state: "OPEN", body, subIssues: { totalCount: children.length, nodes: children } } } },
-});
-
 const cli = (reviewOutput) => {
   const dir = mkdtempSync(join(tmpdir(), "afk-review-cli-"));
   const repo = join(dir, "work");
   const bin = join(dir, "bin");
   spawnSync("mkdir", ["-p", bin, repo]);
-  writeFileSync(join(dir, "1230.json"), issueJson(1230, "Seats", EPIC_BODY, DAG.tasks.map((task) => ({ number: Number(task.id), title: task.title, state: "OPEN", body: task.body }))));
-  writeFileSync(join(dir, "1237.json"), issueJson(1237, "Seat cap", TICKET_1237));
+  const children = DAG.tasks.map((task) => ({ number: Number(task.id), title: task.title, body: task.body }));
   writeFileSync(
     join(bin, "gh"),
     [
       "#!/bin/sh",
       `printf '%s\\n' "$*" >> ${JSON.stringify(join(dir, "gh.log"))}`,
-      'case "$*" in',
-      `  *"number:1230"*) cat ${JSON.stringify(join(dir, "1230.json"))} ;;`,
-      `  *"number:1237"*) cat ${JSON.stringify(join(dir, "1237.json"))} ;;`,
+      'case "$1 $2" in',
+      ...ghIssueRoutes(dir, { number: 1230, title: "Seats", body: EPIC_BODY, children }),
+      ...ghIssueRoutes(dir, { number: 1237, title: "Seat cap", body: TICKET_1237 }),
       "esac",
       "exit 0",
     ].join("\n"),

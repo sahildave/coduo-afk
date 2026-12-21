@@ -58,6 +58,11 @@ lands. Open it when a run has finished and you are about to read its PR, or when
 you want to know why the closeout left something for you. It is authoritative
 for the close sequence; `runbook.md` covers a run that broke, not one that ended.
 
+**[`cloud.md`](cloud.md)** — running an epic inside a Claude Code cloud session:
+the environment's setup script and timeout, how to start the run so the machine
+stays awake, and what to do when the machine is reclaimed. Open it before the
+first cloud run.
+
 ## When something breaks
 
 **[`runbook.md`](runbook.md)** — recovery organised by what you see at 2am

@@ -402,9 +402,10 @@ test("UI tickets get the Keychain warning in `runPreflight`, and other tickets d
 
 test("a logged-out gh blocks with `gh auth login`; a logged-in one passes", () => {
   const args = { config: BASE, checkAuth: () => true };
-  const blockers = preflightBlockers({ ...args, ghAuthProbe: () => ({ status: 1, stderr: "You are not logged into any GitHub hosts." }) });
+  const blockers = preflightBlockers({ ...args, ghAuthProbe: () => ({ status: 1, stderr: "gh: Not Found (HTTP 404)" }) });
   assert.equal(blockers.length, 1);
-  assert.match(blockers[0], /^gh is not logged in: run `gh auth login`, then rerun\./);
+  assert.match(blockers[0], /HTTP 404/);
+  assert.match(blockers[0], /^gh cannot read this repo on GitHub: run `gh auth login`, then rerun\./);
   assert.deepEqual(preflightBlockers({ ...args, ghAuthProbe: () => ({ status: 0 }) }), []);
 });
 
