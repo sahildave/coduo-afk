@@ -549,7 +549,15 @@ test("a process on `::` at the dashboard's port does not get the printed link: t
   const logPath = join(dir, "dashboard.log");
   isolateEnv(t, dir);
   const squatter = createServer((_, res) => { res.writeHead(200); res.end("squatter"); });
-  await new Promise((done) => squatter.listen({ port: 0, host: "::", ipv6Only: DUAL_STACK_CLAIMS_IPV4 }, done));
+  const listenError = await new Promise((done) => {
+    squatter.once("error", done);
+    squatter.listen({ port: 0, host: "::", ipv6Only: DUAL_STACK_CLAIMS_IPV4 }, () => done(null));
+  });
+  if (listenError?.code === "EAFNOSUPPORT") {
+    t.skip("this machine has no IPv6, so no process can hold `::`");
+    return;
+  }
+  if (listenError) throw listenError;
   t.after(() => squatter.close());
   const port = squatter.address().port;
 
