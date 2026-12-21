@@ -34,9 +34,10 @@ Never use `afk start` here. It detaches the run, and an idle session's machine p
   command with the same timeout.
 - **The machine was reclaimed.** It comes back as a fresh clone, without `.afk/state.json` or local
   branches, so the finished tickets are lost and the epic starts again. If the epic's branch had
-  reached GitHub, `afk epic` refuses to start, because its push would be rejected. To start over:
-  1. Delete the remote branch from your Mac. The proxy refuses branch deletion, and GitHub closes the
-     branch's pull request.
+  reached GitHub, `afk epic` refuses to start, because its push would be rejected. Do not fetch the
+  branch: without the state, the run would build the finished tickets again. To start over:
+  1. Delete the remote branch from your Mac. This discards its commits, and GitHub closes its pull
+     request. The cloud session's proxy refuses branch deletion.
   2. Run the epic again.
   3. Once the run has pushed, open a pull request for the branch by hand. The runner sees the closed
      one and opens no other.

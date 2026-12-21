@@ -23,6 +23,7 @@ import {
 } from "./pr.mjs";
 import { parseVerifierOutput } from "./verifier.mjs";
 import { prMode, PR_OFF, PR_ONCE, PR_EACH } from "./pr.mjs";
+import { epicWorktree } from "./worktree.mjs";
 import { freePort } from "./free-port.mjs";
 
 const SPAWNED_CHILD_PORT = String(await freePort());
@@ -373,7 +374,7 @@ const fixture = () => {
   return { dir, repo, bin, log, git };
 };
 
-const afk = (fx, args) =>
+const afk = (fx, args, env = {}) =>
   spawnSync(
     process.execPath,
     [fileURLToPath(new URL("./epic.mjs", import.meta.url)), ...args],
@@ -385,6 +386,9 @@ const afk = (fx, args) =>
         ...process.env,
         PATH: `${fx.bin}:${process.env.PATH}`,
         PORT: SPAWNED_CHILD_PORT,
+        AFK_GATE_LOCK_DIR: join(fx.dir, "gate-lock"),
+        AFK_QUIET_HOST_LOAD: "off",
+        ...env,
       },
     },
   );
@@ -513,16 +517,100 @@ const assertNothingCreated = (fx) => {
   assert.ok(!ghCalls(fx).some((call) => /\/pulls/.test(call)), "no pull-request call");
 };
 
-test("`afk epic` refuses a branch that is on origin but not here, and names both ways out", () => {
+const EPIC_RUN = ["epic", "255", "--repo=owner/afk", "--runtime=direct"];
+const FETCH_EPIC_BRANCH = "git fetch origin 'feat/255-keymap:feat/255-keymap'";
+const epicWorktreeUnder = (epicRoot, repo, epicId) => {
+  const previous = process.env.AFK_EPIC_ROOT;
+  process.env.AFK_EPIC_ROOT = epicRoot;
+  try {
+    return epicWorktree(repo, epicId);
+  } finally {
+    if (previous === undefined) delete process.env.AFK_EPIC_ROOT;
+    else process.env.AFK_EPIC_ROOT = previous;
+  }
+};
+const saveRunState = (root, epicId) => {
+  mkdirSync(join(root, ".afk"), { recursive: true });
+  writeFileSync(join(root, ".afk", "state.json"), JSON.stringify({ epic: { id: epicId, title: "Keymap" }, tasks: {} }));
+};
+const runPrintedFetch = (fx, stderr) => {
+  const printed = stderr.match(/`(git fetch origin [^`]+)`/)?.[1];
+  assert.equal(printed, FETCH_EPIC_BRANCH, stderr);
+  const fetched = spawnSync("sh", ["-c", printed], { cwd: fx.repo, encoding: "utf8" });
+  assert.equal(fetched.status, 0, fetched.stderr);
+};
+
+test("`afk epic` with no saved state gives each case its own way out, and the printed fetch lets the rerun start", () => {
+  const fx = fixture();
+  const clone = join(fx.dir, "clone");
+  fx.git("push", "-q", "origin", "main");
+  const inClone = (...args) => assert.equal(spawnSync("git", args, { cwd: clone }).status, 0, args.join(" "));
+  assert.equal(spawnSync("git", ["clone", "-q", join(fx.dir, "remote.git"), clone]).status, 0);
+  inClone("checkout", "-q", "-b", "feat/255-keymap");
+  inClone("-c", "user.name=Other", "-c", "user.email=other@example.test", "commit", "-q", "--allow-empty", "-m", "prep");
+  inClone("push", "-q", "origin", "feat/255-keymap");
+
+  const refused = afk(fx, EPIC_RUN);
+  assert.equal(refused.status, 1, `${refused.stdout}\n${refused.stderr}`);
+  assert.match(refused.stderr, /`feat\/255-keymap` is on origin but not in this clone, and neither this checkout nor the epic's own worktree has saved run state for epic #255/);
+  assert.match(refused.stderr, /No run ever started: run `git fetch origin [^`]+`, then rerun\./);
+  assert.match(refused.stderr, /The run is in another clone or on another machine: continue it there\. Fetching the branch here would rebuild its finished tickets\./);
+  assert.match(refused.stderr, /The run's state is lost: .*`git push origin --delete 'feat\/255-keymap'`.*closes its pull request and discards its commits/);
+  assertNothingCreated(fx);
+
+  runPrintedFetch(fx, refused.stderr);
+  const rerun = afk(fx, EPIC_RUN);
+  assert.match(rerun.stdout, /AUTO: continuous scheduler started/, `${rerun.stdout}\n${rerun.stderr}`);
+  assert.equal(fx.git("log", "-1", "--format=%s", "feat/255-keymap").stdout.trim(), "prep", "the pushed commit is kept");
+  rmSync(fx.dir, { recursive: true, force: true });
+});
+
+test("`afk epic --accept` with the run's state here says only to fetch the branch, and the rerun gets past the check", () => {
   const fx = fixture();
   pushedFromElsewhere(fx);
-  const result = afk(fx, ["epic", "255", "--repo=owner/afk", "--runtime=direct"]);
-  assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`);
-  assert.match(result.stderr, /`feat\/255-keymap` is on origin but not on this machine, so this run's state is not here either/);
-  assert.match(result.stderr, /Continue it on the machine that has the state/);
-  assert.match(result.stderr, /git push origin --delete 'feat\/255-keymap'/);
-  assert.match(result.stderr, /That closes its pull request, and the new run opens no other: open one by hand once the run has pushed/);
-  assertNothingCreated(fx);
+  saveRunState(fx.repo, "255");
+  const accept = [...EPIC_RUN, "--accept=256"];
+  const refused = afk(fx, accept);
+  assert.equal(refused.status, 1, `${refused.stdout}\n${refused.stderr}`);
+  assert.match(refused.stderr, /not in this clone\. Its saved run state is here, so get the branch first: run `git fetch origin [^`]+`, then rerun\./);
+  assert.doesNotMatch(refused.stderr, /--delete|rebuild/);
+
+  runPrintedFetch(fx, refused.stderr);
+  const rerun = afk(fx, accept);
+  assert.doesNotMatch(rerun.stderr, /is on origin but not/);
+  assert.match(`${rerun.stdout}${rerun.stderr}`, /AUTO: /);
+  rmSync(fx.dir, { recursive: true, force: true });
+});
+
+test("`afk epic` finds the state of a run in the epic's own worktree, and ignores another epic's", () => {
+  const fx = fixture();
+  pushedFromElsewhere(fx);
+  const env = { AFK_EPIC_ROOT: join(fx.dir, "epics") };
+  saveRunState(fx.repo, "999");
+  assert.match(afk(fx, EPIC_RUN, env).stderr, /neither this checkout nor .* has saved run state for epic #255/);
+
+  const worktree = epicWorktreeUnder(env.AFK_EPIC_ROOT, fx.repo, "255");
+  assert.equal(fx.git("worktree", "add", "-q", "--detach", worktree).status, 0);
+  saveRunState(worktree, "255");
+  const refused = afk(fx, EPIC_RUN, env);
+  assert.match(refused.stderr, /Its saved run state is here, .*, then rerun with `--worktree`\./);
+  assert.doesNotMatch(refused.stderr, /--delete/);
+
+  runPrintedFetch(fx, refused.stderr);
+  const checkout = refused.stderr.match(/`(git -C [^`]+)`/)?.[1];
+  assert.equal(spawnSync("sh", ["-c", checkout], { cwd: fx.repo }).status, 0, checkout);
+  const rerun = afk(fx, [...EPIC_RUN, "--worktree"], env);
+  assert.match(rerun.stdout, /reusing the epic worktree/, rerun.stderr);
+  rmSync(fx.dir, { recursive: true, force: true });
+});
+
+test("`afk epic` with `pr: off` never asks origin about the branch", () => {
+  const fx = fixture();
+  writeConfig(fx.repo, { maxParallel: 1, defaultChecks: ["true"], pr: "off" });
+  fx.git("commit", "-qam", "pr off");
+  fx.git("remote", "set-url", "origin", join(fx.dir, "gone.git"));
+  const result = afk(fx, EPIC_RUN);
+  assert.match(result.stdout, /AUTO: continuous scheduler started/, `${result.stdout}\n${result.stderr}`);
   rmSync(fx.dir, { recursive: true, force: true });
 });
 

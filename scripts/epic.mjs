@@ -183,16 +183,23 @@ export const branchStatusOf = ({ root, branch, baseBranch = "main", exec = run }
 const ORIGIN_LOOKUP_TIMEOUT_MS = 30_000;
 const REF_NOT_FOUND = 2;
 
-export const branchElsewhere = ({ root, branch, exec = run }) => {
+export const branchElsewhere = ({ root, branch, epicId, savedStateRerun, exec = run }) => {
   if (branchStatusOf({ root, branch, exec }).exists) return null;
   if (exec("git remote get-url origin", { cwd: root }).status !== 0) return null;
   const asked = exec(`GIT_TERMINAL_PROMPT=0 git ls-remote --exit-code origin ${shellQuote(`refs/heads/${branch}`)}`, { cwd: root, timeout: ORIGIN_LOOKUP_TIMEOUT_MS });
   if (asked.status === REF_NOT_FOUND) return null;
   if (asked.status !== 0)
     return `cannot tell whether \`${branch}\` is already on origin: ${(asked.stderr || asked.error?.message || "").trim()}. Rerun when origin answers.`;
-  return `\`${branch}\` is on origin but not on this machine, so this run's state is not here either. Starting would rebuild its finished tickets.`
-    + ` Continue it on the machine that has the state, or, to start over, run \`git push origin --delete ${shellQuote(branch)}\` and rerun.`
-    + ` That closes its pull request, and the new run opens no other: open one by hand once the run has pushed.`;
+  const fetchBranch = `\`git fetch origin ${shellQuote(`${branch}:${branch}`)}\``;
+  const missing = `\`${branch}\` is on origin but not in this clone`;
+  if (savedStateRerun)
+    return `${missing}. Its saved run state is here, so get the branch first: run ${fetchBranch}, ${savedStateRerun}.`;
+  return [
+    `${missing}, and neither this checkout nor the epic's own worktree has saved run state for epic #${epicId}. Pick the case that fits:`,
+    `  - No run ever started: run ${fetchBranch}, then rerun.`,
+    "  - The run is in another clone or on another machine: continue it there. Fetching the branch here would rebuild its finished tickets.",
+    `  - The run's state is lost: to start over, run \`git push origin --delete ${shellQuote(branch)}\`, then rerun. That closes its pull request and discards its commits, and the new run opens no other: open one by hand once the run has pushed.`,
+  ].join("\n");
 };
 
 const quotePaths = (paths) => paths.map((path) => `\`${path}\``).join(", ");
@@ -834,7 +841,25 @@ const cliEpic = async ({
     }
   }
 
-  const elsewhere = branchElsewhere({ root, branch: report.branch });
+  const { prMode, PR_EACH, PR_OFF, ensureDraftPr, persistPrDelivery, readRunState, renderPrOutcome } = await import("./pr.mjs");
+  let pr;
+  try {
+    pr = prMode(config);
+  } catch (error) {
+    console.error(`EPIC: ${error.message} Nothing was created.`);
+    return 1;
+  }
+
+  const { epicOf } = await import("./ps.mjs");
+  const holdsThisRun = (checkout) => epicOf(readRunState(checkout)) === report.epic.id;
+  const ownWorktree = epicWorktree(root, report.epic.id);
+  const stateRoot = [runRoot, root, ownWorktree].find(holdsThisRun);
+  const savedStateRerun = stateRoot === undefined
+    ? null
+    : stateRoot === ownWorktree
+      ? `run \`git -C ${shellQuote(ownWorktree)} checkout ${shellQuote(report.branch)}\`, then rerun with \`--worktree\``
+      : useWorktree ? "then rerun without `--worktree`" : "then rerun";
+  const elsewhere = pr === PR_OFF ? null : branchElsewhere({ root, branch: report.branch, epicId: report.epic.id, savedStateRerun });
   if (elsewhere) {
     console.error(`EPIC: ${elsewhere} Nothing was created.`);
     return 1;
@@ -927,14 +952,6 @@ const cliEpic = async ({
     }
   }
 
-  const { prMode, PR_EACH, ensureDraftPr, persistPrDelivery, readRunState, renderPrOutcome } = await import("./pr.mjs");
-  let pr;
-  try {
-    pr = prMode(config ?? {});
-  } catch (error) {
-    console.error(`EPIC: ${error.message}`);
-    return 1;
-  }
   if (pr === PR_EACH) {
     const prOutcome = ensureDraftPr({
       root: runRoot,

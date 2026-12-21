@@ -852,12 +852,22 @@ point of the flag. What must be clean is the tree the integrator commits
 into, which is the epic's own worktree: absent on a first run, and worth
 checking on a restart into one left mid-edit.
 
-### `scripts/epic.mjs`: `const elsewhere = branchElsewhere({ root, branch: report.branch });`
+### `scripts/epic.mjs`: `const elsewhere = pr === PR_OFF ? null : branchElsewhere({ root, branch: report.branch, epicId: report.epic.id, savedStateRerun });`
 
-An epic branch that origin has and this clone lacks means the run's `.afk/state.json` is on
-another machine, or went with a reclaimed cloud VM. Starting would cut a new branch from the
-base, rebuild finished tickets and end in a rejected push. Asked before the plan review, so
+Starting on an epic branch that origin has and this clone lacks would cut a new branch from
+the base and end in a rejected push, so it is always refused. Asked before the plan review, so
 the refusal costs nothing.
+
+The missing branch says nothing about the run, so the message goes by the saved state, read
+from this checkout and from the epic's own worktree. State here (the PR merged on github.com
+and the local branch deleted): fetch the branch and rerun. State in the epic's worktree: check
+the branch out there too, or `createEpicWorktree` refuses the detached worktree. No state here: the runner cannot
+tell a run that never started from one that ran elsewhere or lost its state, so it names each
+case with its own way out. Fetching is wrong for the last two, because without the state the
+finished tickets are built again. Deleting the remote branch is offered only for lost state,
+because it discards the commits.
+
+With `pr: off` the runner never pushes the branch, so origin is not asked.
 
 A failed origin lookup fails CLOSED. The worse error is hours of paid lanes on a branch that
 cannot be pushed; a wrong refusal costs one rerun, and the same command has just read the epic

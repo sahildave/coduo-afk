@@ -7,7 +7,7 @@
 
 - **The GitHub preflight reads the repo instead of running `gh auth status` (2026-12-21).** It now also blocks when `gh` is signed in but cannot read this repo.
 
-- **`afk epic` refuses when the epic's branch is on origin but not on this machine (2026-12-21).** It used to cut a new branch from the base, rebuild finished tickets, and have its push rejected. Continue where the run's state is, or delete the remote branch to start over. It also refuses when origin cannot be asked. A repo with no `origin` starts as before.
+- **`afk epic` refuses when the epic's branch is on origin but not on this machine (2026-12-21).** It used to cut a new branch from the base, rebuild finished tickets, and have its push rejected. If the run's saved state is here, or no run ever started, fetch the branch with the printed command and rerun. If the state is elsewhere, continue there; if it is lost, delete the remote branch to start over. It also refuses when origin cannot be asked. A repo with no `origin`, or with `pr: off`, starts as before. An invalid `pr:` value is now refused before the branch is created.
 
 - **A run that gets a dead run's pid after a reboot recovers it (2026-12-21).** The old lock no longer reads as a live orchestrator, and interrupted lanes are reconciled whenever a saved state was loaded.
 
