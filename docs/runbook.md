@@ -306,6 +306,27 @@ green, `test:db` was red on `main` as well, and the epic launched five times.
 gate lock, and `--cos` runs from no particular checkout. Run `--baseline` in
 each epic's checkout before its launch.
 
+**The result is shared.** When the full list runs on a commit of the default branch, here or at an
+epic's start, the result goes on that commit as the status `afk/baseline/<platform>-<arch>`. An
+epic that starts from a commit whose newest such status is green, for the same command list and
+under 7 days old, skips its baseline:
+
+```
+AUTO: baseline check skipped — these 5 command(s) passed at 3f2a9c1e04b7 on 2026-12-21T09:12:03Z on a darwin-arm64 machine.
+```
+
+To see it: `gh api repos/<owner>/<repo>/commits/main/statuses`. To force a new run, run
+`afk preflight --baseline --base=origin/main`. If it goes red, the older green stops counting.
+
+**After a merge.** `afk land` and `afk merge` check the default branch and print one of two lines:
+
+- `main at <sha> has the files this epic's fix gate passed`: recorded green, nothing runs.
+- `checking main in the background (pid <pid>); log: <path>`: the full list runs on `origin/main`.
+  If it is red you get a desktop notification, and the log has the failing command. If several
+  merges queue up, one run tests the newest commit.
+
+A merge made on github.com starts no check. The next epic runs the baseline and records it.
+
 ---
 
 ## 4d. A task routed to Codex ran on Claude, or a Codex lane misbehaves in Herdr

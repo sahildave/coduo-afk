@@ -836,3 +836,48 @@ journeys called a local Supabase nobody started. It is a static read of the
 config, so `afk preflight` and the launch preflight `afk epic` runs both refuse
 before a branch exists. It fails closed: a gate that cannot pass costs a whole
 integration, and the fix is one line in the config.
+
+### `scripts/baseline-record.mjs`: `export const sharedGreenBaseline = ({ root, sha, commands, exec = run, now = Date.now(), say = () => {} }) => {`
+
+The green record used to live in one epic's `.afk/state.json`, so a new epic never saw it. The shared
+record is a commit status, because every machine that can run an epic can already read it through
+`gh api`. The lookup is by commit, not by files: in 74 recorded baselines only 2 had files already
+checked green, because a merge makes a commit nobody tested. Checking `main` after a merge is what
+makes the lookup hit.
+
+Fails toward running. A wrong run costs minutes; a wrong skip starts lanes on a broken base.
+
+### `scripts/baseline-record.mjs`: `export const BASELINE_GREEN_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;`
+
+The machine's tools move under an unchanged commit, and nothing records their versions.
+
+### `scripts/baseline-record.mjs`: `export const baselineState = ({ results, skipped = [] }) => {`
+
+Null writes nothing. A run with a skipped command did not run the list. A timeout or a killed check
+says nothing about the commit. A red command is proof even when another command timed out.
+
+### `scripts/baseline-record.mjs`: `const whyNotRecordable = ({ root, sha, exec }) => {`
+
+`merge.ci: none` in `scripts/merge-guards.mjs` depends on a PR head having zero checks, and a commit
+status is a check. So only commits on the default branch at origin get one, and not while that commit
+heads an open PR. An epic based on another branch still runs its baseline, and records nothing.
+
+### `scripts/auto.mjs`: `const greenWhileWaiting = lockWaitS ? findSharedGreen() : null;`
+
+An epic started right after a merge waits for the gate lock while the check of `main` holds it. It
+then uses that result instead of running the same list on the same commit again.
+
+### `scripts/auto.mjs`: `if (!greenRecord && baselineChecks.length) {`
+
+A shared green says nothing about this machine's Infisical session, so the check still runs then.
+
+### `scripts/preflight.mjs`: `const recordedSince = ({ root, sha, commands, since, exec }) => {`
+
+Checks from several quick merges queue on the gate lock, and each reads the branch's tip only once it
+holds the lock. The first to run tests the newest commit. The rest find a result newer than their own
+start and stop. A check asked for later runs again, so a person can always retest a commit.
+
+### `scripts/main-check.mjs`: `export const greenGateFor = ({ root, sha, commands, now = Date.now() }) => {`
+
+The latest full gate over these files decides, so a red after a green does not count as green. Lane and
+integration gates are left out: only the baseline and the closeout fix gate run the whole list alone.

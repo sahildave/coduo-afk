@@ -46,6 +46,8 @@ const readJsonl = (path) => {
   }
 };
 
+export const readGateEvents = (afkDir) => readJsonl(gateEventsPath(afkDir)) ?? [];
+
 const appendRow = (path, row) => {
   ensureDir(dirname(path));
   appendFileSync(path, `${JSON.stringify(row)}\n`);

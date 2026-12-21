@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { configPath, currentRepo, isMainModule, loadConfig, run, shellQuote } from "./lib.mjs";
 import { pickMergeMethod, renderGuardLine } from "./merge.mjs";
 import { mergeChecksGuard } from "./merge-checks.mjs";
+import { checkMainAfterMerge, startMainCheck } from "./main-check.mjs";
 import { landReviewGuard } from "./pr.mjs";
 
 const PASS_STATES = new Set(["SUCCESS", "SKIPPED", "NEUTRAL"]);
@@ -67,7 +68,7 @@ const ownerApproval = (pr, owner, { delegated = false } = {}) => {
   return check(name, "pass", `${loginOf(last.entry)} ${last.how}${last.entry.submittedAt ?? last.entry.createdAt ? ` at ${last.entry.submittedAt ?? last.entry.createdAt}` : ""}`);
 };
 
-export const cli = (args = process.argv.slice(2), { root = process.cwd(), gh = run } = {}) => {
+export const cli = (args = process.argv.slice(2), { root = process.cwd(), gh = run, startCheck = startMainCheck } = {}) => {
   const say = (line) => console.log(line);
   const flag = (name) => {
     const at = args.findIndex((arg) => arg === `--${name}` || arg.startsWith(`--${name}=`));
@@ -141,6 +142,9 @@ export const cli = (args = process.argv.slice(2), { root = process.cwd(), gh = r
     return 1;
   }
   say(`LAND: merged #${number} into ${pr.baseRefName} (${method}, head ${String(pr.headRefOid).slice(0, 12)}).`);
+  checkMainAfterMerge({
+    root, repo, branch: pr.baseRefName, config, exec: gh, start: startCheck, say: (line) => say(`LAND: ${line}`),
+  });
   if (delegated) {
     const note = [
       "<!-- afk:land-delegated -->",

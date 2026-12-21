@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { basename, resolve } from "node:path";
 import {
   DEFAULT_BASELINE_TIMEOUT_MS,
   runBaselineChecks,
@@ -11,12 +11,14 @@ import {
   runAuthProbe,
   withRuntime,
 } from "./auto.mjs";
-import { baselineCommands, configPath, currentRepo, isMainModule, loadConfig, parseArgv, root as cwdRoot, run } from "./lib.mjs";
+import { readBaselineRecord, recordBaseline } from "./baseline-record.mjs";
+import { baselineCommands, configPath, currentRepo, headSha, isMainModule, loadConfig, notify, parseArgv, root as cwdRoot, run, shellQuote } from "./lib.mjs";
 import { preflightBlockers, preflightWarnings } from "./scheduler.mjs";
 import { checkoutSettingsProbe, grantsProbe, permissionsProbe, renderCheckoutSettings, renderGrants, renderPermissions } from "./cos/permissions.mjs";
 import { openRun } from "./cos/store.mjs";
 import { quietHostLoad, waitForQuietHost, withGateLock } from "./gate-lock.mjs";
 import { infisicalBlocker } from "./infisical.mjs";
+import { mainCheckout } from "./runtime-herdr.mjs";
 import { createRoleCwd, removeRoleCwd } from "./worktree.mjs";
 
 
@@ -59,6 +61,17 @@ export const renderPreflight = ({ ok, blockers, warnings }) => [
 const TAIL_LINES = 20;
 const tailOf = (output) => String(output ?? "").split("\n").map((line) => line.trimEnd()).filter(Boolean).slice(-TAIL_LINES);
 
+const ORIGIN_PREFIX = "origin/";
+
+const recordedSince = ({ root, sha, commands, since, exec }) => {
+  try {
+    const record = readBaselineRecord({ root, sha, commands, exec });
+    return record && Date.parse(record.at) >= since ? record : null;
+  } catch {
+    return null;
+  }
+};
+
 export const runBaselinePreflight = async ({
   root,
   config,
@@ -71,7 +84,11 @@ export const runBaselinePreflight = async ({
   infisicalProbe = null,
   makeCwd = createRoleCwd,
   removeCwd = removeRoleCwd,
+  exec = run,
+  notifyRed = notify,
 }) => {
+  const requestedAt = Math.floor(Date.now() / 1000) * 1000;
+  const remoteBranch = base.startsWith(ORIGIN_PREFIX) ? base.slice(ORIGIN_PREFIX.length) : null;
   const commands = baselineCommands(config);
   const report = { ok: true, base, sha: null, commands, results: [], blocker: null };
   if (!commands.length) return report;
@@ -80,6 +97,13 @@ export const runBaselinePreflight = async ({
   const key = `preflight-baseline-${process.pid}`;
   return lock({ root, config, kind: "preflight baseline", say }, async () => {
     await quietHost({ threshold: quietHostLoad(config, env), kind: "preflight baseline", say });
+    if (remoteBranch) {
+      const fetched = run(`git fetch -q origin ${shellQuote(remoteBranch)}`, { cwd: root });
+      if (fetched.status !== 0) return { ...report, ok: false, blocker: `could not fetch \`${base}\`: ${fetched.stderr.trim()}` };
+      const tip = run(`git rev-parse ${shellQuote(base)}`, { cwd: root }).stdout.trim();
+      const record = recordedSince({ root, sha: tip, commands, since: requestedAt, exec });
+      if (record) return { ...report, ok: record.state === "success", sha: tip.slice(0, 12), recorded: record };
+    }
     let makeError = null;
     try {
       const cwd = makeCwd({ root, key, ref: base, setup: config?.worktreeSetup ?? null, onError: (message) => { makeError = message; } });
@@ -87,8 +111,8 @@ export const runBaselinePreflight = async ({
         const why = makeError ? `\n${tailOf(makeError).map((line) => `    ${line}`).join("\n")}` : "";
         return { ...report, ok: false, blocker: `could not create a worktree of \`${base}\` to run the baseline in.${why}` };
       }
-      const sha = run("git rev-parse --short=12 HEAD", { cwd });
-      report.sha = sha.status === 0 ? sha.stdout.trim() : null;
+      const sha = headSha(cwd);
+      report.sha = sha?.slice(0, 12) ?? null;
       for (const command of commands) {
         const outcome = await runChecks({
           commands: [command],
@@ -107,6 +131,11 @@ export const runBaselinePreflight = async ({
         });
       }
       report.ok = report.results.every((entry) => entry.ok);
+      recordBaseline({ root, sha, commands, results: report.results, exec, say: (line) => say(`PREFLIGHT: ${line}`) });
+      if (remoteBranch && !report.ok) {
+        const failed = report.results.filter((entry) => !entry.ok).map((entry) => entry.command);
+        notifyRed({ title: "AFK runner", subtitle: `${basename(mainCheckout(root))}: ${remoteBranch} is red`, message: `${report.sha}: ${failed.join(", ")}`, level: "error" });
+      }
       return report;
     } finally {
       removeCwd({ root, key });
@@ -114,10 +143,11 @@ export const runBaselinePreflight = async ({
   });
 };
 
-export const renderBaselinePreflight = ({ ok, base, sha, commands, results, blocker }) => {
+export const renderBaselinePreflight = ({ ok, base, sha, commands, results, blocker, recorded }) => {
   if (blocker) return `PREFLIGHT: baseline: ${blocker}`;
   if (!commands.length) return "PREFLIGHT: baseline: no baselineChecks (or defaultChecks) configured; nothing to run.";
   const at = `\`${base}\`${sha ? ` @ ${sha}` : ""}`;
+  if (recorded) return `PREFLIGHT: baseline ${ok ? "ok" : "red"} — another check of ${at} finished at ${recorded.at} while this one waited.`;
   const lines = results.flatMap((entry) => (entry.ok
     ? [`PREFLIGHT: baseline pass: \`${entry.command}\``]
     : [

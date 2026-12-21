@@ -54,4 +54,4 @@ waiting until you accept it.
 ## Not proven yet
 
 - Runs longer than 25 minutes.
-- REST writes (opening the pull request, posting comments) through the proxy. Reads are confirmed.
+- REST writes (opening the pull request, posting comments, recording a baseline status) through the proxy. Reads are confirmed.
