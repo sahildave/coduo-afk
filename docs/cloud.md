@@ -51,7 +51,12 @@ Accept a `gate: after` task in the same session with `afk epic <n> --accept=<id>
 cannot release itself here, because its checks read CI and the ticket through GraphQL. It stays
 waiting until you accept it.
 
+## Proven on epic #120
+
+- A run of about 3 hours, 12:16 to 15:18 UTC on 2026-12-21, with no machine restart.
+- REST reads and writes through the proxy: pushing the branch, opening the draft pull request, and
+  commenting on the pull request and the epic.
+
 ## Not proven yet
 
-- Runs longer than 25 minutes.
-- REST writes (opening the pull request, posting comments, recording a baseline status) through the proxy. Reads are confirmed.
+- Recording a baseline status through the proxy.
