@@ -25,6 +25,7 @@ import {
 } from "./forecast.mjs";
 import { childLints, epicLints, sectionNamed } from "./criteria-lints.mjs";
 import { mergeDelegations } from "./merge-guards.mjs";
+import { restGet, restList } from "./gh-rest.mjs";
 
 export class EpicBridgeError extends Error {
   constructor(errors) {
@@ -155,35 +156,16 @@ export const describeShapeChange = (before, after) => {
   return lines;
 };
 
-const GRAPHQL = (owner, name, number) =>
-  `{repository(owner:"${owner}",name:"${name}"){issue(number:${number}){number title state body subIssues(first:50){totalCount nodes{number title state body}}}}}`;
+const epicIssue = ({ number, title, state, body }) => ({ number, title, state: state.toUpperCase(), body: body ?? "" });
 
 export const fetchEpic = ({ repo, number, exec = run }) => {
   const [owner, name] = String(repo).split("/");
   if (!owner || !name) throw new Error(`--repo must be <owner>/<name>, got "${repo}"`);
-  const result = exec(
-    `gh api graphql -f query=${shellQuote(GRAPHQL(owner, name, number))}`,
-  );
-  if (result.status !== 0) {
-    throw new Error(
-      `gh could not read ${repo}#${number}: ${(result.stderr || result.stdout || "").trim()}`,
-    );
-  }
-  let payload;
-  try {
-    payload = JSON.parse(result.stdout);
-  } catch {
-    throw new Error(`gh returned something that is not JSON for ${repo}#${number}`);
-  }
-  const issue = payload?.data?.repository?.issue;
-  if (!issue) throw new Error(`no issue ${repo}#${number}`);
-  return {
-    number: issue.number,
-    title: issue.title,
-    state: issue.state,
-    body: issue.body ?? "",
-    children: issue.subIssues?.nodes ?? [],
-  };
+  const path = `repos/${owner}/${name}/issues/${number}`;
+  const issue = restGet({ path, what: `read ${repo}#${number}`, exec });
+  if (issue.pull_request) throw new Error(`no issue ${repo}#${number}: it is a pull request`);
+  const children = restList({ path: `${path}/sub_issues`, what: `read ${repo}#${number}'s sub-issues`, exec });
+  return { ...epicIssue(issue), children: children.map(epicIssue) };
 };
 
 export const branchStatusOf = ({ root, branch, baseBranch = "main", exec = run }) => {
@@ -196,6 +178,20 @@ export const branchStatusOf = ({ root, branch, baseBranch = "main", exec = run }
     { cwd: root },
   );
   return { exists: true, divergent: merged.status !== 0, sha };
+};
+
+const ORIGIN_LOOKUP_TIMEOUT_MS = 30_000;
+const REF_NOT_FOUND = 2;
+
+export const branchElsewhere = ({ root, branch, exec = run }) => {
+  if (branchStatusOf({ root, branch, exec }).exists) return null;
+  if (exec("git remote get-url origin", { cwd: root }).status !== 0) return null;
+  const asked = exec(`GIT_TERMINAL_PROMPT=0 git ls-remote --exit-code origin ${shellQuote(`refs/heads/${branch}`)}`, { cwd: root, timeout: ORIGIN_LOOKUP_TIMEOUT_MS });
+  if (asked.status === REF_NOT_FOUND) return null;
+  if (asked.status !== 0)
+    return `cannot tell whether \`${branch}\` is already on origin: ${(asked.stderr || asked.error?.message || "").trim()}. Rerun when origin answers.`;
+  return `\`${branch}\` is on origin but not on this machine, so this run's state is not here either. Starting would rebuild its finished tickets.`
+    + ` Continue it on the machine that has the state, or, to start over, run \`git push origin --delete ${shellQuote(branch)}\` and rerun.`;
 };
 
 const quotePaths = (paths) => paths.map((path) => `\`${path}\``).join(", ");
@@ -835,6 +831,12 @@ const cliEpic = async ({
         console.error(line);
       return 1;
     }
+  }
+
+  const elsewhere = branchElsewhere({ root, branch: report.branch });
+  if (elsewhere) {
+    console.error(`EPIC: ${elsewhere} Nothing was created.`);
+    return 1;
   }
 
   for (const found of sharedBuildPaths(root)) {

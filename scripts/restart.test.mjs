@@ -8,7 +8,7 @@ import test from "node:test";
 
 import { freePort } from "./free-port.mjs";
 import { normalizeFatal, restartDecision, restartLines } from "./restart.mjs";
-import { readConfig, writeConfig } from "./test-helpers.mjs";
+import { GH_NO_PULLS_ROUTE, ghIssueRoutes, ghRepoRoute, readConfig, writeConfig } from "./test-helpers.mjs";
 
 const epicScript = fileURLToPath(new URL("./epic.mjs", import.meta.url));
 const statusScript = fileURLToPath(new URL("./status.mjs", import.meta.url));
@@ -16,12 +16,10 @@ const autoUrl = new URL("./auto.mjs", import.meta.url).href;
 
 const EPIC = 300;
 const BODY = ["```yaml", "afk:", "  version: 1", "  branch: feat/300-restart", "  tasks:", "    301:", "      depends_on: []", "```"].join("\n");
-const PAYLOAD = JSON.stringify({
-  data: { repository: { issue: {
-    number: EPIC, title: "Restart", state: "OPEN", body: BODY,
-    subIssues: { totalCount: 1, nodes: [{ number: 301, title: "Lane", state: "OPEN", body: "## Acceptance criteria\n\n- a file exists.\n" }] },
-  } } },
-});
+const EPIC_ISSUE = {
+  number: EPIC, title: "Restart", body: BODY,
+  children: [{ number: 301, title: "Lane", body: "## Acceptance criteria\n\n- a file exists.\n" }],
+};
 
 const FAKE_CLAUDE = `#!/usr/bin/env node
 const fs = require('node:fs');
@@ -56,13 +54,12 @@ const fixture = (t, config) => {
   const bin = join(dir, "bin");
   mkdirSync(bin);
   mkdirSync(repo);
-  writeFileSync(join(dir, "epic.json"), PAYLOAD);
   writeFileSync(join(bin, "gh"), [
     "#!/bin/sh",
     'case "$1 $2" in',
-    `  "api graphql") cat ${JSON.stringify(join(dir, "epic.json"))} ;;`,
-    '  "repo view") echo "owner/restart" ;;',
-    '  "pr list") echo "[]" ;;',
+    ...ghIssueRoutes(dir, EPIC_ISSUE),
+    ghRepoRoute("owner/restart"),
+    GH_NO_PULLS_ROUTE,
     "esac",
     "exit 0",
   ].join("\n"), { mode: 0o755 });

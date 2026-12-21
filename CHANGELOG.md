@@ -2,6 +2,15 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **`afk epic` talks to GitHub through REST only, so it runs in a Claude Code cloud session (2026-12-21).**
+  The cloud session's proxy refuses GraphQL, which `gh pr`, `gh issue` and `gh repo view` all use. The epic, its sub-issues, the draft PR and every closeout comment now go through `gh api` REST calls on every machine; no config change. All sub-issues are read, where the old query stopped at 50. `afk merge` and `afk land` still use GraphQL. Setup is in `docs/cloud.md`, with `scripts/cloud-setup.sh` for the environment.
+
+- **The GitHub preflight reads the repo instead of running `gh auth status` (2026-12-21).** It now also blocks when `gh` is signed in but cannot read this repo.
+
+- **`afk epic` refuses when the epic's branch is on origin but not on this machine (2026-12-21).** It used to cut a new branch from the base, rebuild finished tickets, and have its push rejected. Continue where the run's state is, or delete the remote branch to start over. It also refuses when origin cannot be asked. A repo with no `origin` starts as before.
+
+- **A run that gets a dead run's pid after a reboot recovers it (2026-12-21).** The old lock no longer reads as a live orchestrator, and interrupted lanes are reconciled whenever a saved state was loaded.
+
 - **`karpathy-guidelines` left the implementer and fixer skill baseline (2026-12-21).** `coduo-implement` now carries it for the implementer, and the fixer drops it. `afk stack detect` no longer proposes it; a repo that already lists it in `.afk-setup/config.yaml` keeps it until that line is edited.
 
 - **An epic stopped on a `gate: before` task tells `onEpicEnded` it waits on a person (2026-12-19).**

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -329,9 +329,7 @@ test("an unwritable measure root is logged, and the close and the launch return 
 
 test("an unwritable gate-event file is logged and the gate's own outcome is returned", async (t) => {
   const { root, afk } = fixture(t);
-  mkdirSync(join(afk, "runs"), { recursive: true });
-  chmodSync(join(afk, "runs"), 0o500);
-  t.after(() => { try { chmodSync(join(afk, "runs"), 0o700); } catch {} });
+  mkdirSync(join(afk, "runs", "gate-events.jsonl"), { recursive: true });
   const said = [];
   const outcome = await recordGate({ root, kind: "baseline", say: (line) => said.push(line) }, async () => ({ ok: true, marker: 1 }));
   assert.deepEqual(outcome, { ok: true, marker: 1 });

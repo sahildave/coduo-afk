@@ -78,6 +78,8 @@ says **how** your stack is verified, and `.afk/state.json` says what is happenin
 
 Every `afk` command runs **from the project you are working on**, not from this repo.
 
+To run an epic in a Claude Code cloud session instead of on your machine, see [`docs/cloud.md`](docs/cloud.md).
+
 ## Set up a project
 
 Four things, once per repo. [docs/first-hour.md](docs/first-hour.md) is the long version.

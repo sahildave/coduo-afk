@@ -20,7 +20,7 @@ export const runnerRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 export const RUNNER_VERSION = "2.0.0";
 
 export const currentRepo = (root) => {
-  const result = run("gh repo view --json nameWithOwner -q .nameWithOwner", { cwd: root });
+  const result = run("gh api 'repos/{owner}/{repo}' --jq .full_name", { cwd: root });
   if (result.status !== 0) return null;
   return result.stdout.trim() || null;
 };

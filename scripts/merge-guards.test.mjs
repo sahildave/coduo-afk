@@ -20,7 +20,7 @@ import { loadConfig } from "./lib.mjs";
 import { parseDelegateFlags } from "./epic.mjs";
 import { runAuto } from "./auto.mjs";
 import { freePort } from "./free-port.mjs";
-import { readConfig, writeConfig } from "./test-helpers.mjs";
+import { readConfig, restPull, writeConfig } from "./test-helpers.mjs";
 
 process.env.AFK_WORKTREE_ROOT ??= mkdtempSync(join(tmpdir(), "afk-guards-worktrees-"));
 process.env.AFK_EPIC_ROOT ??= join(process.env.AFK_WORKTREE_ROOT, "epics");
@@ -136,7 +136,7 @@ const fakeGh = (script = []) => {
   gh.calls = calls;
   return gh;
 };
-const prList = [/^gh pr list/, { stdout: JSON.stringify([{ number: 42, state: "OPEN", isDraft: true }]) }];
+const prList = [/^gh api 'repos\/[^']+\/pulls\?/, { stdout: JSON.stringify([restPull({ number: 42 })]) }];
 const checks = (rows, extra = {}) => [/^gh pr checks/, { stdout: JSON.stringify(rows), ...extra }];
 
 const ctxFor = (fx, extra = {}) => ({

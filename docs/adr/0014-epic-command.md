@@ -366,8 +366,12 @@ the epic" beats "graph shape changed".
 
 ### `scripts/epic.mjs`: `export const fetchEpic = ({ repo, number, exec = run }) => {`
 
-Fetch the epic and its sub-issues in one `gh` call. Read-only by construction:
-a GraphQL query, never a mutation.
+Fetch the epic and every page of its sub-issues, over REST. Read-only: only `gh api` GETs.
+A Claude Code cloud session's GitHub proxy answers 403 to GraphQL, which `gh issue view`
+uses too, so the run path has REST calls only, on every machine. Callers still get upper-case
+states and a string body. A sub-issue page that cannot be read throws: a short list would
+read as "the epic does not own this ticket". REST answers an issue read with a pull request
+of the same number, so that is refused by name.
 
 ### `scripts/epic.mjs`: `export const branchStatusOf = ({ root, branch, baseBranch = "main", exec = run }) => {`
 
@@ -847,6 +851,17 @@ operator's business and not this command's — that separation is the whole
 point of the flag. What must be clean is the tree the integrator commits
 into, which is the epic's own worktree: absent on a first run, and worth
 checking on a restart into one left mid-edit.
+
+### `scripts/epic.mjs`: `const elsewhere = branchElsewhere({ root, branch: report.branch });`
+
+An epic branch that origin has and this clone lacks means the run's `.afk/state.json` is on
+another machine, or went with a reclaimed cloud VM. Starting would cut a new branch from the
+base, rebuild finished tickets and end in a rejected push. Asked before the plan review, so
+the refusal costs nothing.
+
+A failed origin lookup fails CLOSED. The worse error is hours of paid lanes on a branch that
+cannot be pushed; a wrong refusal costs one rerun, and the same command has just read the epic
+from GitHub. A repo with no `origin` has nowhere for the branch to be, so it starts.
 
 ### `scripts/epic.mjs`: `for (const found of sharedBuildPaths(root)) {`
 

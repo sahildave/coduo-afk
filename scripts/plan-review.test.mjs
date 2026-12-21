@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { writeConfig } from "./test-helpers.mjs";
+import { GH_NO_PULLS_ROUTE, ghIssueRoutes, writeConfig } from "./test-helpers.mjs";
 import {
   ABORT_KINDS,
   PlanReviewFormatError,
@@ -501,31 +501,21 @@ const EPIC_YAML = [
   "      depends_on: [204]",
 ];
 const SCHEMA_BODY = "Create the Price table.\n\n## Acceptance criteria\n\n- The Price table exists\n";
-const epicJson = ({ yaml = [], schemaBody = SCHEMA_BODY } = {}) => JSON.stringify({
-  data: {
-    repository: {
-      issue: {
-        number: 203,
-        title: "Stripe subscriptions",
-        state: "OPEN",
-        body: [
-          "## Acceptance criteria",
-          "- Checkout resolves prices by lookup_key.",
-          "",
-          ...EPIC_YAML,
-          ...yaml,
-          "```",
-        ].join("\n"),
-        subIssues: {
-          totalCount: 2,
-          nodes: [
-            { number: 204, title: "Schema", state: "OPEN", body: schemaBody },
-            { number: 205, title: "Lookup", state: "OPEN", body: "Resolve Price by lookup_key.\n\n## Acceptance criteria\n\n- A price resolves by lookup_key\n" },
-          ],
-        },
-      },
-    },
-  },
+const epicIssue = ({ yaml = [], schemaBody = SCHEMA_BODY } = {}) => ({
+  number: 203,
+  title: "Stripe subscriptions",
+  body: [
+    "## Acceptance criteria",
+    "- Checkout resolves prices by lookup_key.",
+    "",
+    ...EPIC_YAML,
+    ...yaml,
+    "```",
+  ].join("\n"),
+  children: [
+    { number: 204, title: "Schema", body: schemaBody },
+    { number: 205, title: "Lookup", body: "Resolve Price by lookup_key.\n\n## Acceptance criteria\n\n- A price resolves by lookup_key\n" },
+  ],
 });
 
 const fixture = (reviewOutput, epic = {}) => {
@@ -533,16 +523,15 @@ const fixture = (reviewOutput, epic = {}) => {
   const repo = join(dir, "work");
   const bin = join(dir, "bin");
   spawnSync("mkdir", ["-p", bin, repo]);
-  writeFileSync(join(dir, "epic.json"), epicJson(epic));
   writeFileSync(
     join(bin, "gh"),
     [
       "#!/bin/sh",
       `printf '%s\\n' "$*" >> ${JSON.stringify(join(dir, "gh.log"))}`,
       'case "$1 $2" in',
-      `  "api graphql") cat ${JSON.stringify(join(dir, "epic.json"))} ;;`,
-      '  "pr list") echo "[]" ;;',
-      '  "pr create") echo "https://github.com/x/y/pull/1" ;;',
+      ...ghIssueRoutes(dir, epicIssue(epic)),
+      GH_NO_PULLS_ROUTE,
+      `  "api -X") echo '{"number":1}' ;;`,
       "esac",
       "exit 0",
     ].join("\n"),
@@ -618,7 +607,7 @@ test("an epic whose plan review finds a contradiction creates nothing", () => {
   const calls = existsSync(join(fx.dir, "gh.log"))
     ? readFileSync(join(fx.dir, "gh.log"), "utf8").trim().split("\n")
     : [];
-  assert.ok(!calls.some((call) => /^pr /.test(call)), "no draft pull request was opened");
+  assert.ok(!calls.some((call) => /\/pulls/.test(call)), "no draft pull request was opened");
   rmSync(fx.dir, { recursive: true, force: true });
 });
 

@@ -5,6 +5,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
+import { skipAsRoot } from "./test-helpers.mjs";
 import { artefactDirsFor, renderSweepLine, sweepRunArtefacts } from "./sweep.mjs";
 
 const gitIn = (cwd, ...args) =>
@@ -101,7 +102,7 @@ test("the sweep commit is pathspec-limited: work someone else staged is neither 
   assert.equal(gitIn(root, "status", "--porcelain").trim(), "A  src/other.js");
 });
 
-test("a commit that fails after `git rm` puts the artefacts back, staged deletions included", (t) => {
+test("a commit that fails after `git rm` puts the artefacts back, staged deletions included", { skip: skipAsRoot("root writes to a read-only .git/objects, so the commit does not fail") }, (t) => {
   const root = seedRepo(t);
   const head = gitIn(root, "rev-parse", "HEAD").trim();
   const objects = join(root, ".git", "objects");

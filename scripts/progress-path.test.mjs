@@ -7,6 +7,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 import { PROGRESS_DIR, PROGRESS_FILE, progressPath, writeProgress } from "./lib.mjs";
+import { skipAsRoot } from "./test-helpers.mjs";
 import { archiveWaveEvidence } from "./wave.mjs";
 
 const epicDag = (id) => ({
@@ -100,7 +101,7 @@ test("the wave's evidence archive takes the per-epic directory too", (t) => {
   assert.deepEqual(readdirSync(join(target, "docs", "progress")), ["673.md"]);
 });
 
-test("a failed archive leaves the previous one where it was", (t) => {
+test("a failed archive leaves the previous one where it was", { skip: skipAsRoot("root reads a directory with mode 000, so the copy does not fail") }, (t) => {
   const dir = temporary(t, "afk-wave-evidence-fail-");
   const worktree = join(dir, "worktree");
   const target = join(dir, "archive");

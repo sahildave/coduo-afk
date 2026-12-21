@@ -9,7 +9,7 @@ import { runCloseoutGate } from "./fixer.mjs";
 import { renderCloseoutGateLine } from "./wave-driver.mjs";
 import { applyPrDelivery, persistPrDelivery } from "./pr.mjs";
 import { freePort } from "./free-port.mjs";
-import { readConfig, writeConfig } from "./test-helpers.mjs";
+import { GH_NO_PULLS_ROUTE, ghRepoRoute, readConfig, writeConfig } from "./test-helpers.mjs";
 import * as supervisor from "./supervisor.mjs";
 import * as scheduler from "./scheduler.mjs";
 import * as status from "./status.mjs";
@@ -35,8 +35,8 @@ const fakeGh = (() => {
   writeFileSync(join(bin, "gh"), [
     "#!/bin/sh",
     'case "$1 $2" in',
-    '  "repo view") echo owner/repo ;;',
-    '  "pr list") echo "[]" ;;',
+    ghRepoRoute("owner/repo"),
+    GH_NO_PULLS_ROUTE,
     "esac",
     "exit 0",
     "",

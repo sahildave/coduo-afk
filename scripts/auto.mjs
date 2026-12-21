@@ -117,6 +117,7 @@ import { roleAgent, roleFor } from "./roles.mjs";
 import { LEDGER_RELATIVE, readLedger, renderLedgerForPrompt } from "./ledger.mjs";
 import { startDashboard } from "./dashboard-process.mjs";
 import { forgetNoDashboard, recordNoDashboard, recordStartedRoot } from "./hub/runs.mjs";
+import { editIssueComment, postIssueComment, readPrComments } from "./gh-rest.mjs";
 import { stopProcessesUnder, teardownRecordedLanes } from "./teardown.mjs";
 import { pidAlive as processAlive } from "./dashboard-data.mjs";
 
@@ -750,7 +751,7 @@ export const hostProbes = ({ root, herdrStatus = null, portHolders = lsofPortHol
   infisicalProbe: () => run("infisical user get token --silent", { cwd: root, timeout: 15_000, stdio: ["ignore", "pipe", "pipe"] }),
   macAutomationProbe: () => macAutomationSession({ root }),
   ghAuthProbe: GITHUB_ORIGIN.test(run("git remote get-url origin", { cwd: root }).stdout ?? "")
-    ? () => run("gh auth status", { cwd: root, timeout: 15_000, stdio: ["ignore", "pipe", "pipe"] })
+    ? () => run("gh api 'repos/{owner}/{repo}' --jq .full_name", { cwd: root, timeout: 15_000, stdio: ["ignore", "pipe", "pipe"] })
     : null,
 });
 
@@ -999,7 +1000,7 @@ export const runAuto = async ({
   }
   if (existsSync(lockPath)) {
     const lockedPid = Number(readFileSync(lockPath, "utf8").trim());
-    if (pidAlive(lockedPid)) {
+    if (lockedPid !== process.pid && pidAlive(lockedPid)) {
       refuse(`AUTO: orchestrator already running (pid ${lockedPid}).`);
       return 1;
     }
@@ -1032,8 +1033,9 @@ export const runAuto = async ({
     }
   }
 
-  let state = loadState() ?? initialState();
-  if (state.orchestratorPid !== process.pid) {
+  const loaded = loadState();
+  let state = loaded ?? initialState();
+  if (loaded) {
     const previousIntegrator = state.activeIntegrator
       ? { ...state.activeIntegrator }
       : null;
@@ -2580,8 +2582,8 @@ export const runAuto = async ({
     ?? (({ epicId, path, editUrl = null }) => {
       const commentId = editUrl?.match(/#issuecomment-(\d+)$/)?.[1];
       return commentId
-        ? run(`gh api -X PATCH ${shellQuote(`repos/{owner}/{repo}/issues/comments/${commentId}`)} -F ${shellQuote(`body=@${path}`)} --jq .html_url`, { cwd: root })
-        : run(`gh issue comment ${shellQuote(epicId)} --body-file ${shellQuote(path)}`, { cwd: root });
+        ? editIssueComment({ commentId, path, cwd: root })
+        : postIssueComment({ number: epicId, path, cwd: root });
     });
 
   const reopenIfWorkResumed = () => {
@@ -2840,10 +2842,7 @@ export const runAuto = async ({
         say(`AUTO: no pull request for this branch, so the ${what} was not posted; it is at ${path}.`);
         return false;
       }
-      const posted = run(
-        `gh pr comment ${shellQuote(String(pr.number))} --repo ${shellQuote(repo)} --body-file ${shellQuote(path)}`,
-        { cwd: root },
-      );
+      const posted = postIssueComment({ repo, number: pr.number, path, cwd: root });
       if (posted.status === 0) {
         say(`AUTO: ${what} posted as a comment on PR #${pr.number}.`);
         return true;
@@ -2863,12 +2862,13 @@ export const runAuto = async ({
       const repo = currentRepo(root);
       const found = branch && repo ? findEpicPr({ repo, branch, cwd: root }) : null;
       if (!found) return false;
-      const view = run(`gh pr view ${shellQuote(String(found.number))} --repo ${shellQuote(repo)} --json number,headRefOid,comments`, { cwd: root });
-      if (view.status !== 0) {
-        say(`AUTO: could not read PR #${found.number} for its review marker (${(view.stderr ?? "").trim().slice(0, 200)}); afk merge will refuse it until /coduo-land-pr ${found.number} reviews it.`);
+      let pr;
+      try {
+        pr = readPrComments({ repo, number: found.number, cwd: root });
+      } catch (error) {
+        say(`AUTO: ${error.message.slice(0, 200)}, so it got no review marker; afk merge will refuse it until /coduo-land-pr ${found.number} reviews it.`);
         return false;
       }
-      const pr = JSON.parse(view.stdout);
       const decided = closeoutReviewMarker({ root, complete, verifier: close.verifier, pr });
       if (decided.already) return true;
       if (decided.skip) {
@@ -2957,7 +2957,7 @@ export const runAuto = async ({
       delete close.closeout.issueCommentError;
       say(`AUTO: closeout posted to epic #${epicId}.`);
     } else {
-      close.closeout.issueCommentError = (posted?.stderr ?? "gh issue comment failed").trim().slice(0, 400);
+      close.closeout.issueCommentError = (posted?.stderr ?? "posting the comment failed").trim().slice(0, 400);
       say(`AUTO: could not comment on epic #${epicId} (${close.closeout.issueCommentError}); the closeout is at ${close.closeout.path}.`);
     }
     saveState(state);
@@ -3000,7 +3000,7 @@ export const runAuto = async ({
       if (!editUrl) delete close.minorsComment.editUrl;
       say(`AUTO: never-queued minor findings ${editUrl ? "updated on" : "posted to"} epic #${epicId} as a checklist.`);
     } else {
-      const error = (posted?.stderr ?? "gh issue comment failed").trim().slice(0, 400);
+      const error = (posted?.stderr ?? "posting the comment failed").trim().slice(0, 400);
       close.minorsComment = { ...owed, error };
       say(`AUTO: could not post the minor findings to epic #${epicId} (${error}); they are at ${owed.path} and are retried on the next run.`);
     }

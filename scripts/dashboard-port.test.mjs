@@ -15,7 +15,7 @@ import {
   resolveDashboardPort,
   startDashboard,
 } from "./dashboard-process.mjs";
-import { isolateEnv, writeConfig } from "./test-helpers.mjs";
+import { GH_NO_PULLS_ROUTE, ghIssueRoutes, ghRepoRoute, isolateEnv, writeConfig } from "./test-helpers.mjs";
 import { freePort } from "./free-port.mjs";
 
 const SPAWNED_CHILD_PORT = String(await freePort());
@@ -108,47 +108,28 @@ const EPIC_BODY = [
   "```",
 ].join("\n");
 
-const GH_PAYLOAD = JSON.stringify({
-  data: {
-    repository: {
-      issue: {
-        number: EPIC_NUMBER,
-        title: "Preflight",
-        state: "OPEN",
-        body: EPIC_BODY,
-        subIssues: {
-          totalCount: 1,
-          nodes: [
-            {
-              number: 401,
-              title: "Only task",
-              state: "OPEN",
-              body: "## Acceptance criteria\n\n- `file-401.txt` exists.\n",
-            },
-          ],
-        },
-      },
-    },
-  },
-});
+const EPIC = {
+  number: EPIC_NUMBER,
+  title: "Preflight",
+  body: EPIC_BODY,
+  children: [{ number: 401, title: "Only task", body: "## Acceptance criteria\n\n- `file-401.txt` exists.\n" }],
+};
 
 const fixture = () => {
   const dir = mkdtempSync(join(tmpdir(), "afk-preflight-"));
   const repo = join(dir, "work");
   const bin = join(dir, "bin");
   const claudeLog = join(dir, "claude.log");
-  const payload = join(dir, "epic.json");
   mkdirSync(bin, { recursive: true });
   mkdirSync(repo, { recursive: true });
-  writeFileSync(payload, GH_PAYLOAD);
   writeFileSync(
     join(bin, "gh"),
     [
       "#!/bin/sh",
       'case "$1 $2" in',
-      `  "api graphql") cat ${JSON.stringify(payload)} ;;`,
-      '  "repo view") echo "owner/preflight" ;;',
-      '  "pr list") echo "[]" ;;',
+      ...ghIssueRoutes(dir, EPIC),
+      ghRepoRoute("owner/preflight"),
+      GH_NO_PULLS_ROUTE,
       "esac",
       "exit 0",
     ].join("\n"),
@@ -560,13 +541,15 @@ test("a non-dashboard on 127.0.0.1 at the derived port is a taken port: the dash
   assert.match(readFileSync(logPath, "utf8"), new RegExp(`port ${squatted} is already in use`));
 });
 
+const DUAL_STACK_CLAIMS_IPV4 = process.platform === "linux";
+
 test("a process on `::` at the dashboard's port does not get the printed link: the URL names 127.0.0.1", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "afk-dash-v6-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const logPath = join(dir, "dashboard.log");
   isolateEnv(t, dir);
   const squatter = createServer((_, res) => { res.writeHead(200); res.end("squatter"); });
-  await new Promise((done) => squatter.listen(0, "::", done));
+  await new Promise((done) => squatter.listen({ port: 0, host: "::", ipv6Only: DUAL_STACK_CLAIMS_IPV4 }, done));
   t.after(() => squatter.close());
   const port = squatter.address().port;
 
