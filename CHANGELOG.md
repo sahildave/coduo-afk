@@ -2,6 +2,8 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **Usage reports price Opus 5.6, Sonnet 5.6 and Fable 5.2 (2026-12-22).** Opus 5.6 used to be priced as Opus 5, a quarter too high. The default models have not changed.
+
 - **An epic skips its baseline when its starting commit already passed, and `main` is checked after a merge (2026-12-21).**
   A full baseline on a default-branch commit is now recorded there as the commit status `afk/baseline/<platform>-<arch>`, so every checkout and machine of that type sees it. An epic skips its baseline when the newest status is green, for the same command list and under 7 days old; anything else, a GitHub error included, runs it. The preflight probes and the Infisical check still run. After `afk land` or `afk merge` merges into the default branch, that branch is checked in the background, or recorded green at once when the epic's own gate already passed the same files. A red check sends a desktop notification. Repos that list commit statuses will see the new one on default-branch commits, never on a PR head. `afk preflight --baseline --base=origin/<branch>` reads `.afk-setup/config.yaml` from the fetched commit, not from the checkout. No config change.
 
