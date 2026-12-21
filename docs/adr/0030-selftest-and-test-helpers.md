@@ -1238,3 +1238,23 @@ What the herdr lane teardown used to do: remove the whole .claude/ directory, ta
 ### `scripts/test-helpers.mjs`: `process.on("SIGTERM", () => { lock.release(); process.exit(0); });`
 
 SIGTERM is a clean release; SIGKILL is a crash that leaves the file.
+
+### `scripts/epic-e2e.test.mjs`: `const branch = input.match(/Task branch: ([^\\n]+)/)?.[1];`
+
+A merger is the only agent handed a branch to merge.
+
+### `scripts/herdr-handshake.test.mjs`: `let trusted = [];`
+
+What claude would read on launch: the folders trusted at this moment.
+
+### `scripts/herdr-orphan-reap.test.mjs`: `if (argv[2] === 'wSTALE:p1') { process.stderr.write('{"error":{"code":"pane_not_found"}}'); process.exit(1); }`
+
+The liveness probe on the dead orphan pane must fail; every other rename (label updates, the reused-pane clear) succeeds.
+
+### `scripts/integration-merge.test.mjs`: `if (!addDirs.includes(gitDir)) {`
+
+What the sandbox does when the metadata directory was not granted.
+
+### `scripts/worker.test.mjs`: `fs.appendFileSync(process.env.AFK_FAKE_BROKER_PATH, process.env.AFK_FAKE_BROKER_LINES);`
+
+What the permission broker does while the agent runs: append its rulings to broker.jsonl in the attempt's run directory.

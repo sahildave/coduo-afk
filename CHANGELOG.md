@@ -2,6 +2,8 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **`karpathy-guidelines` left the implementer and fixer skill baseline (2026-12-21).** `coduo-implement` now carries it for the implementer, and the fixer drops it. `afk stack detect` no longer proposes it; a repo that already lists it in `.afk-setup/config.yaml` keeps it until that line is edited.
+
 - **An epic stopped on a `gate: before` task tells `onEpicEnded` it waits on a person (2026-12-19).**
   The run logged the ready gate and called `onGateReached`, then called `onEpicEnded` with a reason of "task(s) <id> have not run yet", so the supervisor answered `halted` and woke a human with "No reason was recorded". The epic-ended `tally` now has `gated`, the ready human-gated ids, and its `reason` reads `waiting on human gate(s) <ids>` when the run stopped on them without a halt. A halt or a failed task reaches `onEpicEnded` unchanged. No config change.
 

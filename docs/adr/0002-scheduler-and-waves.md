@@ -1518,7 +1518,7 @@ something else:
                    checks the wave against; without it review compares tasks
                    to tasks, which is the failure that section exists to stop.
 
-Fail direction (AGENTS.md, "Fail direction"): every guard here fails
+Fail direction (AGENTS.md): every guard here fails
 *closed**. This runs before a branch exists, which is the cheap moment to
 stop bad work, and the cost of a wrong refusal is one edit to a markdown file.
 

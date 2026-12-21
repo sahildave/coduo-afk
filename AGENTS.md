@@ -39,7 +39,7 @@ a bare "failure mode N" means this list.
 6. In-repo worktrees poison the project's own checks
 7. Tasks failing back to back march the whole plan into the same wall
 8. The main-only guard refuses feature-branch checkouts, silently
-9. A builder that exhausts its context loses its reasoning, not its diff (not built yet)
+9. A builder that exhausts its context loses its reasoning, not its diff (not built yet, #115)
 
 Every guard says at the guard which error is worse and fails the safer way. A transport
 failure fails open (a missing verifier report file falls back to harvested prose); a
@@ -59,10 +59,11 @@ branch exists). A guard that cannot say which way it fails is not finished.
   synchronous `spawnSync` helper hoists one port to a module constant. The suite runs files
   concurrently, so computed ports collide.
 - `scripts/live-checks.mjs` (opt-in, `AFK_LIVE=1`) checks that Claude Code honours the
-  permission payload; re-run it after changing a role's `permissions`. What keeps `verifier`
-  and `supervisor` off the repository is that neither runs there (`roleCwd` in
-  `scripts/worktree.mjs`, `docs/permissions.md`), so never fix a red live check by widening
-  the sandbox.
+  permission payload; re-run it after changing a role's `permissions`.
+  `sandbox.filesystem.allowWrite` only ever widens, so it cannot deny a role its own working
+  directory. What keeps `verifier` and `supervisor` off the repository is that neither runs
+  there (`roleCwd` in `scripts/worktree.mjs`, `docs/permissions.md`), so never fix a red live
+  check by widening the sandbox.
 - A lane's verification lives as a git note on the task commit
   (`refs/notes/afk-verification/<id>`, `readLaneVerification`), never as a file on the branch.
   `auto.mjs` reads it on restart. A commit added on top has no note, so the lane is rebuilt or
