@@ -14,13 +14,13 @@
 # Applies to every project, whatever it is built with.
 _baseline:
   implementer:
-    always: [coduo-implement, karpathy-guidelines]
+    always: [coduo-implement]
   integrator:
     offer: [resolving-merge-conflicts]
   verifier:
     offer: [diagnosing-bugs]
   fixer:
-    always: [karpathy-guidelines, coduo-no-comments]
+    always: [coduo-no-comments]
     offer: [diagnosing-bugs]
   reflector:
     # No skills. `/reflect` and `/debrief` write to the operator's own memory and

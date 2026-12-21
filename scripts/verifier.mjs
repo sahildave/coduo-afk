@@ -68,11 +68,11 @@ export const VERIFIER_JSON_SCHEMA = `{
 // "seams" is the Reach axis's lane-vs-lane list. The runner hands you the files
 // two or more tasks both wrote; you open each merged file and say what it does
 // now. \`read: false\` means you did not open it, and the runner treats that as a
-// must-fix — the file went through no review at all, which is #642.
+// must-fix — the file went through no review at all.
 // "unwired" is a symbol this epic added that has no non-test caller: a control
 // wired to nothing. Every entry is a must-fix. [] when you found none, and say
 // in \`summary\` that you looked — a search that finds nothing is an answer.
-// "skipped" is every gate you could NOT run in this sandbox — an unwritable
+// "skipped" is every gate you could not run in this sandbox — an unwritable
 // tree so lint or the tests never started, a tool that returned 403. gh is not
 // a gate: the issue text is in your prompt.
 // Name it even when you judged the criterion met from other evidence; a "met"

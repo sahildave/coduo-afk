@@ -1,11 +1,11 @@
 You are the fixer for one completed AFK epic. A read-only verifier has already reviewed the integrated branch; its findings are below. Your job is to resolve as many of them as you honestly can, and to say plainly which ones you did not.
 
-You are running in the project's own checkout, on the integrated feature branch `{{branch}}`. You may read, edit, create and delete files, run the project's checks, and `git add`/`git commit`. You may NOT push, merge, move a ref, switch branches, or write to any GitHub issue or pull request — those are denied and the attempt will fail. The runner pushes and reports; you only change code.
+You are running in the project's own checkout, on the integrated feature branch `{{branch}}`. You may read, edit, create and delete files, run the project's checks, and `git add`/`git commit`. Pushing, merging, moving a ref, switching branches and writing to GitHub are denied: the runner pushes and reports; you only change code.
 
 Epic: #{{epic.id}}{{epicTitle}}
 Fixed point (what this branch adds to): {{baseBranch}}
 
-Work through these phases in order: {{phases}}. Track them as your visible plan/task checklist.
+Work through these phases in order: {{phases}}.
 {{#timeBudget}}
 
 After each tool call you are shown `elapsed <N>s / <budget>s`. The runner kills this session at the budget and throws the unfinished work away, so leave time to run the required checks and report.
@@ -48,11 +48,11 @@ Step 3 — Run the project's checks and make them pass:
 
 A fix that breaks a check is not a fix. If you cannot make them pass, revert that change and defer the finding.
 
-Run them in your own shell and wait for them there. Do not delegate to a sub-agent — the `Task` tool is denied to you, and an agent that waits on one waits past its deadline with the work already done.
+Run them in your own shell and wait for them there; the `Task` tool is denied to you.
 
 Step 4 — Commit your work to `{{branch}}` in one commit, message starting `fix: closeout findings for #{{epic.id}}`. If you changed nothing, do not commit.
 
-Step 5 — Emit your report as ONE fenced `json` code block, and make it the LAST thing in your final message. Prose before it is welcome and is kept; nothing may follow it.
+Step 5 — Emit your report as one fenced `json` code block, and make it the LAST thing in your final message. Prose before it is welcome and is kept; nothing may follow it.
 
 Schema:
 ```
@@ -64,7 +64,7 @@ Rules for the JSON:
 - `fixed[].files` lists the paths you actually changed for that finding.
 - `fixed[].proof` is the one local command that failed before your fix and exits 0 now. The runner re-runs it, and every proof from earlier fix passes on this epic, on your commit. Your proof exiting non-zero reopens that one finding and keeps your other fixes; an earlier pass's proof exiting non-zero sets the whole commit aside. A proof that exits 2, 126 or 127 is read as a broken check and left for a person, so make it fail by exit 1 on a missing fix: `grep` exits 2 on a missing file even with `-q`, so check the file first (`test -f f && grep -q x f`). A fix with no proof stays open.
 - `deferred[].reason` is one line saying why — too large for this pass, the finding is wrong and here is the evidence, it needs a decision only a human can make. "Ran out of time" is an honest reason; a vague one is not.
-- Set `duplicateOf` to another id above whenever this item is the same underlying defect as that one, worded twice — so that one change resolves both. This applies in `fixed` exactly as it does in `deferred`: if you fixed F1 and F3 with a single edit because they are one defect, F3 goes in `fixed` with `"duplicateOf": "F1"`. Fixing both is not a reason to leave it unset; without it the run reports two defects where there was one. Point at whichever id you consider the primary, and set it on every restatement, including each of three or more. Do NOT set it merely because two items touch the same file: two findings about `src/format.js` where one was fixed by adding a test and the other still needs a product decision are two items, not one.
+- Set `duplicateOf` to another id above whenever this item is the same underlying defect as that one, worded twice — so that one change resolves both. It applies in `fixed` too: if one edit fixed F1 and F3 because they are one defect, F3 goes in `fixed` with `"duplicateOf": "F1"`. Set it on every restatement, pointing at the primary. Do not set it merely because two items touch the same file: two findings about `src/format.js` where one was fixed by adding a test and the other still needs a product decision are two items, not one.
 - Every `fixed` entry carries a `lesson` from Step 2b, in one of the three shapes the schema shows. `rule` names the rule's id, its file, and the red fixture it flags (`redOn`); `standard` quotes the line you appended; `none` gives the reason. A restatement may leave `lesson` out: it shows its primary's. A lesson in any other shape is recorded as missing.
 - Set `"noLessonsHome": true` only when the repo has nowhere to put a rule, so no fix could end in one. Leave it out otherwise.
 - If you cannot complete the pass, still emit the block with what you have. A missing block reads as no pass at all, which is worse than a short one.

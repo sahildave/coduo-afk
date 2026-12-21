@@ -76,11 +76,6 @@ const UNGATED_BODY = [
 ].join("\n");
 
 const FAKE_CLAUDE = `#!/usr/bin/env node
-// Which agent am I? Decided by the CWD and the prompt's merge instruction, never
-// by fuzzy text matching. An earlier draft sniffed for the word "contradiction"
-// to spot the plan-reviewer, and the LEDGER's own prompt block contains that
-// word — so lane 302 emitted a review instead of doing its work and was marked
-// "produced no source change". Deterministic discriminators only.
 const fs = require('node:fs');
 const cp = require('node:child_process');
 const path = require('node:path');
@@ -91,10 +86,6 @@ process.stdin.on('end', () => {
     process.stdout.write(JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: text || 'done' }], usage: { input_tokens: 1, output_tokens: 1 } } }) + '\\n');
     process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', result: 'done' }) + '\\n');
   };
-  // A builder is the only agent whose cwd is a task worktree — since worktrees
-  // gained a private parent, \`<issue number>/<repo name>\`. The \`.git\` test is
-  // what keeps the reflector out: its workspace is \`.afk/reflect/<epic>/workspace\`,
-  // so its parent is bare digits too, and it is not a checkout.
   const segments = process.cwd().split(path.sep);
   segments.pop();
   const id = segments.pop();
@@ -104,7 +95,6 @@ process.stdin.on('end', () => {
     emit();
     return;
   }
-  // A merger is the only agent handed a branch to merge.
   const branch = input.match(/Task branch: ([^\\n]+)/)?.[1];
   if (branch) {
     const merged = cp.spawnSync('git', ['merge', '--no-ff', '--no-edit', branch.trim()], { encoding: 'utf8' });
@@ -112,22 +102,13 @@ process.stdin.on('end', () => {
     emit();
     return;
   }
-  // The reflector is the only agent whose prompt names the file it must write,
-  // and the only one whose output is a document rather than a JSON block.
   const reflection = input.match(/as \\\`(epic-[^\\\`]+\\.md)\\\`/)?.[1];
   if (reflection) {
-    // Proves the staging: the runner copied these in, and the cwd is the only
-    // place this agent can read from.
     const staged = fs.readdirSync('.').sort().join(',');
     fs.writeFileSync(reflection, '# Reflection — written by the fake\\n\\nRead: ' + staged + '\\n');
     emit('wrote ' + reflection);
     return;
   }
-  // Everything else reads and reports: plan-reviewer, verifier, supervisor. All
-  // three want a fenced JSON object and all three treat an empty one as clean.
-  // The report goes in the assistant message AND in \`result\`: scripts/agent-stats.mjs
-  // prefers the result field, so emitting the JSON only in the message left the
-  // reader seeing the literal string "done" and refusing the review.
   const fence = String.fromCharCode(96, 96, 96);
   const report = fence + 'json\\n' + JSON.stringify({ findings: [], mustFix: [], problems: [], criteria: [], summary: 'clean' }) + '\\n' + fence;
   process.stdout.write(JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: report }], usage: { input_tokens: 1, output_tokens: 1 } } }) + '\\n');

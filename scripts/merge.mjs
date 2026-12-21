@@ -182,7 +182,7 @@ export const mergeVerb = async ({
   const state = readJson(join(root, ".afk", "state.json"));
   const stateEpic = normalizeId(state?.dag?.epic?.id ?? state?.dag?.epic ?? state?.epic?.id ?? null);
   if (!state?.dag || stateEpic !== epic) {
-    log(`MERGE: ${root} holds no run state for epic ${epic}${state?.dag ? ` (its run is epic ${stateEpic})` : ""}. Pass --root=<the epic's run root>: the checkout, or ~/.afk-claude/epics/<slug>-${epic}/<repo> for a --worktree run.`);
+    log(`MERGE: ${root} holds no run state for epic ${epic}${state?.dag ? ` (its run is epic ${stateEpic})` : ""}. Pass --root=<the epic's run root>: the checkout, or ~/code/worktrees/<repo>/epic/${epic}/<repo> for a --worktree run.`);
     return 1;
   }
   const branch = state.branch ?? state.dag.branch ?? null;

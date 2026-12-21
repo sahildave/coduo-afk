@@ -1,13 +1,5 @@
 1	scripts/epic-close.test.mjs
-19	scripts/epic-e2e.test.mjs
 1	scripts/fixer.mjs
-10	scripts/herdr-handshake.test.mjs
-2	scripts/herdr-orphan-reap.test.mjs
-26	scripts/hub/artifact.mjs
 28	scripts/hub/page.js
-1	scripts/integration-merge.test.mjs
 3	scripts/plan-review.mjs
-2	scripts/selftest.mjs
-1	scripts/test-helpers.mjs
 13	scripts/verifier.mjs
-7	scripts/worker.test.mjs

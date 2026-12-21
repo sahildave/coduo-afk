@@ -2195,8 +2195,6 @@ process.stdin.on('end', () => {
     if (merged.status !== 0) { process.stderr.write(merged.stderr); process.exit(merged.status || 1); }
   } else {
     fs.writeFileSync('source.txt', 'built\\n');
-    // What the herdr lane teardown used to do: remove the whole .claude/
-    // directory, taking the project's tracked settings.json with it.
     fs.rmSync('.claude', { recursive: true, force: true });
     fs.mkdirSync('runs/204', { recursive: true });
     fs.writeFileSync('runs/204/report.md', '# Report\\n\\nBuilt source.txt.\\n');

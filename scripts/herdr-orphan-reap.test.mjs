@@ -75,8 +75,6 @@ if (pair === 'workspace close') {
   if (argv[2] === 'wSTALE') fs.writeFileSync(reaped, '1');
   out({ result: { type: 'ok' } });
 } else if (pair === 'pane rename') {
-  // The liveness probe on the dead orphan pane must fail; every other rename
-  // (label updates, the reused-pane clear) succeeds.
   if (argv[2] === 'wSTALE:p1') { process.stderr.write('{"error":{"code":"pane_not_found"}}'); process.exit(1); }
   out({ result: { type: 'ok' } });
 } else if (pair === 'agent prompt') {

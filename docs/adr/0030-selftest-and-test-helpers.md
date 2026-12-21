@@ -1190,3 +1190,71 @@ the usual root is really removed rather than reported removed.
 
 > `stop` belongs in every test's `finally`: a holder left alive holds the
 > test (and the suite) open, so a red would read as a hang.
+
+### `scripts/epic-e2e.test.mjs`: `const fs = require('node:fs');`
+
+Which agent am I? Decided by the CWD and the prompt's merge instruction, never by fuzzy text matching. An earlier draft sniffed for the word "contradiction" to spot the plan-reviewer, and the LEDGER's own prompt block contains that word — so lane 302 emitted a review instead of doing its work and was marked "produced no source change". Deterministic discriminators only.
+
+### `scripts/epic-e2e.test.mjs`: `const segments = process.cwd().split(path.sep);`
+
+A builder is the only agent whose cwd is a task worktree — since worktrees gained a private parent, \`<issue number>/<repo name>\`. The \`.git\` test is what keeps the reflector out: its workspace is \`.afk/reflect/<epic>/workspace\`, so its parent is bare digits too, and it is not a checkout.
+
+### `scripts/epic-e2e.test.mjs`: `const reflection = input.match(/as \\\`(epic-[^\\\`]+\\.md)\\\`/)?.[1];`
+
+The reflector is the only agent whose prompt names the file it must write, and the only one whose output is a document rather than a JSON block.
+
+### `scripts/epic-e2e.test.mjs`: `const staged = fs.readdirSync('.').sort().join(',');`
+
+Proves the staging: the runner copied these in, and the cwd is the only place this agent can read from.
+
+### `scripts/epic-e2e.test.mjs`: `const fence = String.fromCharCode(96, 96, 96);`
+
+Everything else reads and reports: plan-reviewer, verifier, supervisor. All three want a fenced JSON object and all three treat an empty one as clean. The report goes in the assistant message AND in \`result\`: scripts/agent-stats.mjs prefers the result field, so emitting the JSON only in the message left the reader seeing the literal string "done" and refusing the review.
+
+### `scripts/herdr-handshake.test.mjs`: `const busy = ${JSON.stringify(busyPanes)};`
+
+The lane's report lands only when it is actually prompted — that is the whole point of the handshake, so the fake models it rather than writing it at start.
+
+### `scripts/herdr-handshake.test.mjs`: `const next = (kind) => {`
+
+Every open hands back a pane herdr has never handed back before, so a test can tell "started in a fresh pane" from "retried into the same one".
+
+### `scripts/herdr-handshake.test.mjs`: `if (prompts === ${JSON.stringify(reportOnPrompt)}) for (const at of [${JSON.stringify(join(worktree, ".afk-report.json"))}, ${JSON.stringify(join(dir, ".afk-report.json"))}])`
+
+The report lands in whichever cwd the role runs in: the worktree for a lane, the project root for the integrator.
+
+### `scripts/herdr-handshake.test.mjs`: `const slow = ${JSON.stringify(slowOpenMs)};`
+
+A lane that will not answer: the fake blocks here so a test can prove the rebuild does not wait on it. The pid goes on disk so the test can reap this process once it has its answer, rather than the suite waiting out the sleep.
+
+### `scripts/worker.test.mjs`: `const codex = argv.includes('--sandbox');`
+
+Codex takes its workspace from --cd and nothing else; Claude takes it from the shell it was spawned in. So the fake refuses a Codex invocation that names no directory, and that refusal is what gives --cd teeth.
+
+### `scripts/worker.test.mjs`: `fs.rmSync(path.resolve(dir, '.claude'), { recursive: true, force: true });`
+
+What the herdr lane teardown used to do: remove the whole .claude/ directory, taking the project's own tracked settings.json with it.
+
+### `scripts/test-helpers.mjs`: `process.on("SIGTERM", () => { lock.release(); process.exit(0); });`
+
+SIGTERM is a clean release; SIGKILL is a crash that leaves the file.
+
+### `scripts/epic-e2e.test.mjs`: `const branch = input.match(/Task branch: ([^\\n]+)/)?.[1];`
+
+A merger is the only agent handed a branch to merge.
+
+### `scripts/herdr-handshake.test.mjs`: `let trusted = [];`
+
+What claude would read on launch: the folders trusted at this moment.
+
+### `scripts/herdr-orphan-reap.test.mjs`: `if (argv[2] === 'wSTALE:p1') { process.stderr.write('{"error":{"code":"pane_not_found"}}'); process.exit(1); }`
+
+The liveness probe on the dead orphan pane must fail; every other rename (label updates, the reused-pane clear) succeeds.
+
+### `scripts/integration-merge.test.mjs`: `if (!addDirs.includes(gitDir)) {`
+
+What the sandbox does when the metadata directory was not granted.
+
+### `scripts/worker.test.mjs`: `fs.appendFileSync(process.env.AFK_FAKE_BROKER_PATH, process.env.AFK_FAKE_BROKER_LINES);`
+
+What the permission broker does while the agent runs: append its rulings to broker.jsonl in the attempt's run directory.

@@ -64,7 +64,7 @@ says **how** your stack is verified, and `.afk/state.json` says what is happenin
    `afk-codex.mjs` is the same runner on Codex; link it the same way if you want it.
 
 2. Install the skills. The planning steps use them, and so do the agents inside a run: builders
-   follow `coduo-implement` and `karpathy-guidelines`, and the closeout review runs `code-review`.
+   follow `coduo-implement`, and the closeout review runs `code-review`.
 
    ```bash
    claude plugin marketplace add sahildave/coduo-skills

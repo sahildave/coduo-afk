@@ -850,7 +850,7 @@ test("end to end against a fake claude: the read-only profile reaches the proces
     .stdout.trim().split("\n").filter((name) => name.startsWith("207-"));
   assert.equal(supervisorRuns.length, 1, "one judged event, one directory");
   const prompt = readFileSync(resolve(repo, ".afk", "supervisor", supervisorRuns[0], "prompt.md"), "utf8");
-  assert.match(prompt, /scratch directory, NOT the project/);
+  assert.match(prompt, /scratch directory, not the project/i);
   assert.ok(prompt.includes(repo), "the prompt names the project root it must read by absolute path");
 
   assert.deepEqual(spawnSync("ls", ["-A", repo], { encoding: "utf8" }).stdout.trim().split("\n"), [".afk"]);

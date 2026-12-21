@@ -472,8 +472,7 @@ const agentLabel = (key, attempt) =>
 
 const pointerPrompt = (promptPath, phases) =>
   `Read the file ${promptPath} and execute its instructions in the current directory.\n\n`
-  + `Work through these phases in order: ${phases.join(' → ')}. `
-  + `Track them as the prompt file directs, and keep that updated as you complete each phase.\n`
+  + `Work through these phases in order: ${phases.join(' → ')}.\n`
   + `At the START of each phase, run: node ${runnerDir}/scripts/report.mjs --status working --phase <name> --step <n> --total ${phases.length}\n`
   + `When completely finished, run: node ${runnerDir}/scripts/report.mjs --status done `
   + `(or --status failed --reason "why" if you cannot complete the task). Then stop.`;
