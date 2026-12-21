@@ -13,6 +13,7 @@ import { pruneLanes, removeEpicWorktree } from "./finish.mjs";
 import { mainCheckout } from "./runtime-herdr.mjs";
 import { ownedEpicParent } from "./worktree.mjs";
 import { buildMergeRow, measurePath } from "./measure.mjs";
+import { checkMainAfterMerge, startMainCheck } from "./main-check.mjs";
 
 export const POLL_MS = 5 * 60 * 1000;
 export const PROBE_TIMEOUT_MS = 5 * 60 * 1000;
@@ -168,6 +169,7 @@ export const mergeVerb = async ({
   now = Date.now,
   probeTimeoutMs = PROBE_TIMEOUT_MS,
   acceptanceRoot,
+  startCheck = startMainCheck,
 }) => {
   if (env.RUNNER_TASK_ID) {
     log(`MERGE: refusing inside task ${env.RUNNER_TASK_ID}'s agent environment. An epic's PR is merged from outside the run, not by one of its lanes.`);
@@ -426,6 +428,9 @@ export const mergeVerb = async ({
       ({ method, methodEvidence, mergeSha, mergedAt } = ghMerge({ pr }));
     }
     log(`MERGE: merged PR #${pr.number} as ${short(mergeSha)} (${method}).`);
+    checkMainAfterMerge({
+      root, repo: slug, branch: pr.baseRefName || "main", mergeSha, config, exec, start: startCheck, say: (line) => log(`MERGE: ${line}`),
+    });
 
     const probe = runProbe();
     const delegatedGates = Object.entries(state.delegations ?? {}).map(([id, entry]) => ({ id, condition: entry.condition }));

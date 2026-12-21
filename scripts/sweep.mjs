@@ -1,6 +1,9 @@
-import { run, shellQuote } from "./lib.mjs";
+import { isStatusFlushPath, run, shellQuote } from "./lib.mjs";
 
 export const ARTEFACT_PREFIXES = [".afk-runs/", ".agents/evidence/"];
+
+export const isBaselineInertPath = (file) =>
+  isStatusFlushPath(file) || ARTEFACT_PREFIXES.some((prefix) => file.startsWith(prefix));
 
 export const artefactDirsFor = (ids) =>
   ids.flatMap((id) => ARTEFACT_PREFIXES.map((prefix) => `${prefix}${id}/`));

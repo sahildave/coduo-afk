@@ -361,6 +361,11 @@ config:
 `baselineChecks` command on the base in a throwaway worktree, under the gate lock, each one even
 after a red, with pass/fail and a failure tail per command. See `docs/runbook.md` §4c.
 
+An epic skips its baseline when the commit it starts from already passed the same command list on the
+same type of machine within 7 days. The record is a GitHub commit status, `afk/baseline/<platform>-<arch>`,
+on the default branch's commit. After `afk land` or `afk merge` merges into the default branch, that
+branch is checked in the background, so the record is usually there before the next epic starts.
+
 ## Two entry points
 
 `afk` runs the epic on Claude Code. `afk-codex` runs the same epic, from the same repository, the

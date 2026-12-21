@@ -583,6 +583,9 @@ call:
 
 Never throws for its own reasons; a failed write is logged.
 
+A wrapped run's event also says whether the checkout was `clean` both before and after it. Untracked
+files count as dirty, and the paths under `isBaselineInertPath` do not. It never changes the outcome.
+
 ### `scripts/measure.mjs`: `const lockWaitS = meta.lockWaitS ?? null;`
 
 (#178) Seconds this gate waited for the machine-wide gate lock; null

@@ -1484,7 +1484,7 @@ attempts=1 while builder-2 from before the reset still holds denials.
 ### `scripts/wave-driver.test.mjs`: `const { dir, repo } = makeRepo();`
 
 The baseline skip treats the closeout sweep's paths as inert through its
-OWN predicate (`isBaselineInertPath` in auto.mjs). `branchWorkAheadOf` reads
+OWN predicate (`isBaselineInertPath` in sweep.mjs). `branchWorkAheadOf` reads
 `isStatusFlushPath`, and a wider one would read an evidence-only branch as
 "the runner's own bookkeeping" and resume over, or recreate, somebody's
 screenshots. This holds `isStatusFlushPath` where it was.

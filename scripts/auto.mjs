@@ -14,7 +14,6 @@ import {
   ensureDir,
   isBookkeeping,
   isMainModule,
-  isStatusFlushPath,
   onlyStatusFlushSince,
   reviewIsCurrentAt,
   headSha,
@@ -102,7 +101,8 @@ import {
 } from "./verifier.mjs";
 import { noteLaneDefect, recordIntegrationDefect, recordLaneDefect, renderMidRunDefects } from "./defects.mjs";
 import { lessonCounts, partitionDeferred, partitionFixed, readCloseoutGate, renderMinorsComment, renderUnpassedLanes, unpassedLanes, unpassedTaskIds } from "./fixer.mjs";
-import { ARTEFACT_PREFIXES } from "./sweep.mjs";
+import { isBaselineInertPath } from "./sweep.mjs";
+import { recordBaseline, sharedGreenBaseline } from "./baseline-record.mjs";
 import { appendCloseRow, appendLaunchRow, recordGate } from "./measure.mjs";
 import { GATE_HEARTBEAT_MS, gateWaitPath, quietHostLoad, readGateHolder, waitForQuietHost, withGateLock } from "./gate-lock.mjs";
 import { restoreMain, runIntegration } from "./integrate.mjs";
@@ -258,13 +258,10 @@ export const runBaselineChecks = async ({
       clearInterval(heartbeat);
     }
     ran.push(checkResult(command, result));
-    if (result.status !== 0) return { ok: false, command, result, skipped, ran };
+    if (result.status !== 0 || result.timedOut) return { ok: false, command, result, skipped, ran };
   }
   return { ok: true, skipped, ran };
 };
-
-export const isBaselineInertPath = (file) =>
-  isStatusFlushPath(file) || ARTEFACT_PREFIXES.some((prefix) => file.startsWith(prefix));
 
 export const baselineRustSkipReason = (root, greenHead, head) => {
   if (!greenHead || !head) return null;
@@ -1618,8 +1615,16 @@ export const runAuto = async ({
       if (merges) mergesSinceGreen = merges;
       return Boolean(merges);
     })) ?? null;
-    const baselineSkipped = Boolean(greenRecord);
-    if (baselineSkipped) {
+    const findSharedGreen = () => {
+      const green = sharedGreenBaseline({
+        root, sha: baselineKey.headSha, commands: baselineChecks, say: (line) => say(`AUTO: ${line}`),
+      });
+      if (green) say(`AUTO: baseline check skipped — these ${baselineChecks.length} command(s) passed at ${baselineKey.headSha.slice(0, 12)} on ${green.at} on a ${green.machine} machine.`);
+      return green;
+    };
+    const sharedGreen = greenRecord ? null : findSharedGreen();
+    const baselineSkipped = Boolean(greenRecord || sharedGreen);
+    if (greenRecord) {
       const green = greenRecord.headSha;
       const since = mergesSinceGreen.length
         ? `only integrated task merges (${mergesSinceGreen.join(", ")}) and the runner's status commits have landed since`
@@ -1630,6 +1635,8 @@ export const runAuto = async ({
     const runBaselineGate = baselineGate ?? (() => withGateLock(
       { root, config, epic: normalizeId(dag.epic?.id ?? null), kind: "baseline", say },
       async ({ lockWaitS }) => {
+        const greenWhileWaiting = lockWaitS ? findSharedGreen() : null;
+        if (greenWhileWaiting) return { ok: true, greenWhileWaiting };
         await waitForQuietHost({
           threshold: quietHostLoad(config), kind: "baseline", say,
           ...(hostLoad ? { load: hostLoad } : {}), ...(quietPollMs ? { pollMs: quietPollMs } : {}),
@@ -1642,7 +1649,7 @@ export const runAuto = async ({
           skip: (command) => (rustSkip && isRustCheck(command) ? rustSkip : null),
         }));
       }));
-    if (!baselineSkipped && baselineChecks.length) {
+    if (!greenRecord && baselineChecks.length) {
       const infisical = infisicalNow();
       if (infisical) {
         say(`AUTO: ${infisical}`);
@@ -1650,6 +1657,10 @@ export const runAuto = async ({
         exitBeforeScheduler();
         return 1;
       }
+    }
+    if (sharedGreen) {
+      state.lastGreenBaseline = { ...baselineKey, at: sharedGreen.at };
+      saveState(state);
     }
     let baselineFailure = baselineSkipped ? { ok: true } : await runBaselineGate();
     if (!baselineFailure.ok) {
@@ -1682,10 +1693,18 @@ export const runAuto = async ({
           : "AUTO: baseline rerun failed again on the same tree; halting.");
       }
     }
+    if (!baselineSkipped && !baselineFailure.greenWhileWaiting) {
+      const { ok, result, skipped } = baselineFailure;
+      recordBaseline({
+        root, sha: baselineKey.headSha, commands: baselineChecks, skipped,
+        results: [{ ok, code: result?.status, timedOut: result?.timedOut }],
+        say: (line) => say(`AUTO: ${line}`),
+      });
+    }
     if (baselineFailure.ok && !baselineSkipped && baselineKey.headSha) {
       state.lastGreenBaseline = {
         ...baselineKey,
-        at: new Date().toISOString(),
+        at: baselineFailure.greenWhileWaiting?.at ?? new Date().toISOString(),
         ...(baselineFailure.skipped?.length ? { skipped: baselineFailure.skipped } : {}),
       };
       saveState(state);

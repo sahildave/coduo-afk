@@ -342,6 +342,26 @@ test("a merge lock held by a live pid refuses with no gh write; a dead holder is
   }
 });
 
+test("after the merge the default branch is checked, and a red health probe keeps its own exit code", async () => {
+  const fx = makeRun();
+  try {
+    const gh = fakeGh([
+      [/^gh api 'repos\/\{owner\}\/\{repo\}'$/, { stdout: JSON.stringify({ full_name: REPO, owner: { login: "acme" }, default_branch: "main" }) }],
+      ...script(fx),
+    ]);
+    const started = [];
+    const { code, out } = await drive(fx, {
+      gh, config: { ...CONFIG, baselineChecks: ["npm test"], merge: { healthProbe: "exit 7" } },
+      startCheck: (args) => { started.push(args); return { pid: 1, logPath: "check.log" }; },
+    });
+    assert.equal(code, 2, out);
+    assert.deepEqual(started, [{ root: fx.root, branch: "main" }]);
+    assert.match(out, /MERGE: checking main in the background \(pid 1\); log: check\.log/);
+  } finally {
+    cleanup(fx);
+  }
+});
+
 test("a red probe exits 2, comments 'merged; health probe red', closes no issue and deletes no branch", async () => {
   const fx = makeRun();
   try {

@@ -379,9 +379,8 @@ export const pruneOrphanClaims = () => {
   return removed;
 };
 
-export const createRoleCwd = ({ root, key, ref = null, setup = null, onError = null }) => {
+export const createRoleCwd = ({ root, key, cwd = roleCwd(root, key), ref = null, setup = null, onError = null }) => {
   if (!process.env.AFK_WORKTREE_ROOT) claimRepo(root);
-  const cwd = roleCwd(root, key);
   const fail = (message) => {
     try { onError?.(message); } catch {}
     return null;
@@ -391,7 +390,7 @@ export const createRoleCwd = ({ root, key, ref = null, setup = null, onError = n
       ensureDir(cwd);
       return cwd;
     }
-    if (existsSync(cwd)) removeRoleCwd({ root, key });
+    if (existsSync(cwd)) removeRoleCwd({ root, cwd });
     ensureDir(dirname(cwd));
     const result = git(root, `worktree add --detach ${shellQuote(cwd)} ${shellQuote(ref)}`);
     if (result.status !== 0) return fail(`git worktree add ${ref} failed: ${String(result.stderr || result.stdout || '').trim()}`);
@@ -402,8 +401,7 @@ export const createRoleCwd = ({ root, key, ref = null, setup = null, onError = n
   }
 };
 
-export const removeRoleCwd = ({ root, key }) => {
-  const cwd = roleCwd(root, key);
+export const removeRoleCwd = ({ root, key, cwd = roleCwd(root, key) }) => {
   try {
     git(root, `worktree remove --force ${shellQuote(cwd)}`);
     if (existsSync(cwd)) rmSync(cwd, { recursive: true, force: true });
@@ -412,6 +410,17 @@ export const removeRoleCwd = ({ root, key }) => {
   } catch {
     return false;
   }
+};
+
+const baselineCwds = (root) => `${worktreeRoot(root)}-preflight-baseline`;
+
+export const baselineCwd = (root) => resolve(baselineCwds(root), String(process.pid));
+
+export const pruneBaselineCwds = (root) => {
+  const parent = baselineCwds(root);
+  if (!existsSync(parent)) return;
+  for (const pid of readdirSync(parent)) if (!pidAlive(pid)) removeRoleCwd({ root, cwd: resolve(parent, pid) });
+  rmdirIfEmpty(parent);
 };
 
 export const pruneRoleCwds = (root) => {

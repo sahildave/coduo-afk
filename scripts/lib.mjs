@@ -167,7 +167,17 @@ export const looksLikeAuthDeath = (text) =>
 export const configPath = (projectRoot = root) =>
   resolve(projectRoot, ".afk-setup/config.yaml");
 export const loadConfig = (projectRoot = root) => {
-  const text = readFileSync(configPath(projectRoot), "utf8");
+  return parseConfig(readFileSync(configPath(projectRoot), "utf8"));
+};
+
+const CONFIG_MAX_BYTES = 16 * 1024 * 1024;
+export const loadConfigAt = (projectRoot, sha) => {
+  const shown = run(`git show ${shellQuote(`${sha}:./.afk-setup/config.yaml`)}`, { cwd: projectRoot, maxBuffer: CONFIG_MAX_BYTES });
+  if (shown.error) throw shown.error;
+  return shown.status === 0 ? parseConfig(shown.stdout) : null;
+};
+
+const parseConfig = (text) => {
   const blank = text.split("\n").every((line) => {
     const body = line.trim();
     return body === "" || body.startsWith("#");

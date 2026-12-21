@@ -2,7 +2,7 @@ import { run, shellQuote } from "./lib.mjs";
 
 const OUTPUT_LIMIT_BYTES = 256 * 1024 * 1024;
 const PAGE_SIZE = 100;
-const CHECKOUT_REPO = "{owner}/{repo}";
+export const CHECKOUT_REPO = "{owner}/{repo}";
 
 const inDir = (cwd) => (cwd ? { cwd } : {});
 export const ghFailure = (result) => (result.stderr || result.stdout || result.error?.message || "").trim();

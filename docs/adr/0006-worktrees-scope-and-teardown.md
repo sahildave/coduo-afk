@@ -1044,7 +1044,7 @@ live there, and it returns nothing. Never throws.
 
 @returns {string[]} the folders removed
 
-### `scripts/worktree.mjs`: `export const createRoleCwd = ({ root, key, ref = null, setup = null, onError = null }) => {`
+### `scripts/worktree.mjs`: `export const createRoleCwd = ({ root, key, cwd = roleCwd(root, key), ref = null, setup = null, onError = null }) => {`
 
 Create the cwd a read-only role runs in, and return its path.
 
