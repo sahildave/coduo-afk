@@ -241,7 +241,11 @@ process.stdin.on('end', () => {
     emit({ type: 'turn.failed', error: { status: 429, message: "You've hit your usage limit. Try again at Oct 2." } });
   else if (process.env.AFK_FAKE_RATE_LIMIT === '429')
     emit({ type: 'turn.failed', error: { status: 429, message: 'Too Many Requests, retry in 2s' } });
-  else if (process.env.AFK_FAKE_RATE_LIMIT)
+  else if (process.env.AFK_FAKE_RATE_LIMIT === 'allowed_warning') {
+    emit({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed_warning', resetsAt: 1796605200, rateLimitType: 'seven_day', utilization: 0.84 } });
+    emit({ type: 'result', subtype: 'success', is_error: false, total_cost_usd: 2.17,
+      result: '## Done\\n- failures.ts maps each error kind to one line: capped -> rate limited' });
+  } else if (process.env.AFK_FAKE_RATE_LIMIT)
     emit({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', rate_limit_type: 'session' } });
   emit({ type: 'item.completed', item: { id: 'm1', type: 'agent_message', text: 'done' } });
   emit({ type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } });
@@ -580,6 +584,24 @@ test("a Codex builder that escaped its lane fails even when it is also rate-limi
     assert.equal(built.verification.rateLimited, true, "fixture precondition: the limit was seen");
     assert.equal(built.outcome, "failed", "the escape outranks the limit");
     assert.equal(built.verification.wroteOutsideLane.length, 1);
+  } finally {
+    restore();
+  }
+});
+
+test("a successful Claude run with an allowed_warning rate_limit_event is not rate limited", async () => {
+  const { repo, base, lane, restore } = codexLane();
+  try {
+    process.env.AFK_BACKEND = "claude";
+    process.env.AFK_FAKE_RATE_LIMIT = "allowed_warning";
+    writeFileSync(join(dirname(process.env.AFK_FAKE_ARGV), "claude"), FAKE_CODEX);
+    chmodSync(join(dirname(process.env.AFK_FAKE_ARGV), "claude"), 0o755);
+    const built = await runBuilder({
+      root: repo, config: CODEX_CONFIG, task: CODEX_TASK,
+      worktree: lane.worktree, branch: lane.branch, baseSha: base, attempt: 1,
+    });
+    assert.equal(built.verification.rateLimited, false);
+    assert.equal(built.outcome, "ready_to_integrate", JSON.stringify(built.verification?.checks));
   } finally {
     restore();
   }
