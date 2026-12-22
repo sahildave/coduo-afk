@@ -497,11 +497,17 @@ Repos whose checks never call `infisical run` are never probed at all.
 What Infisical prints when no session exists. A gate whose output carries it
 failed on the login, not the code.
 
-### `scripts/infisical.mjs`: `export const USES_INFISICAL_RUN = /\binfisical\s+run\b|\bnpm\s+run\s+infisical(?![\w:-])/;`
+### `scripts/infisical.mjs`: `export const needsInfisicalLogin = (command, env = {}) =>`
 
 One detector for both probes: preflight (`usesInfisical` in scheduler.mjs)
 and the mid-run gate probe below. Atlas's `npm run infisical -- -- …` gate
 counts; `npm run infisical:sync` does not.
+
+With `INFISICAL_WRAPPED=1` the project's wrapper runs its command bare, so an
+`npm run infisical` gate needs no login. The CLI ignores the variable, so a
+direct `infisical run` always needs one. Only the probes pass `env`; without
+it the question is whether a gate goes through Infisical at all, which is what
+`gatesUseInfisical` in auto.mjs asks before it blames a red gate on the login.
 
 ### `scripts/infisical.mjs`: `export const infisicalDomain = (config, dag = null, env = process.env) => {`
 

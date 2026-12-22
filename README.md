@@ -349,7 +349,8 @@ config:
 
 - A read of the repo through `gh api`, when the checkout's origin is on GitHub.
 - An Infisical login probe (`infisical user get token`), when any `*Checks` list or task `checks:`
-  runs `infisical run`. Fails with "run `infisical login`, then rerun".
+  runs `infisical run` or `npm run infisical`. Fails with "run `infisical login`, then rerun". With
+  `INFISICAL_WRAPPED=1`, `npm run infisical` checks need no login.
 - On macOS, when a child ticket names `agent-device`, `XCUITest` or `xcodebuild test`: a short
   `agent-device` session on TextEdit with a node-side timeout. Fails with "macOS automation not
   granted". Turn it off with `preflight: { macAutomation: false }`. These epics also get a warning

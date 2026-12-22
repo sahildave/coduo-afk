@@ -4,7 +4,11 @@ export const INFISICAL_NO_SESSION = /No valid login session found/i;
 
 export const INFISICAL_PROBE_TIMEOUT_MS = 15_000;
 
-export const USES_INFISICAL_RUN = /\binfisical\s+run\b|\bnpm\s+run\s+infisical(?![\w:-])/;
+const CALLS_INFISICAL_CLI = /\binfisical\s+run\b/;
+const CALLS_PROJECT_WRAPPER = /\bnpm\s+run\s+infisical(?![\w:-])/;
+
+export const needsInfisicalLogin = (command, env = {}) =>
+  CALLS_INFISICAL_CLI.test(command) || (env.INFISICAL_WRAPPED !== "1" && CALLS_PROJECT_WRAPPER.test(command));
 
 export const configuredChecks = (config = {}, dag = null) => [
   ...(config.defaultChecks ?? []),
@@ -13,8 +17,8 @@ export const configuredChecks = (config = {}, dag = null) => [
   ...((dag?.tasks ?? []).flatMap((task) => task.checks ?? [])),
 ].filter((command) => typeof command === "string");
 
-export const usesInfisicalRun = (config, dag = null) =>
-  configuredChecks(config, dag).some((command) => USES_INFISICAL_RUN.test(command));
+export const usesInfisicalRun = (config, dag = null, env = {}) =>
+  configuredChecks(config, dag).some((command) => needsInfisicalLogin(command, env));
 
 export const infisicalDomain = (config, dag = null, env = process.env) => {
   for (const command of configuredChecks(config, dag)) {
@@ -38,6 +42,6 @@ export const probeInfisicalSession = ({ env = process.env, cwd = process.cwd(), 
 };
 
 export const infisicalBlocker = ({ config, dag = null, env = process.env, cwd = process.cwd(), probe = probeInfisicalSession } = {}) => {
-  if (!usesInfisicalRun(config, dag)) return null;
+  if (!usesInfisicalRun(config, dag, env)) return null;
   return probe({ env, cwd }) ? null : infisicalLoginLine(infisicalDomain(config, dag, env));
 };

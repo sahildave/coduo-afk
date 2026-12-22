@@ -2,6 +2,9 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **With `INFISICAL_WRAPPED=1` set, a check that goes through `npm run infisical` needs no Infisical login (2026-12-22).**
+  A project's wrapper script can already run its command bare when that variable is set, but the runner still refused with "Infisical login expired", so such a project could not run in a Claude Code cloud session. The preflight probe, the probe before each baseline and integration gate, `afk preflight --baseline` and `afk validate --unattended` now skip those checks. A check that calls `infisical run` directly still needs a login. No config change; without the variable nothing changes. Setup is in `docs/cloud.md`.
+
 - **Usage reports price Opus 5.6, Sonnet 5.6 and Fable 5.2 (2026-12-22).** Opus 5.6 used to be priced as Opus 5, a quarter too high.
 - **Claude agents default to Opus 5.6 (2026-12-22).** It replaces Opus 5.5 as the default for the builder, the reviewers, the critical tier and the retry after another provider fails, at the same price and effort. The reflector stays on Sonnet 5. A repo that names a model in its config keeps that model.
 
