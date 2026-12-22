@@ -493,7 +493,7 @@ test("afk status shows each gate rerun with its classification and evidence (#17
   assert.deepEqual(gateRerunLines({}), []);
 });
 
-test("a push refused by the pre-push hook at closeout lands in state and in afk status, not as finished (#179)", async () => {
+test("a push refused by the remote at closeout lands in state and in afk status, not as finished (#179)", async () => {
   const fx = repoWith({ failRuns: 0, failOutput: "" });
   const remote = realpathSync(mkdtempSync(join(tmpdir(), "afk-gate-rerun-remote-")));
   try {
@@ -503,18 +503,18 @@ test("a push refused by the pre-push hook at closeout lands in state and in afk 
     writeFileSync(join(fx.repo, "work.txt"), "the epic's work\n");
     fx.git("add", ".");
     fx.git("commit", "-m", "work");
-    writeFileSync(join(fx.repo, ".git", "hooks", "pre-push"), "#!/bin/sh\necho 'pre-push: lint failed in src/email.ts' >&2\nexit 1\n");
-    chmodSync(join(fx.repo, ".git", "hooks", "pre-push"), 0o755);
+    writeFileSync(join(remote, "hooks", "pre-receive"), "#!/bin/sh\necho 'branch rule: pushes to main are blocked' >&2\nexit 1\n");
+    chmodSync(join(remote, "hooks", "pre-receive"), 0o755);
 
     await start(fx.repo, { path: `${fakeGh}:${fakeBin}`, epicBase: "epic-base" });
     const state = fx.state();
     assert.equal(state.prDelivery?.status, "failed", fx.log());
     assert.equal(state.prDelivery.step, "push");
-    assert.match(state.prDelivery.message, /pre-push: lint failed in src\/email\.ts/, "the hook's own message");
+    assert.match(state.prDelivery.message, /branch rule: pushes to main are blocked/, "the remote's own message");
     assert.equal(state.epicClose.lifecycle, "closed", "fixture precondition: the closeout ran");
     const close = epicCloseSummary(state);
     assert.equal(close.lifecycle, "not_delivered");
-    assert.match(close.summary, /^epic: not_delivered .*push refused: .*pre-push: lint failed/);
+    assert.match(close.summary, /^epic: not_delivered .*push refused: .*branch rule: pushes to main are blocked/);
     assert.equal(spawnSync("git", ["--git-dir", remote, "branch", "--list", "main"], { encoding: "utf8" }).stdout.trim(), "",
       "fixture precondition: nothing reached the remote");
   } finally {
