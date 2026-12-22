@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -139,6 +139,138 @@ const fixtureHost = (base) => {
   file(join(home, ".claude", "settings.json"), JSON.stringify({ enabledPlugins: { "pstack@coduo-agents": true } }));
   return { home, project };
 };
+
+const pluginOnlyHost = (base, { providers, loose = [], enabled = Object.keys(providers) }) => {
+  const home = join(base, "home");
+  const project = join(home, "repo");
+  const file = (path, text) => { mkdirSync(join(path, ".."), { recursive: true }); writeFileSync(path, text); };
+  const installed = {};
+  for (const [key, skills] of Object.entries(providers)) {
+    const installPath = join(home, ".claude", "plugins", "cache", key.replace("@", "-"));
+    const nested = skills.filter((skill) => skill.includes("/"));
+    if (nested.length) file(join(installPath, ".claude-plugin", "plugin.json"), JSON.stringify({ skills: nested.map((skill) => `./skills/${skill}`) }));
+    for (const skill of skills) file(join(installPath, "skills", skill, "SKILL.md"), `---\nname: ${skill}\n---\n`);
+    installed[key] = [{ scope: "user", installPath }];
+  }
+  for (const skill of loose) file(join(home, ".claude", "skills", skill, "SKILL.md"), `---\nname: ${skill}\n---\n`);
+  file(join(home, ".claude", "plugins", "installed_plugins.json"), JSON.stringify({ version: 2, plugins: installed }));
+  file(join(home, ".claude", "settings.json"), JSON.stringify({ enabledPlugins: Object.fromEntries(enabled.map((key) => [key, true])) }));
+  mkdirSync(project, { recursive: true });
+  return { home, project };
+};
+
+const settingsOn = (host, roleName, spec) => {
+  const base = mkdtempSync(join(tmpdir(), "afk-ctx-bare-"));
+  try {
+    const { home, project } = pluginOnlyHost(base, host);
+    return laneContextSettings(roleFor(roleName), { roles: { [roleName]: spec } }, hostInventory(project, home));
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+};
+
+const CLOUD_PLUGINS = {
+  "coduo@coduo-skills": ["coduo-implement"],
+  "mattpocock-skills@coduo-skills": ["engineering/tdd", "engineering/code-review", "engineering/diagnosing-bugs"],
+  "radar@coduo-skills": ["radar"],
+};
+
+test("a bare name only a plugin provides keeps that plugin, from always, offer and requiredSkills alike", () => {
+  const off = (roleName, spec) => Object.keys(settingsOn({ providers: CLOUD_PLUGINS }, roleName, spec).enabledPlugins);
+  assert.deepEqual(off("implementer", { always: ["coduo-implement", "tdd"] }), ["radar@coduo-skills"]);
+  assert.deepEqual(off("implementer", { offer: ["diagnosing-bugs"] }), ["coduo@coduo-skills", "radar@coduo-skills"]);
+  assert.deepEqual(off("verifier", {}), ["coduo@coduo-skills", "radar@coduo-skills"], "the verifier requires code-review");
+});
+
+test("a bare name a loose skill has keeps no plugin, so no skill loads twice", () => {
+  const settings = settingsOn({ providers: CLOUD_PLUGINS, loose: ["coduo-implement", "tdd"] }, "implementer", { always: ["coduo-implement", "tdd"] });
+  assert.deepEqual(settings.enabledPlugins, Object.fromEntries(Object.keys(CLOUD_PLUGINS).map((key) => [key, false])));
+});
+
+test("a bare name two plugins provide keeps both, as an ordinary session has them", () => {
+  const providers = { "one@m": ["tdd"], "two@m": ["tdd"], "three@m": ["other"] };
+  assert.deepEqual(settingsOn({ providers }, "implementer", { always: ["tdd"] }).enabledPlugins, { "three@m": false });
+});
+
+test("a denied bare name keeps no plugin", () => {
+  assert.equal(settingsOn({ providers: { "panes@m": ["herdr"] } }, "implementer", { offer: ["herdr"] }).enabledPlugins["panes@m"], false);
+});
+
+const scopedHost = (base) => {
+  const { home, project } = pluginOnlyHost(base, { providers: { "coduo@m": ["karpathy-guidelines"] }, loose: ["unslop"] });
+  const installPath = join(home, ".claude", "plugins", "cache", "coduo-m");
+  writeFileSync(join(installPath, "skills", "karpathy-guidelines", "SKILL.md"), "Apply the `unslop` skill.\n");
+  const installFor = (projectPath) => writeFileSync(join(home, ".claude", "plugins", "installed_plugins.json"),
+    JSON.stringify({ version: 2, plugins: { "coduo@m": [{ scope: "project", projectPath, installPath }] } }));
+  return { home, project, installFor };
+};
+
+const KARPATHY = { roles: Object.fromEntries(["implementer", "fixer"].map((name) => [name, { always: ["karpathy-guidelines"] }])) };
+
+const laneAndWarning = async (projectRoot, home) => {
+  const { missingSkillWarnings } = await import("./stack.mjs");
+  const inventory = hostInventory(projectRoot, home);
+  return {
+    lanes: ["implementer", "fixer"].map((name) => {
+      const { enabledPlugins, skillOverrides } = laneContextSettings(roleFor(name), KARPATHY, inventory);
+      return { plugin: enabledPlugins?.["coduo@m"] ?? "kept", unslop: skillOverrides?.unslop ?? "kept" };
+    }),
+    warned: missingSkillWarnings({ config: KARPATHY, projectRoot, home }).join().includes("karpathy-guidelines (implementer, fixer)"),
+  };
+};
+
+const SWITCHED_OFF = { plugin: false, unslop: "off" };
+const KEPT = { plugin: "kept", unslop: "kept" };
+
+test("a plugin installed only for another project provides nothing, and the lane settings agree with the warning", async () => {
+  const base = mkdtempSync(join(tmpdir(), "afk-ctx-scope-"));
+  try {
+    const { home, project, installFor } = scopedHost(base);
+    installFor(join(base, "another-project"));
+    assert.deepEqual(await laneAndWarning(project, home), { lanes: [SWITCHED_OFF, SWITCHED_OFF], warned: true });
+    installFor(project);
+    assert.deepEqual(await laneAndWarning(project, home), { lanes: [KEPT, KEPT], warned: false });
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("an epic worktree has the plugins installed for its main checkout", async () => {
+  const base = mkdtempSync(join(tmpdir(), "afk-ctx-epic-"));
+  try {
+    const { home, project, installFor } = scopedHost(base);
+    installFor(project);
+    const epic = join(base, "epic");
+    for (const args of [
+      ["init", "-q"],
+      ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "start"],
+      ["worktree", "add", "-q", epic],
+    ]) assert.equal(spawnSync("git", args, { cwd: project }).status, 0, args.join(" "));
+    assert.deepEqual(await laneAndWarning(epic, home), { lanes: [KEPT, KEPT], warned: false });
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("a synced plugin is found in its current generation's folder", async () => {
+  const base = mkdtempSync(join(tmpdir(), "afk-ctx-generation-"));
+  try {
+    const { home, project } = pluginOnlyHost(base, { providers: {} });
+    const account = join(home, ".claude", "plugins", "synced", "account");
+    for (const [folder, skill] of [["figma", "figma-old"], ["figma~g2", "figma-use"]]) {
+      mkdirSync(join(account, folder, "skills", skill), { recursive: true });
+      writeFileSync(join(account, folder, "skills", skill, "SKILL.md"), "---\nname: x\n---\n");
+    }
+    writeFileSync(join(account, "manifest.json"), JSON.stringify({ plugins: [{ name: "figma", generation: 2 }] }));
+    const { deadNames } = await import("./stack.mjs");
+    const named = ["figma-use", "figma:figma-use", "figma-old"].map((name) => ({ name, where: "implementer" }));
+    assert.deepEqual(deadNames(named, project, home).map(({ name }) => name), ["figma-old"]);
+    const figmaFor = (skill) => laneContextSettings(roleFor("implementer"), { roles: { implementer: { always: [skill] } } }, hostInventory(project, home)).enabledPlugins?.["figma@synced"] ?? "kept";
+    assert.deepEqual([figmaFor("figma-use"), figmaFor("figma-old")], ["kept", false]);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
 
 test("a skill reference may carry arguments: `agent-device screenshot` names agent-device", () => {
   const refs = skillReferences(new Map([["a", "Run `agent-device screenshot --out x.png`."], ["agent-device", ""], ["check", "`check:all` is a script"], ["a2", ""]]));

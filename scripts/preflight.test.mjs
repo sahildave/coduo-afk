@@ -99,6 +99,7 @@ test("a failing project probe blocks with its label, its command and its output 
         "container runtime is up": "echo 'Cannot connect to the Docker daemon' >&2; exit 3",
       },
     },
+    roles: { implementer: { always: ["no-such-skill"] } },
   });
   const { calls, builder } = countingBuilder();
   const code = await runIn(repo, { dag: DAG, explicitTaskId: "401", builder });
@@ -108,6 +109,7 @@ test("a failing project probe blocks with its label, its command and its output 
   assert.match(log, /AUTO: preflight "container runtime is up" failed \(exit 3\): `echo 'Cannot connect to the Docker daemon' >&2; exit 3`/);
   assert.match(log, /\n {4}Cannot connect to the Docker daemon/);
   assert.doesNotMatch(log, /pnpm shim answers/, "a passing probe is not a blocker");
+  assert.match(log, /AUTO: preflight warning: no loose skill store or enabled plugin here gives an agent these skills: .*no-such-skill \(implementer\)/);
   assert.match(log, /AUTO: preflight failed; no builders were spawned/);
 });
 
@@ -397,7 +399,7 @@ test("UI tickets get the Keychain warning in `runPreflight`, and other tickets d
   const report = runPreflight({ root: repo, config: BASE, checkAuth: () => true, tasks: [UI_TASK], probes: { macAutomationProbe: () => ({ ok: true }) } });
   assert.equal(report.ok, true, report.blockers.join("\n"));
   assert.match(report.warnings.join("\n"), /401 drive the screen: .*Keychain prompt.*fallback/);
-  assert.deepEqual(runPreflight({ root: repo, config: BASE, checkAuth: () => true, tasks: [TASK] }).warnings, []);
+  assert.doesNotMatch(runPreflight({ root: repo, config: BASE, checkAuth: () => true, tasks: [TASK] }).warnings.join("\n"), /Keychain/);
 });
 
 test("a logged-out gh blocks with `gh auth login`; a logged-in one passes", () => {

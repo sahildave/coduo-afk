@@ -1,9 +1,9 @@
-import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { atomicWrite, isMainModule, loadConfig, root, run, runnerRoot } from "./lib.mjs";
 import { ROLES } from "./roles.mjs";
-import { enabledPluginKeys, pluginSkillCandidates, skillStores } from "./lane-context.mjs";
+import { enabledPluginKeys, installedPlugins, pluginSkillCandidates, skillStores, syncedPluginRoots } from "./lane-context.mjs";
 import { parseYamlSubset, toYamlSubset } from "./epic-spec.mjs";
 
 const readYaml = (path) => parseYamlSubset(readFileSync(path, "utf8"));
@@ -161,20 +161,12 @@ export const detect = (projectRoot = root) => {
   return report;
 };
 
-const readInstalledPlugins = () =>
-  readJsonOr(join(homedir(), ".claude", "plugins", "installed_plugins.json"), {}).plugins ?? {};
-
-const samePath = (a, b) => {
-  if (!a || !b) return false;
-  const real = (path) => { try { return realpathSync(path); } catch { return resolve(path); } };
-  return real(a) === real(b);
-};
-
 export { enabledPluginKeys, skillStores };
 
-export const pluginSkillDirs = (projectRoot, installs = readInstalledPlugins()) => {
+export const pluginSkillDirs = (projectRoot, home = homedir()) => {
+  const installs = installedPlugins(projectRoot, home);
   const state = {};
-  const enabled = new Set(enabledPluginKeys(projectRoot).map((key) => key.split("@")[0]));
+  const enabled = new Set(enabledPluginKeys(projectRoot, home).map((key) => key.split("@")[0]));
   const byPlugin = {};
   for (const [key, entries] of Object.entries(installs)) {
     (byPlugin[key.split("@")[0]] ??= []).push(...entries);
@@ -186,7 +178,7 @@ export const pluginSkillDirs = (projectRoot, installs = readInstalledPlugins()) 
       continue;
     }
     const found = entries
-      .filter((entry) => entry.scope === "user" || samePath(entry.projectPath, projectRoot))
+      .filter((entry) => entry.loadsHere)
       .map((entry) => entry.installPath)
       .find((dir) => dir && existsSync(dir));
     state[plugin] = found
@@ -221,11 +213,14 @@ export const resolveSkill = (name, { pluginDirs, stores }) => {
     }
     return modelInvocable(found) ? { ok: true } : { ok: false, reason: HUMAN_ONLY };
   }
-  const found = stores.map((dir) => join(dir, name, "SKILL.md")).find((path) => existsSync(path));
-  if (!found) {
-    return { ok: false, reason: "no skill of that name in .claude/skills, ~/.agents/skills or ~/.claude/skills" };
+  const loose = stores.map((dir) => join(dir, name, "SKILL.md")).find((path) => existsSync(path));
+  const found = loose ? [loose] : Object.entries(pluginDirs)
+    .flatMap(([plugin, { root }]) => (root ? pluginSkillCandidates(root, plugin, name) : []))
+    .filter((path) => existsSync(path));
+  if (!found.length) {
+    return { ok: false, reason: "no skill of that name in .claude/skills, ~/.agents/skills or ~/.claude/skills, nor in an enabled plugin" };
   }
-  return modelInvocable(found) ? { ok: true } : { ok: false, reason: HUMAN_ONLY };
+  return found.some(modelInvocable) ? { ok: true } : { ok: false, reason: HUMAN_ONLY };
 };
 
 export const skillNamesIn = (roles = {}) =>
@@ -233,8 +228,11 @@ export const skillNamesIn = (roles = {}) =>
     ["always", "offer"].flatMap((field) =>
       (binding?.[field] ?? []).map((name) => ({ name, where: `roles.${roleName}.${field}` }))));
 
-export const deadNames = (named, projectRoot = root) => {
-  const context = { pluginDirs: pluginSkillDirs(projectRoot), stores: skillStores(projectRoot) };
+export const deadNames = (named, projectRoot = root, home = homedir()) => {
+  const context = {
+    pluginDirs: { ...pluginSkillDirs(projectRoot, home), ...syncedPluginRoots(home) },
+    stores: skillStores(projectRoot, home),
+  };
   const dead = new Map();
   for (const { name, where } of named) {
     const seen = dead.get(name);
@@ -243,6 +241,16 @@ export const deadNames = (named, projectRoot = root) => {
     if (!result.ok) dead.set(name, { name, reason: result.reason, where: [where] });
   }
   return [...dead.values()].sort((a, b) => a.name.localeCompare(b.name));
+};
+
+export const missingSkillWarnings = ({ config, projectRoot = root, home = process.env.AFK_CONTEXT_HOME ?? homedir() }) => {
+  const named = Object.values(ROLES).flatMap((role) =>
+    [...new Set([...(config?.roles?.[role.name]?.always ?? []), ...(role.requiredSkills ?? [])])]
+      .map((name) => ({ name, where: role.name })));
+  const missing = deadNames(named, projectRoot, home);
+  return missing.length
+    ? [`no loose skill store or enabled plugin here gives an agent these skills: ${missing.map(({ name, where }) => `${name} (${where.join(", ")})`).join(", ")}.`]
+    : [];
 };
 
 const MANIFEST_PATH = join(runnerRoot, "plugin-skills.json");
@@ -286,7 +294,7 @@ const pluginSourceDir = (plugin, { marketplace, installs }) => {
 
 export const buildSkillManifest = ({
   marketplace = join(runnerRoot, "..", "coduo-agents-marketplace"),
-  installs = readInstalledPlugins(),
+  installs = installedPlugins(root),
   previous = loadSkillManifest(),
   pluginRoles = loadPluginRoles(),
 } = {}) => {

@@ -19,6 +19,7 @@ import { openRun } from "./cos/store.mjs";
 import { quietHostLoad, waitForQuietHost, withGateLock } from "./gate-lock.mjs";
 import { infisicalBlocker } from "./infisical.mjs";
 import { mainCheckout } from "./runtime-herdr.mjs";
+import { missingSkillWarnings } from "./stack.mjs";
 import { baselineCwd, createRoleCwd, pruneBaselineCwds, removeRoleCwd } from "./worktree.mjs";
 
 
@@ -45,7 +46,7 @@ export const runPreflight = ({
     ...probes,
     warnings: probeWarnings,
   }).map((blocker) => preflightLine(blocker));
-  const warnings = [...probeWarnings, ...preflightWarnings({ tasks, packageJson: readPackageJson(root) })];
+  const warnings = [...probeWarnings, ...preflightWarnings({ tasks, packageJson: readPackageJson(root) }), ...missingSkillWarnings({ config, projectRoot: mainCheckout(root) })];
   const disk = diskVerdict({ root, config, freeDisk });
   if (disk.level === "refuse") blockers.push(disk.line);
   else if (disk.line) warnings.push(disk.line);

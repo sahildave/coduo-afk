@@ -29,8 +29,12 @@ You merge the pull request on github.com.
      apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev pkg-config
      ```
 
-   - Start with `max_parallel: 1` instead of 2. One Gitsu build folder measured 9 GB, and the machine
-     has a 30 GB disk.
+   - Start with `max_parallel: 1` instead of 2. A full Rust test build of Gitsu reached 16 GB, and the
+     machine has a 30 GB disk.
+7. Set `pr: each` in the project's `.afk-setup/config.yaml`. The run then pushes the epic's branch after
+   every ticket it integrates. The default, `once`, pushes only when the epic ends or when every task has
+   passed and only acceptance is left. A run that stops at a `gate: before` task has pushed nothing, so
+   its finished tickets are lost if the machine is reclaimed.
 
 ## Start a run
 
@@ -55,8 +59,10 @@ Never use `afk start` here. It detaches the run, and an idle session's machine p
   find its pid, then hold the session open with `tail --pid=<pid> -f /dev/null` as a background
   command with the same timeout.
 - **The machine was reclaimed.** It comes back as a fresh clone, without `.afk/state.json` or local
-  branches, so the finished tickets are lost and the epic starts again. If the epic's branch had
-  reached GitHub, `afk epic` refuses to start, because its push would be rejected. Do not fetch the
+  branches. With `pr: each`, the epic's branch on GitHub holds every ticket that was integrated and
+  pushed. To keep them, merge that branch's pull request and put the remaining tickets in a new epic.
+  Without a pushed branch the finished tickets are lost and the epic starts again. If the epic's branch
+  had reached GitHub, `afk epic` refuses to start, because its push would be rejected. Do not fetch the
   branch: without the state, the run would build the finished tickets again. To start over:
   1. Delete the remote branch from your Mac. This discards its commits, and GitHub closes its pull
      request. The cloud session's proxy refuses branch deletion.
