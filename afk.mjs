@@ -49,10 +49,10 @@ const SUBCOMMAND_SCRIPTS = {
 export const COMMAND_FLAGS = {
   validate: ["repo", "base", "json", "epic-body", "plan-review", "unattended"],
   preflight: ["runtime", "epic", "repo", "cos", "baseline", "base"],
-  epic: ["repo", "base", "runtime", "worktree", "instructions", "task", "accept", "force", "delegate", "delegate-condition", "delegate-evidence", "delegated", "waive-user-facing", "epic-body", "unattended"],
+  epic: ["repo", "base", "runtime", "worktree", "instructions", "task", "accept", "force", "delegate", "delegate-condition", "delegate-evidence", "delegated", "waive-user-facing", "epic-body", "unattended", "take-over"],
   review: ["repo", "base"],
   wave: ["json", "base", "cap"],
-  start: ["repo", "base", "runtime", "worktree", "instructions", "task", "accept", "force", "delegate", "delegate-condition", "delegate-evidence", "delegated", "waive-user-facing", "epic-body", "unattended"],
+  start: ["repo", "base", "runtime", "worktree", "instructions", "task", "accept", "force", "delegate", "delegate-condition", "delegate-evidence", "delegated", "waive-user-facing", "epic-body", "unattended", "take-over"],
   auto: ["dag", "base", "task", "runtime", "instructions", "accept", "force", "epic-base", "refresh-auth"],
   run: ["task", "dag", "base", "runtime", "dry-run"],
   status: [],
@@ -242,6 +242,14 @@ export const HELP_SECTIONS = {
                                        instead of the issue's, still against its
                                        real sub-issues — the \`validate\` flag,
                                        usable on \`epic\` too.
+                                 --take-over
+                                       Continue an epic whose machine is gone,
+                                       in a clone with no saved run state: keep
+                                       the finished tickets on origin's epic
+                                       branch and build the rest. Only when no
+                                       other machine still runs it. Gate
+                                       delegations and --instructions are not
+                                       on the branch, so pass them again.
                                  --unattended
                                        After the plan review and before the
                                        branch: refuse unless every stop in the

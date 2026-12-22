@@ -822,6 +822,23 @@ export const redoCloseRefusal = ({ root, state, gateHolder = readGateHolder(), a
   return null;
 };
 
+export const initialRunState = (dag, takenOver = null) => ({
+  version: 1,
+  orchestratorPid: process.pid,
+  startedAt: new Date().toISOString(),
+  activeWorkers: {},
+  integrationQueue: [],
+  activeIntegrator: null,
+  epicClose: epicCloseRecord(),
+  ...(takenOver ? { epic: dag.epic, takenOver: { at: new Date().toISOString(), head: takenOver.head, tasks: takenOver.tasks } } : {}),
+  tasks: Object.fromEntries(
+    dag.tasks.map((task) => [
+      task.id,
+      { lifecycle: takenOver?.tasks[task.id] ?? "pending", builderAttempt: 0, integrationAttempt: 0 },
+    ]),
+  ),
+});
+
 const ALREADY_EXITED = /ESRCH/;
 
 const COMMENT_GONE = /\b404\b|not found/i;
@@ -846,6 +863,7 @@ export const runAuto = async ({
   mergeGuards = null,
   epicBase = "main",
   autoRestarted = false,
+  takenOver = null,
   forecast = null,
   verify = runVerifier,
   redoClose = false,
@@ -964,22 +982,6 @@ export const runAuto = async ({
     state.updatedAt = new Date().toISOString();
     atomicWrite(statePath, `${JSON.stringify(state, null, 2)}\n`);
   };
-  const initialState = () => ({
-    version: 1,
-    orchestratorPid: process.pid,
-    startedAt: new Date().toISOString(),
-    activeWorkers: {},
-    integrationQueue: [],
-    activeIntegrator: null,
-    epicClose: epicCloseRecord(),
-    tasks: Object.fromEntries(
-      dag.tasks.map((task) => [
-        task.id,
-        { lifecycle: "pending", builderAttempt: 0, integrationAttempt: 0 },
-      ]),
-    ),
-  });
-
   const branchName = run("git branch --show-current", {
     cwd: root,
   }).stdout.trim();
@@ -1032,7 +1034,8 @@ export const runAuto = async ({
   }
 
   const loaded = loadState();
-  let state = loaded ?? initialState();
+  let state = loaded ?? initialRunState(dag, takenOver);
+  if (!loaded && takenOver) saveState(state);
   if (loaded) {
     const previousIntegrator = state.activeIntegrator
       ? { ...state.activeIntegrator }
