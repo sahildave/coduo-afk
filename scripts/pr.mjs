@@ -255,7 +255,7 @@ export const ensureDraftPr = ({
         );
         return done("skipped");
       }
-      const pushed = git(`git push -u origin ${shellQuote(branch)}`);
+      const pushed = git(`git push --no-verify -u origin ${shellQuote(branch)}`);
       if (pushed.status !== 0) {
         warnings.push(
           `could not push \`${branch}\` to origin: ${(pushed.stderr || "").trim()}. The PR body was NOT rendered — it would describe commits the remote does not have. The run continues locally.`,

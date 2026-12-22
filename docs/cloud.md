@@ -41,6 +41,9 @@ You merge the pull request on github.com.
    every ticket it integrates. The default, `once`, pushes only when the epic ends or when every task has
    passed and only acceptance is left. A run that stops at a `gate: before` task has pushed nothing, so
    its finished tickets are lost if the machine is reclaimed.
+   With `pr: each`, work since the last finished ticket exists only on the cloud machine, so a reclaimed
+   machine costs at most the tickets being built then. The runner's pushes of the epic's branch skip the
+   project's pre-push hook, so a Mac-only hook cannot stop them.
 
 ## Start a run
 

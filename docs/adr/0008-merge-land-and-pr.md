@@ -374,6 +374,13 @@ Fail closed: a config that does not load could hide a misspelt delegation or a m
 
 > 5. Every check on the PR concluded success, skipped or neutral.
 
+A skipped check on a draft PR is a fail (2026-12-22). gitback's Depot workflows skip drafts and report
+`check / check: completed/skipped` (seen on `28cd5ae7`), and `afk merge` runs `gh pr ready` only after the
+guards pass, so CI that never ran read as green. The worse error is merging on CI that never ran, so any
+skipped check on a draft fails, even one that is always skipped. The way out is `gh pr ready <n>`, which
+the message names. On a ready PR a skipped check still passes: gitback always has a skipped
+"Mintlify Deployment". The guard never marks the PR ready itself: `--dry-run` writes nothing.
+
 ### `scripts/merge-guards.mjs`: `if (!Array.isArray(checks)) {`
 
 > `gh pr checks` exits non-zero while a check is pending or failed, with the
@@ -923,12 +930,16 @@ order: nothing to push when it is zero, and GitHub refuses a PR whose head
 is identical to its base — which is exactly the state of a freshly
 branched epic, and is a note rather than an error.
 
-### `scripts/pr.mjs`: `` const pushed = git(`git push -u origin ${shellQuote(branch)}`); ``
+### `scripts/pr.mjs`: `` const pushed = git(`git push --no-verify -u origin ${shellQuote(branch)}`); ``
 
 Unconditional, not "only if the remote branch is missing". The old
 condition pushed once at creation and never again, which is precisely
 how a PR ends up describing six commits its diff does not contain. A
 `git push` with nothing to send is a no-op.
+
+`--no-verify` (2026-12-22): a project's pre-push hook is often its whole check, and integration has just run
+those checks on this tree. In a Linux cloud session a Mac-only hook refused the push, the runner only
+warned, and finished tickets stayed on a machine that can be reclaimed.
 
 ### `scripts/pr.mjs`: `const verifier =`
 
@@ -998,7 +1009,7 @@ prMode — the `pr:` config knob (#130)
 Records every command and answers from a table of [matcher, result] pairs.
 Anything unmatched succeeds silently, so a test only states what it cares about.
 
-### `scripts/pr.test.mjs`: `assert.ok(exec.saw(/git push -u origin 'feat\/255-keymap'/), "pushed anyway");`
+### `scripts/pr.test.mjs`: `assert.ok(exec.saw(/git push --no-verify -u origin 'feat\/255-keymap'/), "pushed anyway");`
 
 Was `!exec.saw(/git push/)` — "the branch was already on the remote". That
 is exactly the assumption that let epic #4 close six commits behind: a
