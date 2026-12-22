@@ -21,8 +21,9 @@ reports the same for `~/.claude/settings.json`.
 - **Runner lanes:** add the variable to the `env` object in `laneContextSettings`
   (`scripts/lane-context.mjs`). It reaches direct and herdr lanes.
 - **Desktop environment:** a session that inherits `CLAUDE_CODE_ENTRYPOINT=claude-desktop` is
-  refused. The runner already drops it (`DROP_HOST_SESSION_ENV` in `scripts/lib.mjs`). The
-  `lane` script of the `coduo-lane` plugin does not.
+  refused. The runner already drops it for direct lanes (`DROP_HOST_SESSION_ENV` in
+  `scripts/lib.mjs`). Herdr lanes have no such step; the one we ran did not need it. The `lane`
+  script of the `coduo-lane` plugin does not.
 - **How to tell it is on:** the start message does not list `REPL`. Look for tool call ids that
   start with `toolu_cc_` in the stream, or `repl-mode` records in the session file.
 
@@ -37,6 +38,7 @@ builder's real settings. Costs are list price.
 | #100, plan review | $1.27, $1.44, $1.23 | $0.95, $1.05, $1.15 | about 25% |
 | One read-only question, one run each | $0.96 | $0.79 | 21% |
 
+- The 18% leaves out the unfinished run.
 - The code from all 12 ticket runs passed the original fix's versions of the main test files.
 - Code Mode sessions started about 1,600 tokens larger and wrote more to the prompt cache.
 - The unfinished run was stopped at 25 minutes while it waited on tests. Its code was complete.
@@ -59,8 +61,32 @@ settings for them leave out the lane `env`, so Code Mode stays off. They were te
 
 ---
 
-The rest of this page is the November evaluation, kept as a record. Where it says Code Mode
-cannot run with `claude -p`, the retest above replaces it.
+The rest of this page is the November evaluation, kept as a record. The retest above replaces
+it wherever they differ: running with `claude -p`, how to turn it on there, and resuming a
+headless session.
+
+## November verdict (replaced by the retest): skip for now
+
+Code Mode cannot run anywhere the runner runs today, and it does not touch the cost that
+prompted the question.
+
+1. **It cannot run in our sessions.** Code Mode works only in an interactive `claude` in a
+   terminal. It does not work with `claude -p`, the Agent SDK, the Desktop app, or Remote
+   Control. Direct lanes, the default runtime, are `claude -p`. The Orchestrator runs in
+   Desktop, or in herdr with `--remote-control`. Supervisor, verify, fixer and reflect run
+   the same way lanes do.
+2. **It does not shrink the 142k start.** The doc says Code Mode changes how Claude makes
+   tool calls: it batches them in JavaScript and returns only the part of the output it
+   needs. Nothing in the doc says the tool list, deferred connector names or MCP schemas
+   leave the starting context. The 142k start is mostly those, so the cuts in
+   `docs/context-bloat-2026-11.md` (about 30k, connector toggles first) are still the fix.
+3. **It is one day old in public.** v2.1.323 shipped on 12 Nov. The only user reports are
+   one Reddit thread from 14 Nov. It is marked experimental, "may change or be removed".
+
+Look again when Code Mode supports `-p` or the SDK
+([anthropics/claude-code#109679](https://github.com/anthropics/claude-code/issues/109679),
+open). That is the only change that would let lanes use it, and lanes are where long
+read-heavy tool loops happen.
 
 ## What Code Mode is
 
