@@ -722,7 +722,7 @@ same thing. Shape checks only: whether each id is a \`gate: after\` task is
 The map lives at docs/feature-map.md, or one per package one level down
 (coduo-games: game-blocks/docs/feature-map.md).
 
-### `scripts/epic.mjs`: `export const loadReport = ({ root, repo, number, baseBranch, bodyPath }) => {`
+### `scripts/epic.mjs`: `export const loadReport = ({ root, repo, number, baseBranch, bodyPath, takeOver = false }) => {`
 
 `--epic-body=<path>` substitutes a local file for the epic's body while still
 fetching the real epic and its real sub-issues. It exists so `coduo-tickets`
@@ -755,7 +755,7 @@ once that task has run. The DAG holds shape only, so the lifecycles come from
 `.afk/state.json`, the same split the rest of the runner uses. A fresh epic has
 no state file and every task is pending, which is exactly right.
 
-### `scripts/epic.mjs`: `export const planReview = async ({ root, config, epic, report, instructions, runDir, quiet, repo }) => {`
+### `scripts/epic.mjs`: `export const planReview = async ({ root, runRoot = root, started = startedTasks(runRoot), config, epic, report, instructions, runDir, quiet, repo, exec }) => {`
 
 `repo` names the carry-forward store (scripts/plan-review.mjs), which lives
 outside the repository. A kept `needs_human` finding joins the stop forecast
@@ -852,7 +852,7 @@ point of the flag. What must be clean is the tree the integrator commits
 into, which is the epic's own worktree: absent on a first run, and worth
 checking on a restart into one left mid-edit.
 
-### `scripts/epic.mjs`: `const elsewhere = pr === PR_OFF ? null : branchElsewhere({ root, branch: report.branch, epicId: report.epic.id, savedStateRerun });`
+### `scripts/epic.mjs`: `const elsewhere = pr === PR_OFF || takenOver ? null : branchElsewhere({ root, branch: report.branch, epicId: report.epic.id, savedStateRerun });`
 
 Starting on an epic branch that origin has and this clone lacks would cut a new branch from
 the base and end in a rejected push, so it is always refused. Asked before the plan review, so
@@ -864,14 +864,65 @@ and the local branch deleted): fetch the branch and rerun. State in the epic's w
 the branch out there too, or `createEpicWorktree` refuses the detached worktree. No state here: the runner cannot
 tell a run that never started from one that ran elsewhere or lost its state, so it names each
 case with its own way out. Fetching is wrong for the last two, because without the state the
-finished tickets are built again. Deleting the remote branch is offered only for lost state,
-because it discards the commits.
+finished tickets are built again. Lost state is what `--take-over` is for. Deleting the remote
+branch is offered only for lost state, because it discards the commits.
 
 With `pr: off` the runner never pushes the branch, so origin is not asked.
 
 A failed origin lookup fails CLOSED. The worse error is hours of paid lanes on a branch that
 cannot be pushed; a wrong refusal costs one rerun, and the same command has just read the epic
 from GitHub. A repo with no `origin` has nowhere for the branch to be, so it starts.
+
+### `scripts/epic.mjs`: `if (takeOver && stateRoot) {`
+
+`--take-over` continues an epic whose machine is gone, in a clone with no saved run state. The
+runner cannot see whether the other machine is alive: a quiet branch may be a long build. So it
+never continues on its own, and the owner says it with a flag typed for that one run. A config key
+or an environment variable would stay set and answer for the next epic too.
+
+Nothing claims the branch on origin. If the other machine does come back, no push is forced, so
+whichever machine pushes second is refused and reports its delivery as failed. No commit is lost.
+
+With saved state here the flag does nothing, because the state knows more than the branch does. It
+must not refuse either: an auto-restart reruns the same command line.
+
+### `scripts/epic.mjs`: `const baseMayHaveMoved = takeOver || tookOverHere(root, number);`
+
+A fresh clone has today's base, and the epic's branch was cut from an older one, so
+`branch_divergent` would refuse the first rerun of nearly every taken-over run, an `--accept`
+included. The check stops a run from resuming a branch that is not this epic's; here the progress
+file has already shown that it is. Runs that were not taken over are checked as before.
+
+### `scripts/take-over.mjs`: `export const keptTasks = ({ dag, progress, recorded }) => {`
+
+A ticket is kept only when its row in `docs/progress/<epic>.md` and the runner's own commits agree.
+The row alone is not enough, because a builder can edit that file. The worse error is keeping a
+ticket nobody built, since its dependants are then built on nothing, so every doubt means "build it
+again", which costs one lane.
+
+What each row needs:
+
+- `passed`: a merge on the branch's first-parent line that brings in the runner's `task <id>:`
+  commit, or that the runner titled `Merge task <id>`. A merger agent words its own merge, so the
+  lane's commit is read too. A lane finished by hand and merged by a merger agent may have neither,
+  and is built again.
+- `no-op`: nothing was merged, so the runner's `afk: update task status` commit must say it. A lane
+  cannot write one: its commits are replaced by one `task <id>:` commit, off the first-parent line.
+- `awaiting_acceptance`, and an accepted `gate: after`: never kept. Who accepted, and against which
+  review, was only in the old state. The task starts pending, resolves to `awaiting_acceptance`
+  once its dependencies pass, and the owner accepts it again.
+- A `gate: before` ticket is kept if it was merged, because a person released it to be built. If
+  not, it waits for its release as before.
+
+The last thing recorded counts: a ticket merged once, then reset and failed, is not kept.
+
+`integratedHead` is not rebuilt, so the baseline runs again. Changes to the epic's graph since the
+first launch are not noticed, because the old graph was in the old state.
+
+### `scripts/auto.mjs`: `if (!loaded && takenOver) saveState(state);`
+
+Saved before the later refusals (`--accept`, `--task`). The epic's branch is already in this clone
+by then, and without state a plain rerun would build the finished tickets again.
 
 ### `scripts/epic.mjs`: `for (const found of sharedBuildPaths(root)) {`
 
@@ -928,7 +979,7 @@ warning, never a halt — see the header of scripts/pr.mjs.
 Gated by `pr:` config — only `each` pushes at start. `once` defers to
 epic close; `off` never pushes.
 
-### `scripts/epic.mjs`: `const { runAuto } = await import("./auto.mjs");`
+### `scripts/epic.mjs`: `const { initialRunState, runAuto } = await import("./auto.mjs");`
 
 The DAG is handed over in memory. No spec file is written, ever.
 

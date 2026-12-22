@@ -467,6 +467,90 @@ test("under pr: each, the push after a ticket sends the commit that passed, not 
   assert.equal(stateOf(fx).prDelivery, undefined, output);
 });
 
+const GATED_LAST_BODY = UNGATED_BODY.replace("      depends_on: [301]", "      depends_on: [301]\n    303:\n      depends_on: [302]\n      gate: after");
+
+const firstMachineFinishes301 = (t) => {
+  const fx = fixture(payloadFor(GATED_LAST_BODY, [CHILD(301, "First"), CHILD(302, "Second"), CHILD(303, "Accept")]));
+  t.after(() => rmSync(fx.dir, { recursive: true, force: true }));
+  writeConfig(fx.repo, { ...readConfig(fx.repo), pr: "each" });
+  fx.git("add", ".");
+  fx.git("commit", "-m", "pr-each config");
+  const first = epic(fx, ["--task=301"]);
+  assert.equal(first.status, 0, `${first.stdout}\n${first.stderr}`);
+  assert.equal(stateOf(fx).tasks["301"].lifecycle, "passed");
+  return fx;
+};
+
+const freshMachine = (fx) => {
+  fx.git("checkout", "-q", "main");
+  writeFileSync(join(fx.repo, "landed-meanwhile.txt"), "main moved on\n");
+  fx.git("add", ".");
+  fx.git("commit", "-m", "other work");
+  assert.equal(fx.git("push", "-q", "origin", "main").status, 0);
+  const repo = join(fx.dir, "machine-2", "work");
+  assert.equal(spawnSync("git", ["clone", "-q", join(fx.dir, "remote.git"), repo]).status, 0);
+  const git = (...args) => spawnSync("git", args, { cwd: repo, encoding: "utf8" });
+  git("config", "user.email", "runner@example.test");
+  git("config", "user.name", "Runner Test");
+  return { ...fx, repo, git, worktrees: join(fx.dir, "machine-2", "worktrees"), epics: join(fx.dir, "machine-2", "epics") };
+};
+
+const wasBuiltHere = (fx, id) => existsSync(join(fx.repo, ".afk", "runs", id));
+
+test("--take-over continues an epic in a fresh clone: the finished ticket is kept, the rest is built, the gate still waits", { timeout: 300_000 }, (t) => {
+  const fx = freshMachine(firstMachineFinishes301(t));
+
+  const refused = epic(fx);
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /rerun with `--take-over`/);
+  assert.notEqual(fx.git("rev-parse", "--verify", BRANCH).status, 0, "a refusal creates no branch");
+
+  const result = epic(fx, ["--take-over"]);
+  const output = `${result.stdout}\n${result.stderr}`;
+  assert.equal(result.status, 0, output);
+  assert.match(output, /kept, finished on the branch: #301\./);
+  assert.match(output, /built again: #302\./);
+  assert.match(output, /lost with the old machine: gate delegations/);
+  assert.equal(wasBuiltHere(fx, "301"), false, output);
+  assert.equal(wasBuiltHere(fx, "302"), true, output);
+  const state = stateOf(fx);
+  assert.deepEqual(["301", "302", "303"].map((id) => state.tasks[id].lifecycle), ["passed", "passed", "awaiting_acceptance"], output);
+  assert.equal(state.prDelivery, undefined, output);
+
+  const accepted = epic(fx, ["--accept=303", "--take-over"]);
+  const said = `${accepted.stdout}\n${accepted.stderr}`;
+  assert.equal(accepted.status, 0, said);
+  assert.match(said, /--take-over has nothing to do/);
+  assert.equal(stateOf(fx).epicClose.lifecycle, "closed", said);
+  fx.git("fetch", "-q", "origin");
+  assert.match(fx.git("ls-tree", "--name-only", `origin/${BRANCH}`).stdout, /file-301\.txt\nfile-302\.txt/);
+  assert.equal(ghCalls(fx).filter(isPrCreate).length, 1, "the second machine reuses the pull request");
+});
+
+test("--take-over builds a ticket whose progress row says passed with no commit behind it, and a refused first try loses nothing", { timeout: 300_000 }, (t) => {
+  const first = firstMachineFinishes301(t);
+  const table = join(first.repo, "docs", "progress", `${EPIC_NUMBER}.md`);
+  const edited = readFileSync(table, "utf8").replace("| Second | pending |", "| Second | passed |");
+  assert.match(edited, /\| 302 \| Second \| passed \|/);
+  writeFileSync(table, edited);
+  first.git("commit", "-qam", "edit the table");
+  assert.equal(first.git("push", "-q", "origin", BRANCH).status, 0);
+
+  const fx = freshMachine(first);
+  const early = epic(fx, ["--take-over", "--worktree", "--accept=303"]);
+  assert.equal(early.status, 1, `${early.stdout}\n${early.stderr}`);
+  assert.match(early.stdout, /kept, finished on the branch: #301\./);
+  assert.match(early.stdout, /built again: #302\./);
+  assert.match(early.stderr, /cannot accept 303/);
+
+  const result = epic(fx, ["--worktree"]);
+  const output = `${result.stdout}\n${result.stderr}`;
+  assert.equal(result.status, 0, output);
+  assert.match(output, /builder 302 attempt 1 started/);
+  assert.doesNotMatch(output, /builder 301/);
+  assert.equal(onBranch(fx, "file-302.txt").status, 0, output);
+});
+
 test("default config (pr: once) pushes exactly once, at close", { timeout: 300_000 }, (t) => {
   const fx = fixture(payloadFor(UNGATED_BODY, [CHILD(301, "Provision"), CHILD(302, "Widget")]));
   t.after(() => rmSync(fx.dir, { recursive: true, force: true }));

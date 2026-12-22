@@ -2,6 +2,9 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **`afk epic <n> --take-over` continues an epic whose machine is gone (2026-12-22).**
+  In a clone with no saved run state, it fetches the epic's branch from origin, keeps each ticket that the progress table shows as finished and the runner's own commits confirm, and builds the rest. It prints both lists. Without the flag `afk epic` still refuses, because it cannot tell whether another machine is running the epic; the refusal now names the flag. A `gate: after` task must be accepted again. Gate delegations, the `--waive-user-facing` reason, `--instructions` and each ticket's checks, logs and cost are not on the branch and are lost. `afk start` takes the flag too. No config change.
+
 - **`ci-green` fails on a draft PR whose CI was skipped (2026-12-22).**
   Some projects' CI skips drafts and reports the check as skipped, which counted as green, so `afk merge` could merge a PR whose CI never ran. On a draft, any skipped check now fails the guardrail; the message says to run `gh pr ready <n>`, wait for the checks, then rerun. A draft with zero checks names the same command. This holds for a delegated gate too: it stays parked until the PR is ready and its checks pass, then `afk epic <n> --accept=<id> --delegated` or a rerun of the epic releases it. A ready PR with a skipped check passes as before if another check succeeded.
 

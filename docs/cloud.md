@@ -72,10 +72,23 @@ Never use `afk start` here. It detaches the run, and an idle session's machine p
   command with the same timeout.
 - **The machine was reclaimed.** It comes back as a fresh clone, without `.afk/state.json` or local
   branches. With `pr: each`, the epic's branch on GitHub holds every ticket that was integrated and
-  pushed. To keep them, merge that branch's pull request and put the remaining tickets in a new epic.
-  Without a pushed branch the finished tickets are lost and the epic starts again. If the epic's branch
-  had reached GitHub, `afk epic` refuses to start, because its push would be rejected. Do not fetch the
-  branch: without the state, the run would build the finished tickets again. To start over:
+  pushed. To continue from it, rerun with `--take-over`:
+
+  ```bash
+  node <path to coduo-afk>/afk.mjs epic <n> --runtime=direct --take-over
+  ```
+
+  - Use it only when the other machine is gone or its run is stopped. The runner cannot check that, so
+    without the flag `afk epic` refuses to start. If both do run, the second to push is refused.
+  - It keeps a ticket only if the branch's progress table says it finished and the runner's own commits
+    confirm it. It prints which tickets it keeps and which it builds again.
+  - Lost with the old machine: work that was not pushed, each ticket's checks, logs and cost, gate
+    delegations, the `--waive-user-facing` reason and `--instructions`. Pass those flags again if you
+    used them.
+  - A `gate: after` task needs your acceptance again, even if you had given it.
+  - Later reruns in the same session do not need the flag.
+- **You want to start the epic over instead.** This also applies without a pushed branch, where the
+  finished tickets are lost and you only do step 2.
   1. Delete the remote branch from your Mac. This discards its commits, and GitHub closes its pull
      request. The cloud session's proxy refuses branch deletion.
   2. Run the epic again.
