@@ -2515,7 +2515,10 @@ export const runAuto = async ({
       say(
         `AUTO: ${taskId} integrated and passed post-merge verification; ${cleanup.removed ? "worktree removed" : "worktree NOT removed (retried on next start)"}${cleanup.branchDeleted ? " and branch deleted" : ""}${cleanup.warning ? ` — ${cleanup.warning}` : ""}.`,
       );
-      if (pr === PR_EACH) prRefresh = prRefresh.then(() => refreshEpicPr(undefined, { skipPrePushHook: true }));
+      if (pr === PR_EACH) {
+        const passedCommit = headSha(root);
+        prRefresh = prRefresh.then(() => refreshEpicPr(undefined, { passedCommit }));
+      }
       recordOutcome(taskId, false);
     } else if (result.outcome === "rate_limited" && quotaExhaustedUntil(result.rateLimit, taskRuntime.integrationRateLimitWaitedMs ?? 0, LIMIT_TOTAL_MAX_MS)) {
       taskRuntime.lifecycle = "integration_failed";
@@ -2944,7 +2947,7 @@ export const runAuto = async ({
     });
   };
 
-  const refreshEpicPr = async (verifierReport, { skipPrePushHook = false } = {}) => {
+  const refreshEpicPr = async (verifierReport, { passedCommit = null } = {}) => {
     try {
       const { applyPrDelivery, ensureDraftPr, renderPrOutcome } = await import("./pr.mjs");
       const outcome = ensureDraftPr({
@@ -2956,7 +2959,7 @@ export const runAuto = async ({
         dag,
         state,
         verifierReport: verifierReport ?? undefined,
-        skipPrePushHook,
+        passedCommit,
       });
       const line = renderPrOutcome(outcome);
       if (line) say(`AUTO: ${line}`);
