@@ -70,7 +70,11 @@ branch exists). A guard that cannot say which way it fails is not finished.
   `afk salvage <id>` re-runs its checks and notes the new tip; never copy a note onto a commit
   it did not verify. Only `.afk-runs/<id>/ACTION-REQUIRED.md` reaches a branch, and
   `closeEpic` sweeps `.afk-runs/<id>/` and `.agents/evidence/<id>/` from the run branch after
-  the verifier and fix gate read them; task branches are never swept.
+  the verifier and fix gate read them; task branches are never swept. The Orchestrator then
+  publishes the images as PR artifacts (`docs/closeout.md`, "What is still yours").
+- A PR here carries its evidence in the Artifacts tab (`gh pr-artifact`, commands in
+  `coduo-implement`'s `references/evidence.md`), never as committed images or HTML. This repo is
+  public, so its artifacts are too.
 - Provider-specific command strings live in `buildAgentCommand` and its neighbours in
   `scripts/lib.mjs`, so the runner and its self-tests cannot drift.
 - A gate is green on the commands that ran. A command skipped on purpose goes on the gate event

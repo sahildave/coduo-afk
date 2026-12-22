@@ -81,7 +81,8 @@ oneWayDoors:
 
 # When an epic closes, the runner removes that epic's own `.afk-runs/<id>/` and
 # `.agents/evidence/<id>/` in one final commit, after the closeout review has
-# read them. Nothing reads them after that. `false` keeps them on the branch.
+# read them. The Orchestrator publishes the images on the PR's Artifacts tab from
+# the commit before it. `false` keeps them on the branch.
 # sweepRunArtefacts: true
 
 agent:
