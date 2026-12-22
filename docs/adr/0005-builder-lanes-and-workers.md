@@ -513,7 +513,7 @@ through `syncedPlugins`.
 
 Every recorded install, marked with whether it loads in this project: a
 user-scope install does, any other only when its `projectPath` is this
-project's main checkout. An epic worktree is never the recorded path. ONE
+project's main checkout. An install recorded for a worktree does not count. ONE
 filter, read by the lane settings and by stack.mjs's `pluginSkillDirs`: with
 two, the warning called `karpathy-guidelines` missing in mac-notes while its
 lanes kept `coduo`, installed only for shareling.

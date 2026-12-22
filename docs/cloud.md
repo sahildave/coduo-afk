@@ -31,6 +31,12 @@ You merge the pull request on github.com.
 
    - Start with `max_parallel: 1` instead of 2. A full Rust test build of Gitsu reached 16 GB, and the
      machine has a 30 GB disk.
+   - Add `CARGO_INCREMENTAL=0` and `CARGO_PROFILE_DEV_DEBUG=0`. With them Gitsu's build folder was
+     4.3 GB and memory peaked at about 12 GB. Without them the build ran out of memory in a 9 GB container.
+   - Add `NODE_OPTIONS=--max-old-space-size=4096` if the web build stops with no error. Node gives itself
+     2 GB on a machine with less than about 15 GB of memory, and Gitsu's web build needs more.
+   - If the crate compiles Swift with Xcode, as Habitlet's does, it cannot build on Linux. Skip its
+     Rust checks there and run tickets that touch it on a Mac.
 7. Set `pr: each` in the project's `.afk-setup/config.yaml`. The run then pushes the epic's branch after
    every ticket it integrates. The default, `once`, pushes only when the epic ends or when every task has
    passed and only acceptance is left. A run that stops at a `gate: before` task has pushed nothing, so
@@ -40,6 +46,8 @@ You merge the pull request on github.com.
 
 1. Attach only the project to the session, on its base branch. A session with several repositories
    attached runs no repository's hooks, so the project's own setup (`npm ci`, skills) would not run.
+   Repositories attached to the environment count too. If it has any, ask Claude to run the project's
+   setup script first (`scripts/cloud-setup.sh` in Gitsu).
 2. Ask Claude to clone the runner, the public repository `sahildave/coduo-afk`, inside the session
    but outside the project's checkout.
 3. Ask Claude to run `node <path to coduo-afk>/afk.mjs epic <n> --runtime=direct` from the project
@@ -85,7 +93,7 @@ waiting until you accept it.
 - REST reads and writes through the proxy: pushing the branch, opening the draft pull request, and
   commenting on the pull request and the epic.
 
-## Not proven yet
+## Known limit
 
-- Recording a baseline status through the proxy.
-- Cloning the runner through the proxy.
+The proxy refuses the commit status that records a passed baseline (403). The run goes on, and other
+machines run the baseline again.
