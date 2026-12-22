@@ -228,7 +228,7 @@ export const ROLES = {
     name: 'implementer',
     unattended: true,
     prompt: implementerPrompt,
-    model: 'claude-opus-5-5',
+    model: 'claude-opus-5-6',
     permissions: {
       deny: [...CREDENTIAL_DENY, ...SUBAGENT_DENY, ...HOME_EDIT_DENY],
       guardProjectRoot: true,

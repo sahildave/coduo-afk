@@ -2,6 +2,9 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **Usage reports price Opus 5.6, Sonnet 5.6 and Fable 5.2 (2026-12-22).** Opus 5.6 used to be priced as Opus 5, a quarter too high.
+- **Claude agents default to Opus 5.6 (2026-12-22).** It replaces Opus 5.5 as the default for the builder, the reviewers, the critical tier and the retry after another provider fails, at the same price and effort. The reflector stays on Sonnet 5. A repo that names a model in its config keeps that model.
+
 - **A closeout review whose `/code-review` did not run recommends `inconclusive`, never `clean` (2026-12-22).**
   Epic #120's verifier called `/code-review cloud-mode`. In a cloud session, without the personal skill, Claude Code's built-in `/code-review` read that as the branch to review and found nothing. The verifier now passes the range `<base>...HEAD`, retries once with shas when the skill reports no diff or no base on a branch that has one, and then reviews by hand and lists `/code-review` in `skipped`. A report that lists it is `inconclusive`, so the closeout posts no coduo-land-pr review marker. No config change.
 

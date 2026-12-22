@@ -332,7 +332,7 @@ at integration for a passed lane, at `afk finish` for a retained one. Neither ca
 outcome: a non-zero exit is a log line, and a hook is cut off after 60 s.
 
 
-Builders run the `claude` CLI, and default to `claude-opus-5-5` with medium reasoning effort and
+Builders run the `claude` CLI, and default to `claude-opus-5-6` with medium reasoning effort and
 bypassed permissions. `claude` is the only supported `agent.command`. Integration is always serial
 even when builders are parallel.
 
@@ -386,7 +386,7 @@ inherits the parent's choice rather than resetting to Claude. There is deliberat
 |  | `afk` | `afk-codex` |
 | --- | --- | --- |
 | CLI | `claude -p --output-format stream-json` | `codex exec --json` |
-| Model | `agent.model` (default `claude-opus-5-5`) | the role's tier, below |
+| Model | `agent.model` (default `claude-opus-5-6`) | the role's tier, below |
 | Effort | `agent.reasoningEffort` | the role's tier, below |
 | Filesystem cap | a `--settings` permission profile | `--sandbox read-only` / `workspace-write` |
 | Runtimes | `direct` and `herdr` | `direct` only |

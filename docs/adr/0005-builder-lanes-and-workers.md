@@ -2060,7 +2060,7 @@ that happens to be running the suite.
 
 ### `scripts/worker.test.mjs`: `assert.deepEqual(built.verification.agent,`
 
-The implementer role pins claude-opus-5-5 over the config's senior
+The implementer role pins claude-opus-5-6 over the config's senior
 `agent.model`; effort still inherits the config's `low`.
 
 ### `scripts/worker.test.mjs`: `process.env.AFK_BACKEND = "claude";`

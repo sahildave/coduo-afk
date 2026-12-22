@@ -37,6 +37,8 @@ test("prices: dated ids resolve, unknown models are unpriced, 1h cache writes co
   assert.equal(costOf("gpt-5", { input: 1, output: 1, cacheRead: 1, cacheWrite5m: 1, cacheWrite1h: 1 }), null);
   const m = 1e6;
   assert.equal(costOf("claude-opus-5-5", { input: m, output: m, cacheRead: m, cacheWrite5m: m, cacheWrite1h: m }), 4 + 20 + 0.2 + 5 + 8);
+  assert.equal(costOf("claude-fable-5-2", { input: m, output: m, cacheRead: m, cacheWrite5m: 0, cacheWrite1h: 0 }), 8 + 40 + 0.2);
+  for (const [newer, older] of [["claude-opus-5-6", "claude-opus-5-5"], ["claude-sonnet-5-6", "claude-sonnet-5-5"]]) assert.deepEqual(priceOf(newer), priceOf(older));
   assert.equal(costOf("claude-sonnet-5-5", { input: m, output: m, cacheRead: m, cacheWrite5m: 0, cacheWrite1h: 0 }), 2 + 10 + 0.1);
 });
 

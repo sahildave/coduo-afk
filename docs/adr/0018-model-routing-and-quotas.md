@@ -14,7 +14,7 @@ An assignment is
 and a task with no assignment builds exactly as it did before routing
 existed: on the backend the executable selected, at the role's own tier.
 
-### `scripts/builder-routing.mjs`: `export const CLAUDE_FALLBACK_MODEL = "claude-opus-5-5";`
+### `scripts/builder-routing.mjs`: `export const CLAUDE_FALLBACK_MODEL = "claude-opus-5-6";`
 
 What a Codex lane falls back to when its quota read fails, when it reports
 exhaustion, or when its login is gone. Named, not read from the role tier,
