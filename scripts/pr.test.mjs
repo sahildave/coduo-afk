@@ -23,6 +23,7 @@ import {
 } from "./pr.mjs";
 import { parseVerifierOutput } from "./verifier.mjs";
 import { prMode, PR_OFF, PR_ONCE, PR_EACH } from "./pr.mjs";
+import { run } from "./lib.mjs";
 import { epicWorktree } from "./worktree.mjs";
 import { freePort } from "./free-port.mjs";
 
@@ -167,7 +168,7 @@ test("with no PR and commits on the branch, it opens a draft PR", () => {
   assert.deepEqual(outcome.warnings, []);
   assert.ok(exec.saw(/pulls' -F draft=true /), "draft, never a ready PR");
   assert.ok(exec.saw(/-f 'base=main' -f 'head=feat\/255-keymap' -f 'title=/));
-  assert.ok(exec.saw(/git push -u origin 'feat\/255-keymap'/), "pushed anyway");
+  assert.ok(exec.saw(/git push --no-verify -u origin 'feat\/255-keymap'/), "pushed anyway");
 });
 
 test("the body handed to gh is the rendered view, passed as a file", () => {
@@ -238,8 +239,43 @@ test("a branch missing from the remote is pushed before the PR is opened", () =>
     [CREATE_PR, ok(JSON.stringify(restPull({ number: 7 })))],
   ]);
   assert.equal(outcome.action, "created");
-  assert.ok(exec.saw(/git push -u origin 'feat\/255-keymap'/));
+  assert.ok(exec.saw(/git push --no-verify -u origin 'feat\/255-keymap'/));
   assert.match(outcome.notes[0], /pushed `feat\/255-keymap` to origin/);
+});
+
+test("the epic branch reaches origin past a pre-push hook that refuses", () => {
+  const dir = mkdtempSync(join(tmpdir(), "afk-pr-hook-"));
+  try {
+    const origin = join(dir, "origin.git");
+    const root = join(dir, "work");
+    const git = (...args) => {
+      const result = spawnSync("git", args, { cwd: root, encoding: "utf8" });
+      assert.equal(result.status, 0, `git ${args.join(" ")}: ${result.stderr}`);
+      return result.stdout.trim();
+    };
+    mkdirSync(root);
+    spawnSync("git", ["init", "-q", "--bare", "-b", "main", origin]);
+    git("init", "-q", "-b", "main");
+    git("config", "user.email", "runner@example.test");
+    git("config", "user.name", "Runner Test");
+    git("remote", "add", "origin", origin);
+    git("commit", "-q", "--allow-empty", "-m", "base");
+    git("checkout", "-q", "-b", DAG.branch);
+    git("commit", "-q", "--allow-empty", "-m", "ticket");
+    const hooks = join(dir, "hooks");
+    mkdirSync(hooks);
+    writeFileSync(join(hooks, "pre-push"), "#!/bin/sh\necho 'this hook needs a Mac' >&2\nexit 1\n", { mode: 0o755 });
+    git("config", "core.hooksPath", hooks);
+    assert.match(spawnSync("git", ["push", "origin", DAG.branch], { cwd: root, encoding: "utf8" }).stderr, /needs a Mac/);
+
+    const gh = fakeExec([NO_PR, [CREATE_PR, ok(JSON.stringify(restPull({ number: 7 })))]]);
+    const { outcome } = ensure([], { root, exec: (command, options) => (command.startsWith("gh ") ? gh(command) : run(command, options)) });
+    assert.deepEqual(outcome.warnings, []);
+    assert.equal(outcome.action, "created");
+    assert.equal(git("ls-remote", "origin", `refs/heads/${DAG.branch}`).split("\t")[0], git("rev-parse", "HEAD"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("an unauthenticated gh warns and names the fix; the run is not failed", () => {

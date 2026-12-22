@@ -758,12 +758,12 @@ extra gate run; nothing else.
 
 **What it means.** Every task passed and the epic closed, but its branch never
 reached the remote, so there is no PR (#179). The text after `push refused:`
-(or `PR create failed:`) is the refusing step's own output, usually a pre-push
-hook's message. Before the epic closes the same failure shows as `PR not
+(or `PR create failed:`) is the refusing step's own output, such as a rejected
+non-fast-forward push. The runner's push skips the project's pre-push hook. Before the epic closes the same failure shows as `PR not
 delivered · push refused at <time>: <message>` (or `PR create failed at …`). `.afk/state.json` holds it
 under `prDelivery`; the next push and PR render that land clear it.
 
-**Do this.** Fix what the hook complained about on the epic branch, then run
+**Do this.** Fix what the message names, then run
 `afk finish --push`. It pushes the branch, opens or refreshes the PR from run
 state whatever the `pr:` mode, and clears `prDelivery` once both land. A failed
 PR-body refresh on a PR that already exists does not count as undelivered.

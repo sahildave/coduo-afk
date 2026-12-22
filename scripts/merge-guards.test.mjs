@@ -137,6 +137,7 @@ const fakeGh = (script = []) => {
   return gh;
 };
 const prList = [/^gh api 'repos\/[^']+\/pulls\?/, { stdout: JSON.stringify([restPull({ number: 42 })]) }];
+const readyPrList = [prList[0], { stdout: JSON.stringify([restPull({ number: 42, isDraft: false })]) }];
 const checks = (rows, extra = {}) => [/^gh pr checks/, { stdout: JSON.stringify(rows), ...extra }];
 
 const ctxFor = (fx, extra = {}) => ({
@@ -275,7 +276,7 @@ test("must-fix-one-way fails on a door named by the line or by the fixer's files
 test("ci-green: success passes, a running check waits, a failed one fails, zero checks fail", () => {
   const fx = makeRepo();
   try {
-    const green = guard("ci-green", fx, { gh: fakeGh([prList, checks([{ name: "test", state: "SUCCESS" }, { name: "lint", state: "SKIPPED" }])]) });
+    const green = guard("ci-green", fx, { gh: fakeGh([readyPrList, checks([{ name: "test", state: "SUCCESS" }, { name: "lint", state: "SKIPPED" }])]) });
     assert.equal(green.status, "pass", green.evidence);
     assert.equal(green.evidence, "test: success, lint: skipped");
 
@@ -291,6 +292,40 @@ test("ci-green: success passes, a running check waits, a failed one fails, zero 
     const zero = guard("ci-green", fx, { gh: fakeGh([prList, [/^gh pr checks/, { status: 1, stdout: "", stderr: "no checks reported on the 'feat' branch" }]]) });
     assert.equal(zero.status, "fail");
     assert.match(zero.evidence, /zero checks/);
+  } finally {
+    cleanup(fx);
+  }
+});
+
+test("ci-green: a draft PR whose CI was skipped fails and names `gh pr ready`; a draft whose checks all ran passes", () => {
+  const fx = makeRepo();
+  try {
+    const skipped = guard("ci-green", fx, { gh: fakeGh([prList, checks([{ name: "check / check", state: "SKIPPED" }, { name: "lint", state: "SUCCESS" }])]) });
+    assert.equal(skipped.status, "fail", skipped.evidence);
+    assert.match(skipped.evidence, /PR #42 is a draft and its CI was skipped \(check \/ check\)/);
+    assert.match(skipped.evidence, /`gh pr ready 42`, wait for the checks, then rerun/);
+
+    const ran = guard("ci-green", fx, { gh: fakeGh([prList, checks([{ name: "test", state: "SUCCESS" }])]) });
+    assert.equal(ran.status, "pass", ran.evidence);
+
+    const red = guard("ci-green", fx, { gh: fakeGh([prList, checks([{ name: "test", state: "FAILURE" }, { name: "lint", state: "SKIPPED" }], { status: 1 })]) });
+    assert.equal(red.status, "fail");
+    assert.match(red.evidence, /test: failure/, "a red check stays visible beside a skipped one");
+  } finally {
+    cleanup(fx);
+  }
+});
+
+test("ci-green: zero checks name `gh pr ready` on a draft PR only", () => {
+  const fx = makeRepo();
+  try {
+    const draft = guard("ci-green", fx, { gh: fakeGh([prList, checks([])]) });
+    assert.equal(draft.status, "fail");
+    assert.match(draft.evidence, /zero checks.*`merge\.ci: none`.*`gh pr ready 42`/);
+
+    const ready = guard("ci-green", fx, { gh: fakeGh([readyPrList, checks([])]) });
+    assert.equal(ready.status, "fail");
+    assert.doesNotMatch(ready.evidence, /gh pr ready/);
   } finally {
     cleanup(fx);
   }

@@ -431,8 +431,9 @@ const ciGreen = (c) => {
     if (/no checks reported/i.test(`${result.stderr ?? ""}${result.stdout ?? ""}`)) checks = [];
     else return fail(name, `gh could not list the checks on PR #${pr.number}: ${String(result.stderr ?? "").trim() || "no output"}`);
   }
+  const startDraftCi = `run \`gh pr ready ${pr.number}\`, wait for the checks, then rerun`;
   if (!checks.length) {
-    if (c.config?.merge?.ci !== "none") return fail(name, `PR #${pr.number} has zero checks (set \`merge.ci: none\` if this project has no CI)`);
+    if (c.config?.merge?.ci !== "none") return fail(name, `PR #${pr.number} has zero checks (set \`merge.ci: none\` if this project has no CI)${pr.isDraft ? `. It is a draft, and CI may skip drafts: ${startDraftCi}` : ""}`);
     const gate = c.gate();
     const baseline = c.state?.lastGreenBaseline ?? null;
     if (gate?.status === "passed" && c.current(gate.head)) return pass(name, `zero checks, \`merge.ci: none\`; the fix gate passed at ${short(gate.head)}`);
@@ -441,6 +442,8 @@ const ciGreen = (c) => {
   }
   const listed = checks.map((check) => `${check.name}: ${String(check.state).toLowerCase()}`).join(", ");
   const states = checks.map((check) => String(check.state ?? "").toUpperCase());
+  const skipped = checks.filter((_, index) => states[index] === "SKIPPED").map((check) => check.name);
+  if (pr.isDraft && skipped.length) return fail(name, `PR #${pr.number} is a draft and its CI was skipped (${skipped.join(", ")}): ${startDraftCi}. Checks: ${listed}`);
   if (states.some((state) => !CHECK_PASS.has(state) && !CHECK_WAIT.has(state))) return fail(name, listed);
   if (states.some((state) => CHECK_WAIT.has(state))) return wait(name, listed);
   return pass(name, listed);
