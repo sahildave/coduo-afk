@@ -110,7 +110,8 @@ import { classifyGateFailure, earnsGateRerun, recordGateRerun } from "./supervis
 import { infisicalBlocker, infisicalSessionMissing, usesInfisicalRun } from "./infisical.mjs";
 import { modelSwitchLine } from "./model-check.mjs";
 import { quotaExhaustedUntil } from "./agent-stats.mjs";
-import { closeHerdrEpic, closeHerdrLane } from "./runtime-herdr.mjs";
+import { closeHerdrEpic, closeHerdrLane, mainCheckout } from "./runtime-herdr.mjs";
+import { missingSkillWarnings } from "./stack.mjs";
 import { builderRoute, checkCodexQuota, checkProviderQuotas, routingTiers, tierDispatch } from "./builder-routing.mjs";
 import { JEV_TIMEOUT_MS, routeTasks } from "./tier-router.mjs";
 import { roleAgent, roleFor } from "./roles.mjs";
@@ -1423,7 +1424,7 @@ export const runAuto = async ({
       ...preflightProbeOverrides,
       warnings: probeWarnings,
     });
-    for (const warning of [...probeWarnings, ...preflightWarnings({ tasks: lanes, packageJson: readPackageJson(root) })]) say(`AUTO: preflight warning: ${warning}`);
+    for (const warning of [...probeWarnings, ...preflightWarnings({ tasks: lanes, packageJson: readPackageJson(root) }), ...missingSkillWarnings({ config, projectRoot: mainCheckout(root) })]) say(`AUTO: preflight warning: ${warning}`);
     if (blockers.length) {
       for (const blocker of blockers)
         say(`AUTO: ${preflightLine(blocker)}`);

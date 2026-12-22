@@ -166,7 +166,7 @@ Reads the leading `---` block when there is one, so a body that merely mentions 
 
 ### `scripts/stack.mjs`: `export const resolveSkill = (name, { pluginDirs, stores }) => {`
 
-Resolve one name. `<plugin>:<skill>` goes to the plugin's skills dir; anything else to the local stores. Returns `{ ok }` or `{ ok: false, reason }` — the reason names WHICH half failed, because "not installed" and "installed but not enabled here" need different fixes.
+Resolve one name. `<plugin>:<skill>` goes to the plugin's skills dir; anything else to the local stores, then, when no store has it, to every enabled plugin, as a session does. Returns `{ ok }` or `{ ok: false, reason }` — the reason names WHICH half failed, because "not installed" and "installed but not enabled here" need different fixes.
 
 ### `scripts/stack.mjs`: `export const skillNamesIn = (roles = {}) =>`
 
@@ -175,6 +175,10 @@ Every skill name a `roles:` block hands to an agent, with where it came from.
 ### `scripts/stack.mjs`: `export const deadNames = (named, projectRoot = root) => {`
 
 The names that do not resolve, de-duplicated by name, each with every site.
+
+### `scripts/stack.mjs`: `export const missingSkillWarnings = ({ config, projectRoot = root, home = process.env.AFK_CONTEXT_HOME ?? homedir() }) => {`
+
+Preflight's one line about `always` and required skills nothing on this host provides. FAIL DIRECTION: open. A missing skill weakens a lane, while a blocker would stop projects that still list a retired skill. `offer` is left out because an agent reads those only when relevant. Callers pass the main checkout, because a project-scoped plugin install records that path and not an epic worktree's.
 
 ### `scripts/stack.mjs`: `const MANIFEST_PATH = join(runnerRoot, "plugin-skills.json");`
 

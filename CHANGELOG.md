@@ -2,6 +2,11 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **A lane keeps the plugin that provides a skill its role lists by bare name (2026-12-22).**
+  A role that lists `tdd` got it only from a loose skill store. Where the skill comes from an installed plugin, as in a Claude Code cloud session, the lane's settings switched that plugin off and the agent ran on with `Unknown skill: tdd`. A bare name in `always`, `offer` or a role's required skills now keeps every enabled plugin that has a skill of that name, unless a loose skill has it. Settings do not change on a host where every listed name is a loose skill. `afk stack lint` and `afk stack detect` resolve bare names the same way. They also now find skills synced from claude.ai and skills a plugin lists in its `plugin.json`, such as the nested ones in `mattpocock-skills`.
+
+- **Preflight warns about skills an agent will not find (2026-12-22).** One line names each `always` or required skill that no loose store or enabled plugin provides, with its roles. It never blocks a run. No config change.
+
 - **With `INFISICAL_WRAPPED=1` set, a check that goes through `npm run infisical` needs no Infisical login (2026-12-22).**
   A project's wrapper script can already run its command bare when that variable is set, but the runner still refused with "Infisical login expired", so such a project could not run in a Claude Code cloud session. The preflight probe, the probe before each baseline and integration gate, `afk preflight --baseline` and `afk validate --unattended` now skip those checks. A check that calls `infisical run` directly still needs a login. No config change; without the variable nothing changes. Setup is in `docs/cloud.md`.
 

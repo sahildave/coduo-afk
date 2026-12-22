@@ -429,7 +429,8 @@ role.
 Two mechanisms, because one does not reach the other's half:
 
 - `enabledPlugins: { "<plugin>@<marketplace>": false }` for every plugin the
-  role's lists name no skill of. This removes the plugin's skills AND its
+  role's lists name no skill of, by `plugin:skill` or by a bare name no loose
+  store has. This removes the plugin's skills AND its
   hooks. `skillOverrides` does not reach plugin skills (measured), so this is
   the only way to drop them.
 - `skillOverrides: { <name>: "off" }` for every loose skill (the four stores
@@ -488,14 +489,22 @@ name per text: with some 260 names and 400 texts that took 86 s per command.
 The files a plugin could be keeping `<plugin>:<skill>` in, in the order worth
 trying: `skills/<skill>/SKILL.md`, `commands/<skill>.md`, and the
 single-skill plugin whose `SKILL.md` sits at its root under the plugin's own
-name (`claude-reflect:claude-reflect`). ONE definition: stack.mjs's
-`resolveSkill` and manifest builder import it, and `pluginSkillTexts` below
-enumerates the same three layouts.
+name (`claude-reflect:claude-reflect`), then what the plugin's own manifest
+lists (`manifestSkills`). ONE definition: stack.mjs's `resolveSkill` and
+manifest builder import it, and `pluginSkillTexts` below enumerates the same
+layouts.
+
+### `scripts/lane-context.mjs`: `const manifestSkills = (pluginRoot) =>`
+
+`skills` in `.claude-plugin/plugin.json` adds to the default `skills/` folder.
+An entry is one skill's folder or a folder of them. The upstream
+`mattpocock-skills` keeps `tdd` in `skills/engineering/tdd` and is found only
+this way.
 
 ### `scripts/lane-context.mjs`: `const pluginSkillTexts = (pluginKeys, home) => {`
 
 Every skill and command of every enabled plugin, as `plugin:skill` -> text,
-across all three layouts of `pluginSkillCandidates`.
+across every layout of `pluginSkillCandidates`.
 Installed plugins resolve through `installed_plugins.json` (every recorded
 install path, so a stale version only over-reads); synced ones live under
 `plugins/synced/<account>/<plugin>/skills`.
@@ -563,6 +572,26 @@ FAIL DIRECTION: a skill three references away is off, and a lane that wants it
 can fail in silence, as the header says of any unlisted name. Over-keeping is
 still the safe error for what a role lists; this bounds it, and listing the
 skill keeps it.
+
+### `scripts/lane-context.mjs`: `const pluginsProviding = (bareName, inventory) => Object.keys(inventory?.references ?? {})`
+
+A bare name (`tdd`) can live in a plugin and nowhere else: a cloud session has
+no loose skills, only installed plugins. Keeping a plugin only for
+`plugin:skill` names switched `coduo` and `mattpocock-skills` off there, and
+the agent answered `Unknown skill: tdd` and carried on.
+
+- A loose skill of that name wins and keeps no plugin, so a Mac does not load
+  the skill twice.
+- Two plugins with the same bare name are both kept, which is what an ordinary
+  session has. Picking one could pick the copy that does not load here.
+- A name the role denies keeps no plugin.
+- Only names the role lists count. A bare name that a skill's text or the
+  repo's instruction files mention pulls in loose skills, never a plugin.
+
+### `scripts/lane-context.mjs`: `export const syncedPluginRoots = (home = homedir()) => Object.fromEntries(syncedPluginKeys(home).flatMap((key) => {`
+
+Where each synced plugin's skills are, for `deadNames` in stack.mjs. Synced
+plugins load in every session, so a name one provides is not dead.
 
 ### `scripts/lane-context.mjs`: `export const laneContextSettings = (role, config, inventory) => {`
 

@@ -140,6 +140,62 @@ const fixtureHost = (base) => {
   return { home, project };
 };
 
+const pluginOnlyHost = (base, { providers, loose = [], enabled = Object.keys(providers) }) => {
+  const home = join(base, "home");
+  const project = join(home, "repo");
+  const file = (path, text) => { mkdirSync(join(path, ".."), { recursive: true }); writeFileSync(path, text); };
+  const installed = {};
+  for (const [key, skills] of Object.entries(providers)) {
+    const installPath = join(home, ".claude", "plugins", "cache", key.replace("@", "-"));
+    const nested = skills.filter((skill) => skill.includes("/"));
+    if (nested.length) file(join(installPath, ".claude-plugin", "plugin.json"), JSON.stringify({ skills: nested.map((skill) => `./skills/${skill}`) }));
+    for (const skill of skills) file(join(installPath, "skills", skill, "SKILL.md"), `---\nname: ${skill}\n---\n`);
+    installed[key] = [{ scope: "user", installPath }];
+  }
+  for (const skill of loose) file(join(home, ".claude", "skills", skill, "SKILL.md"), `---\nname: ${skill}\n---\n`);
+  file(join(home, ".claude", "plugins", "installed_plugins.json"), JSON.stringify({ version: 2, plugins: installed }));
+  file(join(home, ".claude", "settings.json"), JSON.stringify({ enabledPlugins: Object.fromEntries(enabled.map((key) => [key, true])) }));
+  mkdirSync(project, { recursive: true });
+  return { home, project };
+};
+
+const settingsOn = (host, roleName, spec) => {
+  const base = mkdtempSync(join(tmpdir(), "afk-ctx-bare-"));
+  try {
+    const { home, project } = pluginOnlyHost(base, host);
+    return laneContextSettings(roleFor(roleName), { roles: { [roleName]: spec } }, hostInventory(project, home));
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+};
+
+const CLOUD_PLUGINS = {
+  "coduo@coduo-skills": ["coduo-implement"],
+  "mattpocock-skills@coduo-skills": ["engineering/tdd", "engineering/code-review", "engineering/diagnosing-bugs"],
+  "radar@coduo-skills": ["radar"],
+};
+
+test("a bare name only a plugin provides keeps that plugin, from always, offer and requiredSkills alike", () => {
+  const off = (roleName, spec) => Object.keys(settingsOn({ providers: CLOUD_PLUGINS }, roleName, spec).enabledPlugins);
+  assert.deepEqual(off("implementer", { always: ["coduo-implement", "tdd"] }), ["radar@coduo-skills"]);
+  assert.deepEqual(off("implementer", { offer: ["diagnosing-bugs"] }), ["coduo@coduo-skills", "radar@coduo-skills"]);
+  assert.deepEqual(off("verifier", {}), ["coduo@coduo-skills", "radar@coduo-skills"], "the verifier requires code-review");
+});
+
+test("a bare name a loose skill has keeps no plugin, so no skill loads twice", () => {
+  const settings = settingsOn({ providers: CLOUD_PLUGINS, loose: ["coduo-implement", "tdd"] }, "implementer", { always: ["coduo-implement", "tdd"] });
+  assert.deepEqual(settings.enabledPlugins, Object.fromEntries(Object.keys(CLOUD_PLUGINS).map((key) => [key, false])));
+});
+
+test("a bare name two plugins provide keeps both, as an ordinary session has them", () => {
+  const providers = { "one@m": ["tdd"], "two@m": ["tdd"], "three@m": ["other"] };
+  assert.deepEqual(settingsOn({ providers }, "implementer", { always: ["tdd"] }).enabledPlugins, { "three@m": false });
+});
+
+test("a denied bare name keeps no plugin", () => {
+  assert.equal(settingsOn({ providers: { "panes@m": ["herdr"] } }, "implementer", { offer: ["herdr"] }).enabledPlugins["panes@m"], false);
+});
+
 test("a skill reference may carry arguments: `agent-device screenshot` names agent-device", () => {
   const refs = skillReferences(new Map([["a", "Run `agent-device screenshot --out x.png`."], ["agent-device", ""], ["check", "`check:all` is a script"], ["a2", ""]]));
   assert.deepEqual(refs.a, ["agent-device"]);
