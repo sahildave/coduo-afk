@@ -341,7 +341,7 @@ Every other role stays on Claude. `afk status` prints one routing row per task:
 
 ```
 builder routing (preferred → actual · reason):
-  #401: codex/gpt-5.6-luna → claude/claude-opus-5-5 · Codex reported its usage limit exhausted; retried on Claude Opus
+  #401: codex/gpt-5.6-luna → claude/claude-opus-5-6 · Codex reported its usage limit exhausted; retried on Claude Opus
 ```
 
 The reason says why a Codex task ran on Claude Opus:
@@ -383,7 +383,7 @@ At launch the runner asks Jev about each ticket and writes a tier into
 ```
 builder routing (preferred → actual · reason):
   #501: routine tier → codex/gpt-6.1-sol · routine: codex has the most quota (70%) · tier routine · pattern_named 0.90, concrete_criteria 0.85, scope 0 (confidence 0.88) · jev jev-1.14.2
-  #502: critical tier → claude/claude-opus-5-5 · critical: sensitive 0.91, scope 1 (confidence 0.80) · tier critical · …
+  #502: critical tier → claude/claude-opus-5-6 · critical: sensitive 0.91, scope 1 (confidence 0.80) · tier critical · …
 ```
 
 - **`tier router skipped: no TYPESAFE_API_KEY …`** (once, at the top): the run
@@ -406,7 +406,7 @@ routing:
       - codex/gpt-6.1-sol@medium
 ```
 
-Every agent the runner starts gets `AFK_CRITICAL_MODEL`, the model of the critical tier's first `claude/` entry (`claude-opus-5-5` when it has none), so a repo script that calls `claude -p` itself can default to `${AFK_CRITICAL_MODEL:-opus}`.
+Every agent the runner starts gets `AFK_CRITICAL_MODEL`, the model of the critical tier's first `claude/` entry (`claude-opus-5-6` when it has none), so a repo script that calls `claude -p` itself can default to `${AFK_CRITICAL_MODEL:-opus}`.
 
 To recalibrate the thresholds (`TIER_THRESHOLDS` in scripts/tier-router.mjs)
 against tickets with known outcomes, on a machine with the key and `gh`:

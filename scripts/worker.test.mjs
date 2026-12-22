@@ -423,7 +423,7 @@ test("the same lane under Claude records claude, and asks for no Codex flag", as
     assert.equal(built.outcome, "ready_to_integrate", JSON.stringify(built.verification?.checks));
     assert.deepEqual(built.verification.producedFiles, ["source.txt"]);
     assert.deepEqual(built.verification.agent,
-      { backend: "claude", model: "claude-opus-5-5", reasoningEffort: "low" });
+      { backend: "claude", model: "claude-opus-5-6", reasoningEffort: "low" });
     const args = argv();
     assert.equal(args.includes("--add-dir"), false);
     assert.equal(args.includes("--sandbox"), false);
@@ -494,7 +494,7 @@ test("a fake mixed Herdr run launches the Codex-assigned task as a Codex agent i
     const config = { ...CODEX_CONFIG, agent: { ...CODEX_CONFIG.agent, runtime: "herdr" } };
     const state = { builderRouting: { assignments: {
       204: { preferredBackend: "codex", model: "gpt-5.6-luna", reasoningEffort: "max", reason: "bounded edit" },
-      205: { preferredBackend: "claude", model: "claude-opus-5-5", reasoningEffort: null, reason: "default" },
+      205: { preferredBackend: "claude", model: "claude-opus-5-6", reasoningEffort: null, reason: "default" },
     } } };
     const launches = [];
     const runHerdr = async ({ role, worktree, agent, promptPath }) => {
@@ -523,7 +523,7 @@ test("a fake mixed Herdr run launches the Codex-assigned task as a Codex agent i
     assert.equal(codexLaunch.args[codexLaunch.args.indexOf("--cd") + 1], lane.worktree, "the Codex agent runs in its own lane");
     assert.equal(claudeLaunch.worktree, secondLane.worktree);
     assert.equal(claudeLaunch.args[claudeLaunch.args.indexOf("--kind") + 1], "claude");
-    assert.equal(claudeLaunch.args[claudeLaunch.args.indexOf("--model") + 1], "claude-opus-5-5");
+    assert.equal(claudeLaunch.args[claudeLaunch.args.indexOf("--model") + 1], "claude-opus-5-6");
     assert.deepEqual(built["204"].verification.agent, { backend: "codex", model: "gpt-5.6-luna", reasoningEffort: "max" });
     assert.equal(built["205"].verification.agent.backend, "claude");
     for (const role of ["plan-reviewer", "integrator", "verifier", "fixer"])
