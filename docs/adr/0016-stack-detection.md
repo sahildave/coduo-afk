@@ -176,7 +176,7 @@ The names that do not resolve, de-duplicated by name, each with every site.
 
 ### `scripts/stack.mjs`: `export const missingSkillWarnings = ({ config, projectRoot = root, home = process.env.AFK_CONTEXT_HOME ?? homedir() }) => {`
 
-Preflight's one line about `always` and required skills nothing on this host provides. FAIL DIRECTION: open. A missing skill weakens a lane, while a blocker would stop projects that still list a retired skill. `offer` is left out because an agent reads those only when relevant. Callers pass the main checkout, because a project-scoped plugin install records that path and not an epic worktree's.
+Preflight's one line about `always` and required skills nothing on this host provides. FAIL DIRECTION: open. A missing skill weakens a lane, while a blocker would stop projects that still list a retired skill. `offer` is left out because an agent reads those only when relevant. Callers pass the main checkout, which is where an untracked `.claude/settings.local.json` lives.
 
 ### `scripts/stack.mjs`: `const MANIFEST_PATH = join(runnerRoot, "plugin-skills.json");`
 
