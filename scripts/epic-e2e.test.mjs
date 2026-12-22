@@ -558,7 +558,7 @@ test("a failed quota read sends that lane to Claude Opus and the next Codex lane
       : { allowed: true, reason: "fresh" }),
     builder: async ({ task, backend, model }) => { launched.push([task.id, backend, model]); return FAILED_BUILD; },
   });
-  assert.deepEqual(launched, [["401", "claude", "claude-opus-5-5"], ["402", "codex", "gpt-5.6-luna"]]);
+  assert.deepEqual(launched, [["401", "claude", "claude-opus-5-6"], ["402", "codex", "gpt-5.6-luna"]]);
   assert.equal(probes, 2, "the second lane read its own quota");
   const state = stateOf(fx);
   assert.match(state.tasks["401"].builderRuns[0].reason, /quota-axi timed out/);
@@ -597,15 +597,15 @@ for (const [label, failure, reason] of [
         if (task.id === "401" && backend === "codex") {
           return { ...failure, verification: { agentExitCode: 1, producedFiles: [], checks: [], agent: { backend: "codex", model, reasoningEffort: "max" }, ...failure.verification } };
         }
-        return { ...FAILED_BUILD, verification: { ...FAILED_BUILD.verification, agent: { backend: backend ?? "claude", model: model ?? "claude-opus-5-5" } } };
+        return { ...FAILED_BUILD, verification: { ...FAILED_BUILD.verification, agent: { backend: backend ?? "claude", model: model ?? "claude-opus-5-6" } } };
       },
     });
-    assert.deepEqual(launched.filter(([id]) => id === "401").slice(0, 2), [["401", "codex", "gpt-5.6-luna"], ["401", "claude", "claude-opus-5-5"]]);
+    assert.deepEqual(launched.filter(([id]) => id === "401").slice(0, 2), [["401", "codex", "gpt-5.6-luna"], ["401", "claude", "claude-opus-5-6"]]);
     assert.deepEqual(launched.find(([id]) => id === "402"), ["402", "default", "default"], "an unassigned task launches exactly as before routing");
     const runs = stateOf(fx).tasks["401"].builderRuns;
     assert.deepEqual(runs.slice(0, 2).map(({ attempt, backend, model }) => ({ attempt, backend, model })), [
       { attempt: 1, backend: "codex", model: "gpt-5.6-luna" },
-      { attempt: 2, backend: "claude", model: "claude-opus-5-5" },
+      { attempt: 2, backend: "claude", model: "claude-opus-5-6" },
     ], "the fallback spends a normal retry, and both attempts' actual models are recorded");
     assert.match(runs[1].reason, reason);
   });
@@ -643,7 +643,7 @@ const recordLaunches = (launched, outcome = () => FAILED_BUILD) => async ({ task
 for (const [label, claude, codex, expected] of [
   ["Claude reports more quota", 80, 30, ["claude", "claude-sonnet-5-5"]],
   ["Codex reports more quota", 20, 65, ["codex", "gpt-6.1-sol"]],
-  ["neither provider is available", null, null, ["claude", "claude-opus-5-5"]],
+  ["neither provider is available", null, null, ["claude", "claude-opus-5-6"]],
 ]) {
   test(`a routine task launches on the right model when ${label}`, { timeout: 120_000 }, async (t) => {
     const fx = fixture();
@@ -665,7 +665,7 @@ for (const [label, claude, codex, expected] of [
     const state = stateOf(fx);
     assert.equal(state.builderRouting.assignments["401"].tier, "routine");
     assert.equal(state.builderRouting.assignments["401"].jev.model, "jev-1.14.2");
-    assert.equal(state.tasks["401"].builderRuns[0].tier, expected[1] === "claude-opus-5-5" ? "critical" : "routine");
+    assert.equal(state.tasks["401"].builderRuns[0].tier, expected[1] === "claude-opus-5-6" ? "critical" : "routine");
   });
 }
 
@@ -684,11 +684,11 @@ test("a routine task whose first attempt fails its gate retries on Opus, and sta
       verification: { ...FAILED_BUILD.verification, agent: { backend, model } },
     })),
   });
-  assert.deepEqual(launched.slice(0, 2), [["401", "codex", "gpt-6.1-sol"], ["401", "claude", "claude-opus-5-5"]]);
+  assert.deepEqual(launched.slice(0, 2), [["401", "codex", "gpt-6.1-sol"], ["401", "claude", "claude-opus-5-6"]]);
   const runs = stateOf(fx).tasks["401"].builderRuns;
   assert.deepEqual(runs.slice(0, 2).map(({ attempt, backend, model, tier }) => ({ attempt, backend, model, tier })), [
     { attempt: 1, backend: "codex", model: "gpt-6.1-sol", tier: "routine" },
-    { attempt: 2, backend: "claude", model: "claude-opus-5-5", tier: "critical" },
+    { attempt: 2, backend: "claude", model: "claude-opus-5-6", tier: "critical" },
   ]);
   assert.match(runs[1].reason, /retry runs on critical/);
 });
@@ -757,7 +757,7 @@ for (const [label, jevKey, respond, reason] of [
         assert.equal(state.builderRouting.assignments[id].tier, "critical");
         assert.match(state.builderRouting.assignments[id].routerSkipped, reason);
       }
-      assert.deepEqual(launched.map(([, backend, model]) => [backend, model]), [["claude", "claude-opus-5-5"], ["claude", "claude-opus-5-5"]]);
+      assert.deepEqual(launched.map(([, backend, model]) => [backend, model]), [["claude", "claude-opus-5-6"], ["claude", "claude-opus-5-6"]]);
     }
   });
 }

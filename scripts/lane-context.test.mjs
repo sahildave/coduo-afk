@@ -570,7 +570,7 @@ test("every role on both backends and both runtimes gets AFK_CRITICAL_MODEL from
   const launchDir = mkdtempSync(join(tmpdir(), "afk-critical-model-"));
   try {
     for (const backend of ["claude", "codex"]) {
-      assert.deepEqual(new Set(criticalModelsReached({}, backend, launchDir)), new Set(["claude-opus-5-5"]), backend);
+      assert.deepEqual(new Set(criticalModelsReached({}, backend, launchDir)), new Set(["claude-opus-5-6"]), backend);
     }
   } finally {
     rmSync(launchDir, { recursive: true, force: true });

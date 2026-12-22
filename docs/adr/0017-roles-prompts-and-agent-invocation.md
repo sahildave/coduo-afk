@@ -483,7 +483,7 @@ Field notes, because the defaults are load-bearing:
 - A `null` `model` or `timeoutMs` means "inherit the project's `agent` block
   in .afk-setup/config.yaml". `integrator` keeps `model: null` and inherits
   the senior default; `implementer` and `reflector` pin their own tier
-  (claude-opus-5-5 and claude-sonnet-5) rather than inheriting the claude-opus-5-5
+  (claude-opus-5-6 and claude-sonnet-5) rather than inheriting the claude-opus-5-6
   senior default, so those two no longer inherit `agent.model` — a project that
   wants them on the global model sets `roles.<name>.model` to override the
   pin. Every role's pin is still beaten by that per-role `roles:` override.
@@ -684,10 +684,10 @@ Two names rather than one negated section: the template language has no
 `{{^name}}`, and adding one to express a single either/or is more machinery
 than the two booleans it would replace.
 
-### `scripts/roles.mjs`: `model: 'claude-opus-5-5',`
+### `scripts/roles.mjs`: `model: 'claude-opus-5-6',`
 
 The build role is pinned to the same model as the senior default
-(`DEFAULT_AGENT` is claude-opus-5-5), but as its own pin: a project that
+(`DEFAULT_AGENT` is claude-opus-5-6), but as its own pin: a project that
 lowers `agent.model` does not drag the builder down with it. Unlike the
 null default, this does NOT inherit a project's
 `agent.model` — a repo that wants its builder on the global model sets
@@ -755,7 +755,7 @@ operator already keeps them.
 ### `scripts/roles.mjs`: `model: 'claude-sonnet-5',`
 
 Report-writing, not senior-dev work: pinned to Sonnet 5 rather than the
-claude-opus-5-5 senior default, but at high effort — the retrospective is
+claude-opus-5-6 senior default, but at high effort — the retrospective is
 the one place a cheaper model earns its reasoning back. A repo overrides
 either via `roles.reflector.model` / `.reasoningEffort` in
 .afk-setup/config.yaml.

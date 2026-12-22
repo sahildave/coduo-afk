@@ -18,7 +18,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const CODEX = { preferredBackend: "codex", model: "gpt-5.6-luna", reasoningEffort: "max", reason: "bounded edit" };
-const CLAUDE = { preferredBackend: "claude", model: "claude-opus-5-5", reasoningEffort: null, reason: "default" };
+const CLAUDE = { preferredBackend: "claude", model: "claude-opus-5-6", reasoningEffort: null, reason: "default" };
 
 test("no assignment means no route: the lane launches exactly as before routing", () => {
   assert.equal(builderRoute(null), null);
@@ -27,7 +27,7 @@ test("no assignment means no route: the lane launches exactly as before routing"
 
 test("a Codex assignment routes to Codex with its model and effort, a Claude one to Claude", () => {
   assert.deepEqual(builderRoute(CODEX), { backend: "codex", model: "gpt-5.6-luna", reasoningEffort: "max", reason: "bounded edit", fallback: false });
-  assert.deepEqual(builderRoute(CLAUDE), { backend: "claude", model: "claude-opus-5-5", reasoningEffort: null, reason: "default", fallback: false });
+  assert.deepEqual(builderRoute(CLAUDE), { backend: "claude", model: "claude-opus-5-6", reasoningEffort: null, reason: "default", fallback: false });
 });
 
 test("a fallback reason sends a Codex assignment to Claude Opus and says why; a Claude assignment ignores it", () => {
@@ -45,16 +45,16 @@ test("routing rows cover assigned tasks and tasks with attempts, and report the 
     tasks: {
       1: { builderRuns: [
         { attempt: 1, backend: "codex", model: "gpt-5.6-luna", reason: "bounded edit", outcome: "rate_limited" },
-        { attempt: 2, backend: "claude", model: "claude-opus-5-5", reason: "Codex reported its usage limit exhausted; retried on Claude Opus", outcome: null },
+        { attempt: 2, backend: "claude", model: "claude-opus-5-6", reason: "Codex reported its usage limit exhausted; retried on Claude Opus", outcome: null },
       ] },
-      2: { builderRuns: [{ attempt: 1, backend: "claude", model: "claude-opus-5-5", reason: null, outcome: "failed" }] },
+      2: { builderRuns: [{ attempt: 1, backend: "claude", model: "claude-opus-5-6", reason: null, outcome: "failed" }] },
       3: { lifecycle: "pending" },
     },
   });
   const untiered = { tier: null, answers: null, jevModel: null, routerSkipped: null };
   assert.deepEqual(rows, [
-    { task: "1", preferred: "codex/gpt-5.6-luna", actual: "claude/claude-opus-5-5", reason: "Codex reported its usage limit exhausted; retried on Claude Opus", ...untiered },
-    { task: "2", preferred: "-", actual: "claude/claude-opus-5-5", reason: "-", ...untiered },
+    { task: "1", preferred: "codex/gpt-5.6-luna", actual: "claude/claude-opus-5-6", reason: "Codex reported its usage limit exhausted; retried on Claude Opus", ...untiered },
+    { task: "2", preferred: "-", actual: "claude/claude-opus-5-6", reason: "-", ...untiered },
   ]);
 });
 
@@ -104,7 +104,7 @@ test("quota execution is asynchronous, bounded and fails toward Claude", async (
 test("no routing.tiers means the defaults: Opus for critical, Sonnet or Codex gpt-6.1-sol at medium for routine", () => {
   assert.equal(routingTiers({}), DEFAULT_TIERS);
   assert.equal(routingTiers({ routing: {} }), DEFAULT_TIERS);
-  assert.deepEqual(DEFAULT_TIERS.critical, [{ backend: "claude", model: "claude-opus-5-5", reasoningEffort: null }]);
+  assert.deepEqual(DEFAULT_TIERS.critical, [{ backend: "claude", model: "claude-opus-5-6", reasoningEffort: null }]);
   assert.deepEqual(DEFAULT_TIERS.routine, [
     { backend: "claude", model: "claude-sonnet-5-5", reasoningEffort: null },
     { backend: "codex", model: "gpt-6.1-sol", reasoningEffort: "medium" },
@@ -124,7 +124,7 @@ test("a malformed routing.tiers is refused, naming the entry", () => {
   assert.throws(() => routingTiers({ routing: { tiers: { fast: [] } } }), /unknown tier\(s\) fast/);
   assert.throws(() => routingTiers({ routing: { tiers: { routine: [] } } }), /non-empty list/);
   assert.throws(() => routingTiers({ routing: { tiers: { routine: ["gemini/x"] } } }), /routine\[0\]\.backend/);
-  assert.throws(() => routingTiers({ routing: { tiers: { routine: ["codex/claude-opus-5-5"] } } }), /Codex model name/);
+  assert.throws(() => routingTiers({ routing: { tiers: { routine: ["codex/claude-opus-5-6"] } } }), /Codex model name/);
   assert.throws(() => routingTiers({ routing: { tier: {} } }), /unknown key\(s\) tier/);
 });
 
@@ -142,10 +142,10 @@ test("a routine dispatch takes the provider with more quota; neither available r
   assert.equal(tierDispatch("routine", DEFAULT_TIERS, { quota: read(null, 10) }).model, "gpt-6.1-sol");
   const none = tierDispatch("routine", DEFAULT_TIERS, { quota: read(null, null) });
   assert.equal(none.tier, "critical");
-  assert.equal(none.model, "claude-opus-5-5");
+  assert.equal(none.model, "claude-opus-5-6");
   assert.match(none.reason, /no provider has quota .*claude: Claude quota is exhausted.*codex: Codex quota state is stale/);
-  assert.equal(tierDispatch("routine", DEFAULT_TIERS, { quota: read(90, 90), escalate: "retry" }).model, "claude-opus-5-5");
-  assert.equal(tierDispatch("critical", DEFAULT_TIERS, { quota: read(90, 90) }).model, "claude-opus-5-5");
+  assert.equal(tierDispatch("routine", DEFAULT_TIERS, { quota: read(90, 90), escalate: "retry" }).model, "claude-opus-5-6");
+  assert.equal(tierDispatch("critical", DEFAULT_TIERS, { quota: read(90, 90) }).model, "claude-opus-5-6");
 });
 
 const both = (claude, codex) => JSON.stringify({
@@ -188,14 +188,14 @@ test("the epic PR body's task table shows tier, actual model, the deciding Jev a
         503: { tier: "critical", reason: "router skipped: Jev answered 429 (rate limited)", routerSkipped: "Jev answered 429 (rate limited)", jev: null },
       } },
       tasks: {
-        501: { lifecycle: "passed", builderRuns: [{ attempt: 1, backend: "claude", model: "claude-opus-5-5", tier: "critical", outcome: "ready_to_integrate" }] },
+        501: { lifecycle: "passed", builderRuns: [{ attempt: 1, backend: "claude", model: "claude-opus-5-6", tier: "critical", outcome: "ready_to_integrate" }] },
         502: { lifecycle: "passed", builderRuns: [{ attempt: 1, backend: "codex", model: "gpt-6.1-sol", tier: "routine", outcome: "ready_to_integrate" }] },
       },
     },
     renderedAt: "2026-10-26T00:00:00Z",
   });
   assert.match(body, /\| ID \| Task \| Status \| Dependencies \| Tier \| Model \| Jev answers \|/);
-  assert.match(body, /\| 501 \| risky \| passed \| - \| critical \| claude\/claude-opus-5-5 \| sensitive 0\.92, scope 1 \(confidence 0\.81\) \|/);
+  assert.match(body, /\| 501 \| risky \| passed \| - \| critical \| claude\/claude-opus-5-6 \| sensitive 0\.92, scope 1 \(confidence 0\.81\) \|/);
   assert.match(body, /\| 502 \| easy \| passed \| - \| routine \| codex\/gpt-6\.1-sol \| pattern_named 0\.90, concrete_criteria 0\.90, scope 1 \(confidence 0\.81\) \|/);
   assert.match(body, /\| 503 \| unrouted \| pending \| - \| critical \| - \| router skipped: Jev answered 429 \(rate limited\) \|/);
 });

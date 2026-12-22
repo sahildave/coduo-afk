@@ -551,7 +551,7 @@ export const writeProgress = (root, dag, state = {}) => {
 
 const DEFAULT_AGENT = {
   command: "claude",
-  model: "claude-opus-5-5",
+  model: "claude-opus-5-6",
   reasoningEffort: "medium",
   bypassPermissions: true,
   timeoutMs: 900000,

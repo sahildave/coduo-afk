@@ -188,7 +188,7 @@ and `reflector` pin their own tier below the senior default, so they do
 NOT inherit it. Both are still beaten by a per-role `roles:` override —
 tested separately below.
 
-### `scripts/selftest.mjs`: `assert.equal(roleFor("implementer").model, "claude-opus-5-5");`
+### `scripts/selftest.mjs`: `assert.equal(roleFor("implementer").model, "claude-opus-5-6");`
 
 The pinned build/report roles keep their tier over the project default,
 but a per-role override still wins.
