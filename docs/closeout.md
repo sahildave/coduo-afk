@@ -239,8 +239,15 @@ other half.
 
 ## What is still yours
 
-The closeout ends with a branch, a PR, two comments and a closed epic. Three
+The closeout ends with a branch, a PR, two comments and a closed epic. Four
 things are deliberately left undone:
+
+- **The lanes' screenshots.** A lane saves them to `.agents/evidence/<id>/`
+  because no PR artifact can exist before the PR does, and the close sweep takes
+  that folder off the branch. The Orchestrator reads the files from the commit
+  before the sweep and publishes them in the PR's Artifacts tab with
+  `gh pr-artifact`. The commands are in `coduo-implement`'s
+  `references/evidence.md`. The runner publishes nothing itself.
 
 - **`afk finish`.** The end-of-run checklist: it reads the closeout review off
   disk (it never spawns one, so it is free and offline), warns about lanes that

@@ -321,11 +321,11 @@ Two ordering constraints, both load-bearing:
     `ACTION-REQUIRED.md` and evidence are its own to sweep at its own close.
 
 `.agents/evidence/` is not written by the runner; it is the coduo-implement
-skill's output. That skill hotlinks evidence by commit sha
-(`raw.githubusercontent.com/<owner>/<repo>/<sha>/.agents/evidence/<id>/…`),
-so a sha-keyed URL keeps resolving after the path leaves the tree and the
-sweep breaks no PR-body image. Branch-keyed URLs already 404 once the merged
-branch is deleted, so there is nothing to preserve there either.
+skill's output. Since 2026-12-22 the images reach the reader as PR artifacts:
+the Orchestrator reads them from the commit before the sweep and uploads them
+(`docs/closeout.md`, "What is still yours"), so the sweep breaks nothing on the
+PR. PRs from before that date hotlink evidence by commit sha, and a sha-keyed
+URL keeps resolving after the path leaves the tree.
 
 ### `scripts/sweep.mjs`: `export const ARTEFACT_PREFIXES = [".afk-runs/", ".agents/evidence/"];`
 
