@@ -12,9 +12,13 @@ You merge the pull request on github.com.
    processes.
 2. Add the environment variable `BASH_MAX_TIMEOUT_MS=43200000`. Without it a background command stops
    after 2 hours at most.
-3. In the project's `.afk-setup/config.yaml`, set `maxParallel: 2`. The machine has 4 CPUs and about
-   15 GB of memory. If the epic's `afk:` block has no `max_parallel`, the runner may raise the number,
-   so set `max_parallel: 2` there too.
+3. If the project's checks go through `npm run infisical`, add the environment variable
+   `INFISICAL_WRAPPED=1`. It runs those checks without secrets, provided the project's wrapper script
+   honours it. A check that needs a real secret is then not proven in the cloud. A check that calls
+   `infisical run` directly still needs a login.
+4. Set `max_parallel: 2` in the epic's `afk:` block. The machine has 4 CPUs and about 15 GB of memory.
+   That is enough on its own: it caps `maxParallel` from `.afk-setup/config.yaml`, so a project you
+   also run on a Mac keeps its higher number there.
 
 ## Start a run
 

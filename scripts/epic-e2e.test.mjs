@@ -164,7 +164,7 @@ const fixture = (epicIssue = EPIC_ISSUE) => {
     reflections: join(dir, "reflections") };
 };
 
-const afk = (fx, args) =>
+const afk = (fx, args, env = {}) =>
   spawnSync(process.execPath, [fileURLToPath(new URL("./epic.mjs", import.meta.url)), ...args], {
     cwd: fx.repo,
     encoding: "utf8",
@@ -176,11 +176,12 @@ const afk = (fx, args) =>
       AFK_WORKTREE_ROOT: fx.worktrees,
       AFK_EPIC_ROOT: fx.epics,
       AFK_REFLECTIONS_ROOT: fx.reflections,
+      ...env,
     },
   });
 
-const epic = (fx, extra = []) =>
-  afk(fx, ["epic", String(EPIC_NUMBER), "--repo=owner/e2e", "--runtime=direct", ...extra]);
+const epic = (fx, extra = [], env = {}) =>
+  afk(fx, ["epic", String(EPIC_NUMBER), "--repo=owner/e2e", "--runtime=direct", ...extra], env);
 
 const ghCalls = (fx) =>
   existsSync(fx.log) ? readFileSync(fx.log, "utf8").trim().split("\n").filter(Boolean) : [];
@@ -321,6 +322,35 @@ test("an epic that finishes in ONE run still opens its draft PR", { timeout: 300
   const created = ghCalls(fx).filter(isPrCreate);
   assert.equal(created.length, 1, `no PR was opened in a single-run epic:\n${output}`);
   assert.match(created[0], /draft=true/);
+});
+
+test("INFISICAL_WRAPPED=1 runs a wrapped epic with no Infisical login and reaches every agent and gate", { timeout: 300_000 }, (t) => {
+  const fx = fixture(payloadFor(UNGATED_BODY, [CHILD(301, "Provision"), CHILD(302, "Widget")]));
+  t.after(() => rmSync(fx.dir, { recursive: true, force: true }));
+  const seen = join(fx.dir, "wrapped.log");
+  const probes = join(fx.dir, "infisical.log");
+  const record = (who) => `echo "${who} \${INFISICAL_WRAPPED:-unset} $PWD" >> ${JSON.stringify(seen)}`;
+  writeFileSync(join(fx.bin, "infisical"), `#!/bin/sh\necho "$*" >> ${JSON.stringify(probes)}\nexit 1\n`, { mode: 0o755 });
+  writeFileSync(join(fx.bin, "fake-claude.js"), FAKE_CLAUDE);
+  writeFileSync(join(fx.bin, "claude"), `#!/bin/sh\n${record("agent")}\nexec node ${JSON.stringify(join(fx.bin, "fake-claude.js"))} "$@"\n`, { mode: 0o755 });
+  writeFileSync(join(fx.bin, "wrapper"), `#!/bin/sh\n${record("gate")}\n[ "$INFISICAL_WRAPPED" = 1 ] || exec infisical run -- true\n`, { mode: 0o755 });
+  writeFileSync(join(fx.repo, "package.json"), JSON.stringify({ scripts: { infisical: "wrapper" } }));
+  const wrapped = "npm run infisical -- -- true";
+  writeConfig(fx.repo, { ...readConfig(fx.repo), defaultChecks: [wrapped], baselineChecks: [wrapped] });
+  fx.git("add", ".");
+  fx.git("commit", "-m", "wrapped checks");
+
+  const result = epic(fx, [], { INFISICAL_WRAPPED: "1" });
+  const output = `${result.stdout}\n${result.stderr}`;
+  assert.equal(result.status, 0, output);
+  assert.equal(stateOf(fx).tasks["302"].lifecycle, "passed", output);
+  assert.equal(existsSync(probes), false, "the login was probed");
+  const lines = readFileSync(seen, "utf8").trim().split("\n");
+  assert.deepEqual(lines.filter((line) => !/^(agent|gate) 1 /.test(line)), []);
+  const isLane = (who) => (line) => line.startsWith(who) && line.includes(fx.worktrees);
+  assert.ok(lines.some(isLane("agent")), lines.join("\n"));
+  assert.ok(lines.some(isLane("gate")), lines.join("\n"));
+  assert.ok(lines.some((line) => line.startsWith("gate") && !isLane("gate")(line)), lines.join("\n"));
 });
 
 test("--worktree runs the whole epic without touching the checkout", { timeout: 300_000 }, (t) => {

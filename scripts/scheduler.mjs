@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { lifecycleOf, ownScope, ownsOverlap, shellQuote } from './lib.mjs';
-import { USES_INFISICAL_RUN } from './infisical.mjs';
+import { needsInfisicalLogin } from './infisical.mjs';
 import { releaseLane } from './lane-admission.mjs';
 
 export const AWAITING_ACCEPTANCE = 'awaiting_acceptance';
@@ -64,7 +64,7 @@ export const preflightBlockers = ({
     const result = ghAuthProbe();
     if (result.status !== 0) blockers.push(`${GH_AUTH_LINE}${tailOf(result)}`);
   }
-  if (infisicalProbe && usesInfisical(config, checkTasks)) {
+  if (infisicalProbe && usesInfisical(config, checkTasks, env)) {
     const result = infisicalProbe();
     if (result.status !== 0) blockers.push(`${INFISICAL_LOGIN_LINE}${tailOf(result)}`);
   }
@@ -99,7 +99,7 @@ export const gateCommands = (config, tasks = []) => {
   return lists.flat().filter((command) => typeof command === 'string');
 };
 
-export const usesInfisical = (config, tasks = []) => gateCommands(config, tasks).some((command) => USES_INFISICAL_RUN.test(command));
+export const usesInfisical = (config, tasks = [], env = {}) => gateCommands(config, tasks).some((command) => needsInfisicalLogin(command, env));
 
 const UI_TICKET_RE = /agent-device|XCUITest|xcodebuild\s+test/;
 export const uiTasks = (tasks = []) => (tasks ?? []).filter((task) => UI_TICKET_RE.test(String(task?.body ?? '')));

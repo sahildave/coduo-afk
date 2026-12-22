@@ -2,6 +2,9 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **With `INFISICAL_WRAPPED=1` set, a check that goes through `npm run infisical` needs no Infisical login (2026-12-22).**
+  A project's wrapper script can already run its command bare when that variable is set, but the runner still refused with "Infisical login expired", so such a project could not run in a Claude Code cloud session. The preflight probe, the probe before each baseline and integration gate, `afk preflight --baseline` and `afk validate --unattended` now skip those checks. A check that calls `infisical run` directly still needs a login. No config change; without the variable nothing changes. Setup is in `docs/cloud.md`.
+
 - **A closeout review whose `/code-review` did not run recommends `inconclusive`, never `clean` (2026-12-22).**
   Epic #120's verifier called `/code-review cloud-mode`. In a cloud session, without the personal skill, Claude Code's built-in `/code-review` read that as the branch to review and found nothing. The verifier now passes the range `<base>...HEAD`, retries once with shas when the skill reports no diff or no base on a branch that has one, and then reviews by hand and lists `/code-review` in `skipped`. A report that lists it is `inconclusive`, so the closeout posts no coduo-land-pr review marker. No config change.
 

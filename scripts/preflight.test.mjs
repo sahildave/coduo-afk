@@ -490,6 +490,24 @@ test("tasks awaiting integration still run their checks: Infisical counts them, 
   assert.match(blockers.join("\n"), /Infisical login/);
 });
 
+test("INFISICAL_WRAPPED=1 needs no login for `npm run infisical` gates, and still needs one for a direct `infisical run`", async () => {
+  const { infisicalBlocker } = await import("./infisical.mjs");
+  const blocked = (command, env) => {
+    const config = { defaultChecks: [command] };
+    return {
+      preflight: preflightBlockers({ config, env, checkAuth: () => true, infisicalProbe: failingInfisical }).length > 0,
+      gate: infisicalBlocker({ config, env, probe: () => false }) !== null,
+    };
+  };
+  const both = (value) => ({ preflight: value, gate: value });
+  const wrapped = "npm run infisical -- -- npx vitest run";
+  assert.deepEqual(blocked(wrapped, { INFISICAL_WRAPPED: "1" }), both(false));
+  assert.deepEqual(blocked(wrapped, {}), both(true));
+  assert.deepEqual(blocked(wrapped, { INFISICAL_WRAPPED: "0" }), both(true));
+  assert.deepEqual(blocked("infisical run -- npm test", { INFISICAL_WRAPPED: "1" }), both(true));
+  assert.deepEqual(blocked(`${wrapped} && infisical run -- npm test`, { INFISICAL_WRAPPED: "1" }), both(true));
+});
+
 test("`npm run infisical:sync` is not an Infisical gate", () => {
   assert.equal(scheduler.usesInfisical({ defaultChecks: ["npm run infisical:sync"] }), false);
   assert.equal(scheduler.usesInfisical({ defaultChecks: ["npm run infisical-pull"] }), false);
