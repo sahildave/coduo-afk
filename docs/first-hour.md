@@ -173,9 +173,10 @@ parser the epic's `afk:` block uses, so the runner stays dependency-free.
     user-facing change passes when every changed user-facing path is a baseline
     whose pixels moved by 1% or less (8-bit RGB or RGBA, not interlaced; a new,
     deleted or resized baseline counts as above 1%).
-  - `ci`: `required` (the default) or `none`. With `none`, a PR with zero
-    checks passes `ci-green` only when the Runner recorded a green gate (fix
-    gate or baseline) at the head.
+  - `ci`: `required` (the default) or `none`. With `required`,
+    `ci-green` needs at least one check that succeeded. With `none`, a PR with
+    zero checks, or only skipped or neutral ones, passes only when the Runner
+    recorded a green gate (fix gate or baseline) at the head.
   - `healthProbe`: a shell command; exit 0 means healthy. A launched project
     must declare it.
   - `author`: `{ name, email }`. When set, `afk merge` merges the PR itself

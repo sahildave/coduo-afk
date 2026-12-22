@@ -205,7 +205,7 @@ test("refreshing an existing PR pushes the branch first, in the same step", () =
   ]);
   assert.equal(outcome.action, "updated");
   assert.equal(outcome.number, 43);
-  const pushed = exec.at(/git push --no-verify -u origin/);
+  const pushed = exec.at(/git push -u origin/);
   const edited = exec.at(EDIT_PR);
   assert.ok(pushed !== -1, "the refresh pushed");
   assert.ok(pushed < edited, `push (${pushed}) must precede the render (${edited})`);
@@ -222,7 +222,7 @@ test("opening a PR pushes the branch first, in the same step", () => {
     [CREATE_PR, ok(JSON.stringify(restPull({ number: 43 })))],
   ]);
   assert.equal(outcome.action, "created");
-  assert.ok(exec.at(/git push --no-verify -u origin/) < exec.at(CREATE_PR));
+  assert.ok(exec.at(/git push -u origin/) < exec.at(CREATE_PR));
 });
 
 test("a failed push renders no body at all, rather than one the remote cannot back", () => {

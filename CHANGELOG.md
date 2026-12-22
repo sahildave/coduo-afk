@@ -3,10 +3,13 @@
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
 - **`ci-green` fails on a draft PR whose CI was skipped (2026-12-22).**
-  Some projects' CI skips drafts and reports the check as skipped, which counted as green, so `afk merge` could merge a PR whose CI never ran. On a draft, any skipped check now fails the guardrail; the message says to run `gh pr ready <n>`, wait for the checks, then rerun. A draft with zero checks names the same command. This holds for a delegated gate too: it stays parked until the PR is ready and its checks pass, then `afk epic <n> --accept=<id> --delegated` or a rerun of the epic releases it. A ready PR with a skipped check passes as before. No config change.
+  Some projects' CI skips drafts and reports the check as skipped, which counted as green, so `afk merge` could merge a PR whose CI never ran. On a draft, any skipped check now fails the guardrail; the message says to run `gh pr ready <n>`, wait for the checks, then rerun. A draft with zero checks names the same command. This holds for a delegated gate too: it stays parked until the PR is ready and its checks pass, then `afk epic <n> --accept=<id> --delegated` or a rerun of the epic releases it. A ready PR with a skipped check passes as before if another check succeeded.
 
-- **The runner's push of the epic branch skips the project's pre-push hook (2026-12-22).**
-  Integration has already run the project's checks on that tree, and a Mac-only hook refused the push in a Linux cloud session, which left finished tickets on a machine that can be reclaimed. `afk finish --push` uses the same push. No config change.
+- **`ci-green` needs one check that succeeded, in `afk merge` and `afk land` (2026-12-22).**
+  Right after `gh pr ready`, GitHub still lists the old skipped check, and a rerun in that gap passed. If every listed check is skipped or neutral, the guardrail now fails and says that no check ran. With `merge.ci: none` that counts as zero checks: `afk merge` needs a green gate at the head, `afk land` passes. No config change.
+
+- **With `pr: each`, the push after an integrated ticket skips the project's pre-push hook (2026-12-22).**
+  Integration has already run the project's checks on that tree, and a Mac-only hook refused the push in a Linux cloud session, which left finished tickets on a machine that can be reclaimed. The pushes at launch and closeout, and `afk finish --push`, still run the hook. No config change.
 
 - **A lane keeps the plugin that provides a skill its role lists by bare name (2026-12-22).**
   A role that lists `tdd` got it only from a loose skill store. Where the skill comes from an installed plugin, as in a Claude Code cloud session, the lane's settings switched that plugin off and the agent ran on with `Unknown skill: tdd`. A bare name in `always`, `offer` or a role's required skills now keeps every enabled plugin that has a skill of that name, unless a loose skill has it. A plugin installed only for another project does not count. Settings do not change on a host where every listed name is a loose skill. `afk stack lint` and `afk stack detect` resolve bare names the same way. They also now find skills synced from claude.ai and skills a plugin lists in its `plugin.json`, such as the nested ones in `mattpocock-skills`.

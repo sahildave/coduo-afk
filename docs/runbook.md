@@ -758,12 +758,12 @@ extra gate run; nothing else.
 
 **What it means.** Every task passed and the epic closed, but its branch never
 reached the remote, so there is no PR (#179). The text after `push refused:`
-(or `PR create failed:`) is the refusing step's own output, such as a rejected
-non-fast-forward push. The runner's push skips the project's pre-push hook. Before the epic closes the same failure shows as `PR not
+(or `PR create failed:`) is the refusing step's own output, usually a pre-push
+hook's message. Before the epic closes the same failure shows as `PR not
 delivered · push refused at <time>: <message>` (or `PR create failed at …`). `.afk/state.json` holds it
 under `prDelivery`; the next push and PR render that land clear it.
 
-**Do this.** Fix what the message names, then run
+**Do this.** Fix what the hook complained about on the epic branch, then run
 `afk finish --push`. It pushes the branch, opens or refreshes the PR from run
 state whatever the `pr:` mode, and clears `prDelivery` once both land. A failed
 PR-body refresh on a PR that already exists does not count as undelivered.
@@ -794,7 +794,8 @@ the epic worktree.
 
 **To merge while you are away**, launch it detached. It polls every five
 minutes while only `WAIT` guardrails stand, for 8 hours by default. A `FAIL`
-stops it at once:
+stops it at once. If the PR is a draft and its CI skips drafts, first run
+`gh pr ready <n>` and wait until `gh pr checks <n>` lists the new checks:
 
 ```sh
 nohup afk merge <epic> --root=<run root> --wait > ~/.afk-claude/merge-<epic>.log 2>&1 &

@@ -316,6 +316,43 @@ test("ci-green: a draft PR whose CI was skipped fails and names `gh pr ready`; a
   }
 });
 
+test("ci-green: a ready PR where no check ran fails; one success beside a skipped check passes", () => {
+  const fx = makeRepo();
+  try {
+    const onReady = (...states) => guard("ci-green", fx, { gh: fakeGh([readyPrList, checks(states.map((state, index) => ({ name: `c${index}`, state })))]) });
+    for (const states of [["SKIPPED"], ["SKIPPED", "NEUTRAL"], ["NEUTRAL"]]) {
+      const none = onReady(...states);
+      assert.equal(none.status, "fail", none.evidence);
+      assert.match(none.evidence, /no check ran on PR #42: c0: /);
+    }
+    assert.equal(onReady("SUCCESS", "SKIPPED").status, "pass");
+    assert.equal(onReady("SKIPPED", "IN_PROGRESS").status, "wait");
+  } finally {
+    cleanup(fx);
+  }
+});
+
+test("ci-green: with `merge.ci: none`, all checks skipped is decided by the green gate at the head, draft or ready", () => {
+  const fx = makeRepo();
+  try {
+    const none = { ...DOORS, launchStatus: "pre-launch", merge: { ci: "none" } };
+    const allSkipped = (list) => guard("ci-green", fx, { config: none, gh: fakeGh([list, checks([{ name: "deploy", state: "SKIPPED" }])]) });
+    for (const list of [prList, readyPrList]) {
+      const noGate = allSkipped(list);
+      assert.equal(noGate.status, "fail");
+      assert.match(noGate.evidence, /no green gate recorded at the head/);
+    }
+    writeCloseout(fx.root, fx.head, { gate: "passed" });
+    for (const list of [prList, readyPrList]) {
+      const viaGate = allSkipped(list);
+      assert.equal(viaGate.status, "pass", viaGate.evidence);
+      assert.match(viaGate.evidence, /no check ran \(deploy: skipped\).*fix gate passed/);
+    }
+  } finally {
+    cleanup(fx);
+  }
+});
+
 test("ci-green: zero checks name `gh pr ready` on a draft PR only", () => {
   const fx = makeRepo();
   try {

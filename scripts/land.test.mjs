@@ -81,6 +81,24 @@ test("afk land refuses red CI, running CI and no CI, and merges nothing", (t) =>
   }
 });
 
+test("afk land refuses a PR where no check ran, merges one success beside a skip, and with merge.ci: none merges all-skipped", (t) => {
+  const skipped = { name: "deploy", state: "SKIPPED" };
+  const none = machine(t, { checks: [skipped] });
+  const refused = none.land("42", "--repo=acme/app");
+  assert.equal(refused.status, 1, refused.stdout);
+  assert.match(refused.stdout, /FAIL ci-green: no check ran on PR #42: deploy: skipped/);
+  assert.equal(merged(none.calls()), false);
+
+  const one = machine(t, { checks: [{ name: "test", state: "SUCCESS" }, skipped] });
+  assert.equal(one.land("42", "--repo=acme/app").status, 0);
+
+  mkdirSync(join(none.dir, ".afk-setup"));
+  writeFileSync(join(none.dir, ".afk-setup", "config.yaml"), "merge:\n  ci: none\n");
+  const noCi = none.land("42", "--repo=acme/app");
+  assert.equal(noCi.status, 0, noCi.stdout);
+  assert.match(noCi.stdout, /PASS ci-green: no check ran \(deploy: skipped\)/);
+});
+
 test("afk land refuses a PR whose head is its base branch", (t) => {
   const { land, calls } = machine(t, { pr: { ...PR, headRefName: "main" } });
   const result = land("42", "--repo=acme/app");

@@ -407,6 +407,27 @@ test("the PR is pushed and re-rendered on every merge, not only at the close", {
   assert.match(remote.stdout, new RegExp(BRANCH), `branch never reached origin:\n${output}`);
 });
 
+test("under pr: each, a refusing pre-push hook lets the per-ticket pushes through and refuses the closeout push", { timeout: 300_000 }, (t) => {
+  const fx = fixture(payloadFor(UNGATED_BODY, [CHILD(301, "Provision"), CHILD(302, "Widget")]));
+  writeConfig(fx.repo, { maxParallel: 2, defaultChecks: ["true"], baselineChecks: [], agent: { command: "claude", timeoutMs: 30_000, runtime: "direct" }, pr: "each" });
+  fx.git("add", ".");
+  fx.git("commit", "-m", "pr-each config");
+  writeFileSync(join(fx.repo, ".git", "hooks", "pre-push"), "#!/bin/sh\necho 'this hook needs a Mac' >&2\nexit 1\n", { mode: 0o755 });
+  t.after(() => rmSync(fx.dir, { recursive: true, force: true }));
+
+  const result = epic(fx);
+  const output = `${result.stdout}\n${result.stderr}`;
+  assert.equal(result.status, 0, output);
+
+  const onRemote = fx.git("ls-tree", "--name-only", `refs/remotes/origin/${BRANCH}`).stdout;
+  assert.match(onRemote, /file-301\.txt/, output);
+  assert.match(onRemote, /file-302\.txt/, output);
+  const delivery = stateOf(fx).prDelivery;
+  assert.equal(delivery?.status, "failed", output);
+  assert.equal(delivery.step, "push");
+  assert.match(delivery.message, /needs a Mac/);
+});
+
 test("default config (pr: once) pushes exactly once, at close", { timeout: 300_000 }, (t) => {
   const fx = fixture(payloadFor(UNGATED_BODY, [CHILD(301, "Provision"), CHILD(302, "Widget")]));
   t.after(() => rmSync(fx.dir, { recursive: true, force: true }));
