@@ -220,7 +220,7 @@ export const ensureDraftPr = ({
   verifierReport = undefined,
   renderedAt = new Date().toISOString(),
   exec = run,
-  skipPrePushHook = false,
+  passedCommit = null,
 }) => {
   const warnings = [];
   const notes = [];
@@ -240,7 +240,7 @@ export const ensureDraftPr = ({
     }
 
     const ahead = git(
-      `git rev-list --count ${shellQuote(baseBranch)}..${shellQuote(branch)}`,
+      `git rev-list --count ${shellQuote(baseBranch)}..${shellQuote(passedCommit ?? branch)}`,
     );
     if (ahead.status !== 0) {
       warnings.push(
@@ -256,14 +256,24 @@ export const ensureDraftPr = ({
         );
         return done("skipped");
       }
-      const pushed = git(`git push ${skipPrePushHook ? "--no-verify " : ""}-u origin ${shellQuote(branch)}`);
-      if (pushed.status !== 0) {
+      const pushed = git(passedCommit
+        ? `git push --no-verify origin ${shellQuote(`${passedCommit}:refs/heads/${branch}`)}`
+        : `git push -u origin ${shellQuote(branch)}`);
+      const originAlreadyHasIt = pushed.status !== 0 && passedCommit
+        && git(`git merge-base --is-ancestor ${shellQuote(passedCommit)} ${shellQuote(`refs/remotes/origin/${branch}`)}`).status === 0;
+      if (pushed.status !== 0 && !originAlreadyHasIt) {
         warnings.push(
           `could not push \`${branch}\` to origin: ${(pushed.stderr || "").trim()}. The PR body was NOT rendered — it would describe commits the remote does not have. The run continues locally.`,
         );
         return done("failed", null, { step: "push", message: (pushed.stderr || "").trim() });
       }
-      notes.push(`pushed \`${branch}\` to origin.`);
+      if (passedCommit) {
+        const tracked = git(`git branch --set-upstream-to=${shellQuote(`origin/${branch}`)} ${shellQuote(branch)}`);
+        if (tracked.status !== 0) warnings.push(`could not set the upstream of \`${branch}\`: ${(tracked.stderr || "").trim()}.`);
+      }
+      notes.push(originAlreadyHasIt
+        ? `origin's \`${branch}\` already contains ${passedCommit.slice(0, 8)}; nothing to push.`
+        : `pushed \`${branch}\` to origin.`);
     }
 
     const verifier =

@@ -428,6 +428,45 @@ test("under pr: each, a refusing pre-push hook lets the per-ticket pushes throug
   assert.match(delivery.message, /needs a Mac/);
 });
 
+const RACE_BODY = UNGATED_BODY.replace("    302:\n      depends_on: [301]", "    302:\n      depends_on: []\n    303:\n      depends_on: [301]");
+
+const waitFor = (condition) => `for i in $(seq 1 300); do if ${condition}; then exit 0; fi; sleep 0.1; done; exit 1`;
+
+test("under pr: each, the push after a ticket sends the commit that passed, not the next ticket's unchecked merge", { timeout: 300_000 }, (t) => {
+  const fx = fixture(payloadFor(RACE_BODY, [CHILD(301, "First"), CHILD(302, "Second"), CHILD(303, "Third")]));
+  t.after(() => rmSync(fx.dir, { recursive: true, force: true }));
+  const state = join(fx.repo, ".afk", "state.json");
+  const lifecycleIs = (id, lifecycle) =>
+    `node -e 'process.exit(JSON.parse(require("fs").readFileSync("${state}","utf8")).tasks["${id}"].lifecycle==="${lifecycle}"?0:1)'`;
+  const check = join(fx.dir, "check.sh");
+  writeFileSync(check, [
+    "#!/bin/sh",
+    `if [ -f file-302.txt ] && [ ! -f file-301.txt ]; then ${waitFor(lifecycleIs("301", "integrating"))}; fi`,
+    `if [ -f file-301.txt ] && [ ! -f file-302.txt ] && [ -d .git ]; then ${waitFor(lifecycleIs("302", "ready_to_integrate"))}; fi`,
+  ].join("\n"), { mode: 0o755 });
+  const setup = join(fx.dir, "setup.sh");
+  const raced = join(fx.dir, "raced");
+  writeFileSync(setup, [
+    "#!/bin/sh",
+    'case "$PWD" in */303/*) ;; *) exit 0 ;; esac',
+    waitFor(`git cat-file -e ${BRANCH}:file-302.txt 2>/dev/null && touch ${raced}`),
+  ].join("\n"), { mode: 0o755 });
+  const received = join(fx.dir, "received.log");
+  writeFileSync(join(fx.dir, "remote.git", "hooks", "post-receive"),
+    `#!/bin/sh\nwhile read old new ref; do git ls-tree --name-only $new | grep '^file-' | tr '\\n' ' ' >> ${received}; echo >> ${received}; done\n`,
+    { mode: 0o755 });
+  writeConfig(fx.repo, { maxParallel: 2, defaultChecks: [check], baselineChecks: [], worktreeSetup: { run: [setup] }, agent: { command: "claude", timeoutMs: 60_000, runtime: "direct" }, pr: "each" });
+  fx.git("add", ".");
+  fx.git("commit", "-m", "race config");
+
+  const result = epic(fx);
+  const output = `${result.stdout}\n${result.stderr}`;
+  assert.equal(result.status, 0, output);
+  assert.ok(existsSync(raced), `302 was not merged while 303's worktree was being set up:\n${output}`);
+  assert.equal(readFileSync(received, "utf8").split("\n")[0].trim(), "file-301.txt", output);
+  assert.equal(stateOf(fx).prDelivery, undefined, output);
+});
+
 test("default config (pr: once) pushes exactly once, at close", { timeout: 300_000 }, (t) => {
   const fx = fixture(payloadFor(UNGATED_BODY, [CHILD(301, "Provision"), CHILD(302, "Widget")]));
   t.after(() => rmSync(fx.dir, { recursive: true, force: true }));

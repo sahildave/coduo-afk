@@ -175,8 +175,9 @@ parser the epic's `afk:` block uses, so the runner stays dependency-free.
     deleted or resized baseline counts as above 1%).
   - `ci`: `required` (the default) or `none`. With `required`,
     `ci-green` needs at least one check that succeeded. With `none`, a PR with
-    zero checks, or only skipped or neutral ones, passes only when the Runner
-    recorded a green gate (fix gate or baseline) at the head.
+    zero checks, or only skipped or neutral ones, passes `afk merge` only when the
+    Runner recorded a green gate (fix gate or baseline) at the head; `afk land`
+    passes it without a recorded gate.
   - `healthProbe`: a shell command; exit 0 means healthy. A launched project
     must declare it.
   - `author`: `{ name, email }`. When set, `afk merge` merges the PR itself

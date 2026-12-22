@@ -243,7 +243,7 @@ test("a branch missing from the remote is pushed before the PR is opened", () =>
   assert.match(outcome.notes[0], /pushed `feat\/255-keymap` to origin/);
 });
 
-test("a refusing pre-push hook stops the epic push unless the caller skips the hook", () => {
+test("a refusing pre-push hook stops the epic push unless the caller names the commit that passed; only that commit is sent", () => {
   const dir = mkdtempSync(join(tmpdir(), "afk-pr-hook-"));
   try {
     const origin = join(dir, "origin.git");
@@ -275,10 +275,28 @@ test("a refusing pre-push hook stops the epic push unless the caller skips the h
     assert.match(refused.failure.message, /needs a Mac/);
     assert.equal(git("ls-remote", "origin"), "");
 
-    const { outcome } = ensure([], { root, exec, skipPrePushHook: true });
+    const onOrigin = () => git("ls-remote", "origin", `refs/heads/${DAG.branch}`).split("\t")[0];
+    const passedCommit = git("rev-parse", "HEAD");
+    git("commit", "-q", "--allow-empty", "-m", "next ticket, not checked yet");
+    const { outcome } = ensure([], { root, exec, passedCommit });
     assert.deepEqual(outcome.warnings, []);
     assert.equal(outcome.action, "created");
-    assert.equal(git("ls-remote", "origin", `refs/heads/${DAG.branch}`).split("\t")[0], git("rev-parse", "HEAD"));
+    assert.equal(onOrigin(), passedCommit);
+    assert.equal(git("rev-parse", "--abbrev-ref", `${DAG.branch}@{upstream}`), `origin/${DAG.branch}`);
+
+    const newerCommit = git("rev-parse", "HEAD");
+    assert.equal(ensure([], { root, exec, passedCommit: newerCommit }).outcome.failure, undefined);
+    assert.equal(onOrigin(), newerCommit);
+    const late = ensure([], { root, exec, passedCommit }).outcome;
+    assert.equal(late.failure, undefined);
+    assert.deepEqual(late.warnings, []);
+    assert.match(late.notes[0], /already contains/);
+    assert.equal(onOrigin(), newerCommit);
+
+    git("reset", "-q", "--hard", "HEAD~2");
+    git("commit", "-q", "--allow-empty", "-m", "diverged");
+    const diverged = ensure([], { root, exec, passedCommit: git("rev-parse", "HEAD") }).outcome;
+    assert.equal(diverged.failure?.step, "push");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

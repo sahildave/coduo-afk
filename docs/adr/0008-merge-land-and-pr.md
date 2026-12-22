@@ -174,7 +174,7 @@ What counts as the owner saying "merge it" in a comment: a line that starts with
 
 `gh pr checks` exits non-zero while a check is pending or failed, with the JSON still on stdout; with none at all it says so on stderr.
 
-### `scripts/land.mjs`: `if (!checks.length) {`
+### `scripts/land.mjs`: `if (config?.merge?.ci === "none" && noCheckRan(states)) {`
 
 Zero checks pass only under `merge.ci: none`, the same key `afk merge` reads. All checks skipped or neutral
 counts the same (2026-12-22), through `noCheckRan` in `scripts/merge-guards.mjs`.
@@ -934,15 +934,19 @@ order: nothing to push when it is zero, and GitHub refuses a PR whose head
 is identical to its base — which is exactly the state of a freshly
 branched epic, and is a note rather than an error.
 
-### `scripts/pr.mjs`: `` const pushed = git(`git push ${skipPrePushHook ? "--no-verify " : ""}-u origin ${shellQuote(branch)}`); ``
+### `scripts/pr.mjs`: `const pushed = git(passedCommit`
 
 Unconditional, not "only if the remote branch is missing". The old
 condition pushed once at creation and never again, which is precisely
 how a PR ends up describing six commits its diff does not contain. A
 `git push` with nothing to send is a no-op.
 
-`skipPrePushHook` (2026-12-22): only the push after an integrated ticket (`pr: each`) passes it, because
-integration has just run the project's checks on that tree. In a Linux cloud session a Mac-only hook refused
+`passedCommit` (2026-12-22): only the push after an integrated ticket (`pr: each`) passes it, because
+integration has just run the project's checks on that tree. The push sends that commit, not the branch name,
+and skips the hook. The push is queued, and the next ticket's merge can land on the branch before it runs; a
+push by name would send that merge unchecked, and if its checks then failed, the local branch would be reset
+behind origin and later pushes refused. `git push -u` sets no upstream when its source is a commit, so the
+upstream is set in a second command. A commit origin's branch already contains is delivered, not a refused push. In a Linux cloud session a Mac-only hook refused
 that push, and finished tickets stayed on a machine that can be reclaimed. Every other caller runs the hook:
 the closeout tip can be red, a launch can hold an interrupted integration, and `afk finish --push` can carry
 hand-made commits.
