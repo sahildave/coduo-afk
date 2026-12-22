@@ -22,10 +22,16 @@ You merge the pull request on github.com.
 
 ## Start a run
 
-1. Have the runner and the project checked out in the session, with the project on its base branch.
-2. Ask Claude to run `node <path to coduo-afk>/afk.mjs epic <n>` from the project with the Bash tool,
-   with `run_in_background: true` and `timeout: 43200000`.
-3. Wait. The session wakes when the command ends. Do not poll: each wake re-reads the conversation
+1. Attach only the project to the session, on its base branch. A session with several repositories
+   attached runs no repository's hooks, so the project's own setup (`npm ci`, skills) would not run.
+2. Ask Claude to clone the runner, the public repository `sahildave/coduo-afk`, inside the session
+   but outside the project's checkout.
+3. Ask Claude to run `node <path to coduo-afk>/afk.mjs epic <n> --runtime=direct` from the project
+   with the Bash tool, with `run_in_background: true` and `timeout: 43200000`.
+   - `--runtime=direct` is needed because no herdr server runs in the cloud: preflight refuses a
+     project whose config sets `agent.runtime: herdr`.
+   - If the project's base branch is not `main`, add `--base=<branch>`. The default is `main`.
+4. Wait. The session wakes when the command ends. Do not poll: each wake re-reads the conversation
    from cache.
 
 Never use `afk start` here. It detaches the run, and an idle session's machine pauses after about
@@ -64,3 +70,4 @@ waiting until you accept it.
 ## Not proven yet
 
 - Recording a baseline status through the proxy.
+- Cloning the runner through the proxy.
