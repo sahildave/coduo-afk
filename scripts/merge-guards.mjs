@@ -413,6 +413,7 @@ const mustFixOneWay = (c) => {
 
 const CHECK_PASS = new Set(["SUCCESS", "SKIPPED", "NEUTRAL"]);
 const CHECK_WAIT = new Set(["PENDING", "QUEUED", "IN_PROGRESS", "EXPECTED", "WAITING", "REQUESTED"]);
+export const noCheckRan = (states) => states.every((state) => state === "SKIPPED" || state === "NEUTRAL");
 
 const ciGreen = (c) => {
   const name = "ci-green";
@@ -432,20 +433,23 @@ const ciGreen = (c) => {
     else return fail(name, `gh could not list the checks on PR #${pr.number}: ${String(result.stderr ?? "").trim() || "no output"}`);
   }
   const startDraftCi = `run \`gh pr ready ${pr.number}\`, wait for the checks, then rerun`;
-  if (!checks.length) {
-    if (c.config?.merge?.ci !== "none") return fail(name, `PR #${pr.number} has zero checks (set \`merge.ci: none\` if this project has no CI)${pr.isDraft ? `. It is a draft, and CI may skip drafts: ${startDraftCi}` : ""}`);
-    const gate = c.gate();
-    const baseline = c.state?.lastGreenBaseline ?? null;
-    if (gate?.status === "passed" && c.current(gate.head)) return pass(name, `zero checks, \`merge.ci: none\`; the fix gate passed at ${short(gate.head)}`);
-    if (baseline?.headSha && c.current(baseline.headSha)) return pass(name, `zero checks, \`merge.ci: none\`; the baseline passed at ${short(baseline.headSha)}`);
-    return fail(name, `zero checks, \`merge.ci: none\`, and no green gate recorded at the head ${short(c.head())}`);
-  }
   const listed = checks.map((check) => `${check.name}: ${String(check.state).toLowerCase()}`).join(", ");
   const states = checks.map((check) => String(check.state ?? "").toUpperCase());
+  const ciNone = c.config?.merge?.ci === "none";
+  if (!checks.length && !ciNone) return fail(name, `PR #${pr.number} has zero checks (set \`merge.ci: none\` if this project has no CI)${pr.isDraft ? `. It is a draft, and CI may skip drafts: ${startDraftCi}` : ""}`);
+  if (ciNone && noCheckRan(states)) {
+    const none = checks.length ? `no check ran (${listed})` : "zero checks";
+    const gate = c.gate();
+    const baseline = c.state?.lastGreenBaseline ?? null;
+    if (gate?.status === "passed" && c.current(gate.head)) return pass(name, `${none}, \`merge.ci: none\`; the fix gate passed at ${short(gate.head)}`);
+    if (baseline?.headSha && c.current(baseline.headSha)) return pass(name, `${none}, \`merge.ci: none\`; the baseline passed at ${short(baseline.headSha)}`);
+    return fail(name, `${none}, \`merge.ci: none\`, and no green gate recorded at the head ${short(c.head())}`);
+  }
   const skipped = checks.filter((_, index) => states[index] === "SKIPPED").map((check) => check.name);
   if (pr.isDraft && skipped.length) return fail(name, `PR #${pr.number} is a draft and its CI was skipped (${skipped.join(", ")}): ${startDraftCi}. Checks: ${listed}`);
   if (states.some((state) => !CHECK_PASS.has(state) && !CHECK_WAIT.has(state))) return fail(name, listed);
   if (states.some((state) => CHECK_WAIT.has(state))) return wait(name, listed);
+  if (noCheckRan(states)) return fail(name, `no check ran on PR #${pr.number}: ${listed}. Wait for one to succeed, then rerun`);
   return pass(name, listed);
 };
 

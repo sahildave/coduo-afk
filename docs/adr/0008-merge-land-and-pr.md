@@ -156,7 +156,7 @@ scripts/land.mjs — `afk land <pr>` (#228).
 
 Merges a NON-epic pull request after five checks of its own, so one narrow, checked verb (with one allow line naming it) replaces a `gh pr merge` the auto-mode classifier refuses:
 
-ci-green         every check on the PR concluded success, skipped or neutral; zero checks pass only with `merge.ci: none` in config not-a-base-push  the PR's head is not its own base branch owner-approval   the repository owner approved the PR, or commented an explicit approval with no agent's mark, and no review since takes it back. With `land: { ownerApproval: delegated }` in .afk-setup/config.yaml the owner delegated non-epic merges: the approval is not required (an owner request for changes still fails it), and after the merge the PR gets a comment recording the delegation. land-pr-review   a comment carries `<!-- coduo-land-pr:reviewed <sha> -->` whose sha is a 7-40 hex prefix of the PR's current head, the same marker coduo-gate's require-review hook demands of a Bash `gh pr merge`. Delegation does not waive it: it replaces the owner's approval, not the review. merge-checks   the commit statuses `mergeChecks` lists, see `scripts/merge-checks.mjs` below.
+ci-green         every check on the PR concluded success, skipped or neutral, and at least one success; no check that ran passes only with `merge.ci: none` in config not-a-base-push  the PR's head is not its own base branch owner-approval   the repository owner approved the PR, or commented an explicit approval with no agent's mark, and no review since takes it back. With `land: { ownerApproval: delegated }` in .afk-setup/config.yaml the owner delegated non-epic merges: the approval is not required (an owner request for changes still fails it), and after the merge the PR gets a comment recording the delegation. land-pr-review   a comment carries `<!-- coduo-land-pr:reviewed <sha> -->` whose sha is a 7-40 hex prefix of the PR's current head, the same marker coduo-gate's require-review hook demands of a Bash `gh pr merge`. Delegation does not waive it: it replaces the owner's approval, not the review. merge-checks   the commit statuses `mergeChecks` lists, see `scripts/merge-checks.mjs` below.
 
 An epic PR (it carries `prMarker`) is refused: `afk merge` owns those, with the full guardrails. `--dry-run` prints the checks and the merge it would run, and changes nothing. The merge itself is `gh pr merge --match-head-commit` at the head the checks read, so a push after the checks fails the merge.
 
@@ -176,7 +176,8 @@ What counts as the owner saying "merge it" in a comment: a line that starts with
 
 ### `scripts/land.mjs`: `if (!checks.length) {`
 
-Zero checks pass only under `merge.ci: none`, the same key `afk merge` reads.
+Zero checks pass only under `merge.ci: none`, the same key `afk merge` reads. All checks skipped or neutral
+counts the same (2026-12-22), through `noCheckRan` in `scripts/merge-guards.mjs`.
 
 ### `scripts/land.mjs`: `const ownerApproval = (pr, owner, { delegated = false } = {}) => {`
 
@@ -372,14 +373,17 @@ Fail closed: a config that does not load could hide a misspelt delegation or a m
 
 ### `scripts/merge-guards.mjs`: `const ciGreen = (c) => {`
 
-> 5. Every check on the PR concluded success, skipped or neutral.
+> 5. Every check on the PR concluded success, skipped or neutral, and at least one success.
 
 A skipped check on a draft PR is a fail (2026-12-22). gitback's Depot workflows skip drafts and report
 `check / check: completed/skipped` (seen on `28cd5ae7`), and `afk merge` runs `gh pr ready` only after the
 guards pass, so CI that never ran read as green. The worse error is merging on CI that never ran, so any
 skipped check on a draft fails, even one that is always skipped. The way out is `gh pr ready <n>`, which
-the message names. On a ready PR a skipped check still passes: gitback always has a skipped
-"Mintlify Deployment". The guard never marks the PR ready itself: `--dry-run` writes nothing.
+the message names. On a ready PR a skipped check passes beside a success: gitback always has a skipped
+"Mintlify Deployment". If every check is skipped or neutral, no check ran and the guard fails: after
+`gh pr ready` the old skipped run stays listed until the new one registers. With `merge.ci: none` that case
+is read as zero checks, in draft or not, so the recorded green gate at the head decides. The guard
+never marks the PR ready itself: `--dry-run` writes nothing.
 
 ### `scripts/merge-guards.mjs`: `if (!Array.isArray(checks)) {`
 
@@ -930,16 +934,18 @@ order: nothing to push when it is zero, and GitHub refuses a PR whose head
 is identical to its base — which is exactly the state of a freshly
 branched epic, and is a note rather than an error.
 
-### `scripts/pr.mjs`: `` const pushed = git(`git push --no-verify -u origin ${shellQuote(branch)}`); ``
+### `scripts/pr.mjs`: `` const pushed = git(`git push ${skipPrePushHook ? "--no-verify " : ""}-u origin ${shellQuote(branch)}`); ``
 
 Unconditional, not "only if the remote branch is missing". The old
 condition pushed once at creation and never again, which is precisely
 how a PR ends up describing six commits its diff does not contain. A
 `git push` with nothing to send is a no-op.
 
-`--no-verify` (2026-12-22): a project's pre-push hook is often its whole check, and integration has just run
-those checks on this tree. In a Linux cloud session a Mac-only hook refused the push, the runner only
-warned, and finished tickets stayed on a machine that can be reclaimed.
+`skipPrePushHook` (2026-12-22): only the push after an integrated ticket (`pr: each`) passes it, because
+integration has just run the project's checks on that tree. In a Linux cloud session a Mac-only hook refused
+that push, and finished tickets stayed on a machine that can be reclaimed. Every other caller runs the hook:
+the closeout tip can be red, a launch can hold an interrupted integration, and `afk finish --push` can carry
+hand-made commits.
 
 ### `scripts/pr.mjs`: `const verifier =`
 
@@ -1009,7 +1015,7 @@ prMode — the `pr:` config knob (#130)
 Records every command and answers from a table of [matcher, result] pairs.
 Anything unmatched succeeds silently, so a test only states what it cares about.
 
-### `scripts/pr.test.mjs`: `assert.ok(exec.saw(/git push --no-verify -u origin 'feat\/255-keymap'/), "pushed anyway");`
+### `scripts/pr.test.mjs`: `assert.ok(exec.saw(/git push -u origin 'feat\/255-keymap'/), "pushed anyway");`
 
 Was `!exec.saw(/git push/)` — "the branch was already on the remote". That
 is exactly the assumption that let epic #4 close six commits behind: a

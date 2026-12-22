@@ -62,7 +62,7 @@ cleanup failure is a warning and a retry on the next start, not a death.
 Herdr lane cleanup mirrors worktree retention: passed closes the
 workspace; failures keep it open beside the retained worktree.
 
-### `scripts/auto.mjs`: `if (pr === PR_EACH) prRefresh = prRefresh.then(() => refreshEpicPr());`
+### `scripts/auto.mjs`: `if (pr === PR_EACH) prRefresh = prRefresh.then(() => refreshEpicPr(undefined, { skipPrePushHook: true }));`
 
 Push the merge and re-render the PR now, not at epic end. The branch
 used to sit unpushed for the whole run, so the PR showed "N pending"

@@ -523,7 +523,7 @@ The headline survives the fold: the reflector's first paragraph is its
 own summary of the run, so it goes in the summary line and the reader
 learns what the reflection concluded without expanding anything.
 
-### `scripts/auto.mjs`: `const refreshEpicPr = async (verifierReport) => {`
+### `scripts/auto.mjs`: `const refreshEpicPr = async (verifierReport, { skipPrePushHook = false } = {}) => {`
 
 Push-and-render, from both places a run can stop. An epic that parks on a
 `gate: after` used to render its body only at feature-branch creation, so

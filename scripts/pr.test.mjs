@@ -168,7 +168,7 @@ test("with no PR and commits on the branch, it opens a draft PR", () => {
   assert.deepEqual(outcome.warnings, []);
   assert.ok(exec.saw(/pulls' -F draft=true /), "draft, never a ready PR");
   assert.ok(exec.saw(/-f 'base=main' -f 'head=feat\/255-keymap' -f 'title=/));
-  assert.ok(exec.saw(/git push --no-verify -u origin 'feat\/255-keymap'/), "pushed anyway");
+  assert.ok(exec.saw(/git push -u origin 'feat\/255-keymap'/), "pushed anyway");
 });
 
 test("the body handed to gh is the rendered view, passed as a file", () => {
@@ -239,11 +239,11 @@ test("a branch missing from the remote is pushed before the PR is opened", () =>
     [CREATE_PR, ok(JSON.stringify(restPull({ number: 7 })))],
   ]);
   assert.equal(outcome.action, "created");
-  assert.ok(exec.saw(/git push --no-verify -u origin 'feat\/255-keymap'/));
+  assert.ok(exec.saw(/git push -u origin 'feat\/255-keymap'/));
   assert.match(outcome.notes[0], /pushed `feat\/255-keymap` to origin/);
 });
 
-test("the epic branch reaches origin past a pre-push hook that refuses", () => {
+test("a refusing pre-push hook stops the epic push unless the caller skips the hook", () => {
   const dir = mkdtempSync(join(tmpdir(), "afk-pr-hook-"));
   try {
     const origin = join(dir, "origin.git");
@@ -269,7 +269,13 @@ test("the epic branch reaches origin past a pre-push hook that refuses", () => {
     assert.match(spawnSync("git", ["push", "origin", DAG.branch], { cwd: root, encoding: "utf8" }).stderr, /needs a Mac/);
 
     const gh = fakeExec([NO_PR, [CREATE_PR, ok(JSON.stringify(restPull({ number: 7 })))]]);
-    const { outcome } = ensure([], { root, exec: (command, options) => (command.startsWith("gh ") ? gh(command) : run(command, options)) });
+    const exec = (command, options) => (command.startsWith("gh ") ? gh(command) : run(command, options));
+    const refused = ensure([], { root, exec }).outcome;
+    assert.equal(refused.failure?.step, "push");
+    assert.match(refused.failure.message, /needs a Mac/);
+    assert.equal(git("ls-remote", "origin"), "");
+
+    const { outcome } = ensure([], { root, exec, skipPrePushHook: true });
     assert.deepEqual(outcome.warnings, []);
     assert.equal(outcome.action, "created");
     assert.equal(git("ls-remote", "origin", `refs/heads/${DAG.branch}`).split("\t")[0], git("rev-parse", "HEAD"));
