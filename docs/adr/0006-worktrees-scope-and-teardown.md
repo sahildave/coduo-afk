@@ -922,7 +922,7 @@ only for a parent strictly inside the epics base. A checkout anywhere else —
 the main checkout, a hand-made worktree, another epic's — gets null. Fail
 direction: closed. A missed cleanup costs disk; a wrong one costs a checkout.
 
-`main` is the clone's main checkout (`mainCheckout` in runtime-herdr.mjs). In
+`main` is the clone's main checkout (`mainCheckout` in lib.mjs). In
 the flat layout the checkout IS the parent, and that is what is returned.
 
 ### `scripts/worktree.mjs`: `export const createEpicWorktree = ({ root, branch, epicId, setup }) => {`

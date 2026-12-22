@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { promisify } from 'node:util';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { atomicWrite, buildHerdrAgentStartArgs, checklistContinuation, continuationFloorMs, looksLikeAuthDeath, MAX_CHECKLIST_CONTINUATIONS, notify as baseNotify, readOpenChecklistItems, resolveBackend, run } from './lib.mjs';
+import { atomicWrite, buildHerdrAgentStartArgs, checklistContinuation, continuationFloorMs, looksLikeAuthDeath, mainCheckout, MAX_CHECKLIST_CONTINUATIONS, notify as baseNotify, readOpenChecklistItems, resolveBackend, run } from './lib.mjs';
 import { preflightSettings } from './roles.mjs';
 import { permissionBrokerArgs } from './permission-broker.mjs';
 
@@ -114,12 +114,7 @@ const paneAlive = async (paneId) => {
   catch { return false; }
 };
 
-export const mainCheckout = (root) => {
-  const result = run('git rev-parse --git-common-dir', { cwd: root });
-  if (result.status !== 0) return root;
-  const common = resolve(root, result.stdout.trim());
-  return basename(common) === '.git' ? dirname(common) : root;
-};
+export { mainCheckout };
 
 const createParent = async (root, registry) => {
   const res = await herdr('workspace', 'create', '--cwd', root,

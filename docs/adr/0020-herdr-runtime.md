@@ -613,7 +613,7 @@ not say which run it belongs to.
 Parallel lanes adopt concurrently; serialize read-modify-write on the
 registry file so one lane's save cannot clobber another's.
 
-### `scripts/runtime-herdr.mjs`: `export const mainCheckout = (root) => {`
+### `scripts/lib.mjs`: `export const mainCheckout = (root) => {`
 
 The repo's MAIN checkout, which is `root` unless `root` is a linked worktree.
 

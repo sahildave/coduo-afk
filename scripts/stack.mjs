@@ -1,9 +1,9 @@
-import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { atomicWrite, isMainModule, loadConfig, root, run, runnerRoot } from "./lib.mjs";
 import { ROLES } from "./roles.mjs";
-import { enabledPluginKeys, pluginSkillCandidates, skillStores, syncedPluginRoots } from "./lane-context.mjs";
+import { enabledPluginKeys, installedPlugins, pluginSkillCandidates, skillStores, syncedPluginRoots } from "./lane-context.mjs";
 import { parseYamlSubset, toYamlSubset } from "./epic-spec.mjs";
 
 const readYaml = (path) => parseYamlSubset(readFileSync(path, "utf8"));
@@ -161,19 +161,10 @@ export const detect = (projectRoot = root) => {
   return report;
 };
 
-const readInstalledPlugins = (home = homedir()) =>
-  readJsonOr(join(home, ".claude", "plugins", "installed_plugins.json"), {}).plugins ?? {};
-
-const samePath = (a, b) => {
-  if (!a || !b) return false;
-  const real = (path) => { try { return realpathSync(path); } catch { return resolve(path); } };
-  return real(a) === real(b);
-};
-
 export { enabledPluginKeys, skillStores };
 
 export const pluginSkillDirs = (projectRoot, home = homedir()) => {
-  const installs = readInstalledPlugins(home);
+  const installs = installedPlugins(projectRoot, home);
   const state = {};
   const enabled = new Set(enabledPluginKeys(projectRoot, home).map((key) => key.split("@")[0]));
   const byPlugin = {};
@@ -187,7 +178,7 @@ export const pluginSkillDirs = (projectRoot, home = homedir()) => {
       continue;
     }
     const found = entries
-      .filter((entry) => entry.scope === "user" || samePath(entry.projectPath, projectRoot))
+      .filter((entry) => entry.loadsHere)
       .map((entry) => entry.installPath)
       .find((dir) => dir && existsSync(dir));
     state[plugin] = found
@@ -303,7 +294,7 @@ const pluginSourceDir = (plugin, { marketplace, installs }) => {
 
 export const buildSkillManifest = ({
   marketplace = join(runnerRoot, "..", "coduo-agents-marketplace"),
-  installs = readInstalledPlugins(),
+  installs = installedPlugins(root),
   previous = loadSkillManifest(),
   pluginRoles = loadPluginRoles(),
 } = {}) => {

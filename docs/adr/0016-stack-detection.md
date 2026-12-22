@@ -132,7 +132,7 @@ Subdirectories with their own manifest. REPORTED, never a stack tag and never an
 
 The proposal is a list of names about to be pasted into a committed file, so it is checked against this host before it is printed. A name that does not resolve fails silently in a lane as "no such skill", and the catalogue this proposal comes from has been wrong before — `nextjs` mapped to a plugin nobody enables, `vitest` listed in a marketplace that ships no skills/ directory at all. The COMMITTED block is `afk stack lint`'s job.
 
-### `scripts/stack.mjs`: `const readInstalledPlugins = () =>`
+### `scripts/stack.mjs`: `export const pluginSkillDirs = (projectRoot, home = homedir()) => {`
 
 **Name resolution — `afk stack lint`**
 
@@ -147,8 +147,6 @@ Accepting a `commands/<name>.md` widens what a `roles:` block means: the prompt 
 ### `scripts/stack.mjs`: `export { enabledPluginKeys, skillStores };`
 
 `enabledPluginKeys` and `skillStores` live in lane-context.mjs, which the runner reads at launch to trim a lane's skills; re-exported here unchanged.
-
-### `scripts/stack.mjs`: `export const pluginSkillDirs = (projectRoot, installs = readInstalledPlugins()) => {`
 
 What this repo can do with each plugin: `{ root }` — the install directory — when it is reachable, `{ reason }` when it is not. The reasons are different FIXES — switch it on, install it, or install it at a scope this repo can see — and collapsing them into "not available" sends the reader back to the plugin cache to work out which.
 

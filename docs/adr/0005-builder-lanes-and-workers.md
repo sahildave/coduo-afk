@@ -501,13 +501,28 @@ An entry is one skill's folder or a folder of them. The upstream
 `mattpocock-skills` keeps `tdd` in `skills/engineering/tdd` and is found only
 this way.
 
-### `scripts/lane-context.mjs`: `const pluginSkillTexts = (pluginKeys, home) => {`
+### `scripts/lane-context.mjs`: `const pluginSkillTexts = (pluginKeys, projectRoot, home) => {`
 
 Every skill and command of every enabled plugin, as `plugin:skill` -> text,
 across every layout of `pluginSkillCandidates`.
-Installed plugins resolve through `installed_plugins.json` (every recorded
-install path, so a stale version only over-reads); synced ones live under
-`plugins/synced/<account>/<plugin>/skills`.
+Installed plugins resolve through `installedPlugins` (every install path that
+loads in this project, so a stale version only over-reads); synced ones
+through `syncedPlugins`.
+
+### `scripts/lane-context.mjs`: `export const installedPlugins = (projectRoot, home = homedir()) => {`
+
+Every recorded install, marked with whether it loads in this project: a
+user-scope install does, any other only when its `projectPath` is this
+project's main checkout. An epic worktree is never the recorded path. ONE
+filter, read by the lane settings and by stack.mjs's `pluginSkillDirs`: with
+two, the warning called `karpathy-guidelines` missing in mac-notes while its
+lanes kept `coduo`, installed only for shareling.
+
+### `scripts/lane-context.mjs`: `const syncedPlugins = (home) => {`
+
+Each synced plugin's manifest name with its folder. A plugin the account
+re-created has a `generation` in the manifest and lives in `<name>~g<n>`; the
+old generation's folder can still sit beside it, so the current one wins.
 
 ### `scripts/lane-context.mjs`: `const text = pluginSkillCandidates(dir, plugin, skill)`
 

@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -194,6 +194,82 @@ test("a bare name two plugins provide keeps both, as an ordinary session has the
 
 test("a denied bare name keeps no plugin", () => {
   assert.equal(settingsOn({ providers: { "panes@m": ["herdr"] } }, "implementer", { offer: ["herdr"] }).enabledPlugins["panes@m"], false);
+});
+
+const scopedHost = (base) => {
+  const { home, project } = pluginOnlyHost(base, { providers: { "coduo@m": ["karpathy-guidelines"] }, loose: ["unslop"] });
+  const installPath = join(home, ".claude", "plugins", "cache", "coduo-m");
+  writeFileSync(join(installPath, "skills", "karpathy-guidelines", "SKILL.md"), "Apply the `unslop` skill.\n");
+  const installFor = (projectPath) => writeFileSync(join(home, ".claude", "plugins", "installed_plugins.json"),
+    JSON.stringify({ version: 2, plugins: { "coduo@m": [{ scope: "project", projectPath, installPath }] } }));
+  return { home, project, installFor };
+};
+
+const KARPATHY = { roles: Object.fromEntries(["implementer", "fixer"].map((name) => [name, { always: ["karpathy-guidelines"] }])) };
+
+const laneAndWarning = async (projectRoot, home) => {
+  const { missingSkillWarnings } = await import("./stack.mjs");
+  const inventory = hostInventory(projectRoot, home);
+  return {
+    lanes: ["implementer", "fixer"].map((name) => {
+      const { enabledPlugins, skillOverrides } = laneContextSettings(roleFor(name), KARPATHY, inventory);
+      return { plugin: enabledPlugins?.["coduo@m"] ?? "kept", unslop: skillOverrides?.unslop ?? "kept" };
+    }),
+    warned: missingSkillWarnings({ config: KARPATHY, projectRoot, home }).join().includes("karpathy-guidelines (implementer, fixer)"),
+  };
+};
+
+const SWITCHED_OFF = { plugin: false, unslop: "off" };
+const KEPT = { plugin: "kept", unslop: "kept" };
+
+test("a plugin installed only for another project provides nothing, and the lane settings agree with the warning", async () => {
+  const base = mkdtempSync(join(tmpdir(), "afk-ctx-scope-"));
+  try {
+    const { home, project, installFor } = scopedHost(base);
+    installFor(join(base, "another-project"));
+    assert.deepEqual(await laneAndWarning(project, home), { lanes: [SWITCHED_OFF, SWITCHED_OFF], warned: true });
+    installFor(project);
+    assert.deepEqual(await laneAndWarning(project, home), { lanes: [KEPT, KEPT], warned: false });
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("an epic worktree has the plugins installed for its main checkout", async () => {
+  const base = mkdtempSync(join(tmpdir(), "afk-ctx-epic-"));
+  try {
+    const { home, project, installFor } = scopedHost(base);
+    installFor(project);
+    const epic = join(base, "epic");
+    for (const args of [
+      ["init", "-q"],
+      ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "start"],
+      ["worktree", "add", "-q", epic],
+    ]) assert.equal(spawnSync("git", args, { cwd: project }).status, 0, args.join(" "));
+    assert.deepEqual(await laneAndWarning(epic, home), { lanes: [KEPT, KEPT], warned: false });
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("a synced plugin is found in its current generation's folder", async () => {
+  const base = mkdtempSync(join(tmpdir(), "afk-ctx-generation-"));
+  try {
+    const { home, project } = pluginOnlyHost(base, { providers: {} });
+    const account = join(home, ".claude", "plugins", "synced", "account");
+    for (const [folder, skill] of [["figma", "figma-old"], ["figma~g2", "figma-use"]]) {
+      mkdirSync(join(account, folder, "skills", skill), { recursive: true });
+      writeFileSync(join(account, folder, "skills", skill, "SKILL.md"), "---\nname: x\n---\n");
+    }
+    writeFileSync(join(account, "manifest.json"), JSON.stringify({ plugins: [{ name: "figma", generation: 2 }] }));
+    const { deadNames } = await import("./stack.mjs");
+    const named = ["figma-use", "figma:figma-use", "figma-old"].map((name) => ({ name, where: "implementer" }));
+    assert.deepEqual(deadNames(named, project, home).map(({ name }) => name), ["figma-old"]);
+    const figmaFor = (skill) => laneContextSettings(roleFor("implementer"), { roles: { implementer: { always: [skill] } } }, hostInventory(project, home)).enabledPlugins?.["figma@synced"] ?? "kept";
+    assert.deepEqual([figmaFor("figma-use"), figmaFor("figma-old")], ["kept", false]);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
 });
 
 test("a skill reference may carry arguments: `agent-device screenshot` names agent-device", () => {

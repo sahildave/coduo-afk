@@ -6,7 +6,7 @@ import {
   renameSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describeAnswers } from "./tier-router.mjs";
 import { spawn, spawnSync } from "node:child_process";
@@ -1011,3 +1011,10 @@ export const renderTaskGraph = (dag, state = {}) => {
 };
 
 export const baselineCommands = (config) => config?.baselineChecks ?? config?.defaultChecks ?? [];
+
+export const mainCheckout = (root) => {
+  const result = run("git rev-parse --git-common-dir", { cwd: root });
+  if (result.status !== 0) return root;
+  const common = resolve(root, result.stdout.trim());
+  return basename(common) === ".git" ? dirname(common) : root;
+};
