@@ -296,12 +296,12 @@ parent, so a new file through a symlinked directory is still caught.
 
 ### `scripts/sweep.mjs`: `import { run, shellQuote } from "./lib.mjs";`
 
-scripts/sweep.mjs — remove an epic's own run artefacts once nothing reads them.
+scripts/sweep.mjs — remove an epic's own run artefacts at close.
 
 After the Futari v2 wave merged, Lumina's `main` carried 318 run-artefact
 files (about 20 MB): `.afk-runs/<id>/*.json` for 44 lanes and
-`.agents/evidence/<id>/` with 135 PNGs. Half the repo by file count, nothing
-reads any of it once the epic is closed. Since #106 the runner commits no
+`.agents/evidence/<id>/` with 135 PNGs. Half the repo by file count, and
+nothing reads any of it from `main`. Since #106 the runner commits no
 verification record there at all — a lane's rides its commit as a git note
 (`readLaneVerification`) — so what this sweeps is `ACTION-REQUIRED.md`, the
 evidence directory, and whatever epics from before #106 left tracked.
