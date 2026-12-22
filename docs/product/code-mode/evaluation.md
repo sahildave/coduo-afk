@@ -1,6 +1,71 @@
-# Code Mode for the AFK runner: evaluation (15 Nov 2026)
+# Code Mode for the AFK runner: evaluation (15 Nov 2026, retested 22 Dec 2026)
 
-## Verdict: skip for now
+## Verdict: leave it off
+
+Code Mode now runs in every AFK lane type we tested, but it cost about 20% more than the
+ordinary tools and the results were no better. The herdr runtime makes no difference either
+way.
+
+Look again when a release claims lower token use, or for a long read-heavy job, which these
+tests do not cover.
+
+## Retest, 22 Dec 2026 (Claude Code 2.1.354, Opus 5.6)
+
+### How to turn it on in a headless session
+
+`claude -p` reads `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1` only from the `env` block of
+`--settings`. In our test the shell variable did nothing and printed no warning;
+[anthropics/claude-code#112894](https://github.com/anthropics/claude-code/issues/112894)
+reports the same for `~/.claude/settings.json`.
+
+- **Runner lanes:** add the variable to the `env` object in `laneContextSettings`
+  (`scripts/lane-context.mjs`). It reaches direct and herdr lanes.
+- **Desktop environment:** a session that inherits `CLAUDE_CODE_ENTRYPOINT=claude-desktop` is
+  refused. The runner already drops it for direct lanes (`DROP_HOST_SESSION_ENV` in
+  `scripts/lib.mjs`). Herdr lanes have no such step; the one we ran did not need it. The `lane`
+  script of the `coduo-lane` plugin does not.
+- **How to tell it is on:** the start message does not list `REPL`. Look for tool call ids that
+  start with `toolu_cc_` in the stream, or `repl-mode` records in the session file.
+
+### Cost
+
+Two past tickets, replayed from the commit before each fix, three runs each way, with the
+builder's real settings. Costs are list price.
+
+| Ticket | Code Mode on | Code Mode off | Extra |
+|---|---|---|---|
+| #99, `AFK_CRITICAL_MODEL` | $1.55, $1.28, one unfinished | $1.43, $1.09, $1.09 | about 18% |
+| #100, plan review | $1.27, $1.44, $1.23 | $0.95, $1.05, $1.15 | about 25% |
+| One read-only question, one run each | $0.96 | $0.79 | 21% |
+
+- The 18% leaves out the unfinished run.
+- The code from all 12 ticket runs passed the original fix's versions of the main test files.
+- Code Mode sessions started about 1,600 tokens larger and wrote more to the prompt cache.
+- The unfinished run was stopped at 25 minutes while it waited on tests. Its code was complete.
+- The runs overloaded the machine, so their times cannot be compared.
+
+### What works
+
+| Session | Result |
+|---|---|
+| Direct lane | Works, including `--resume` |
+| Herdr lane | Works: one lane started, did its task and reported done |
+| Plan reviewer, verifier, supervisor | Work, with the same actions allowed and refused as without it |
+| Builder sandbox | Same result as without it: writes to the main checkout and a sibling lane blocked |
+| Integrator, fixer, reflect | Not tested |
+| `claude -p` that inherits the Desktop environment | Refused, with a notice that says why |
+
+The `sandbox` check in `scripts/live-checks.mjs` does not cover the read-only roles here: its
+settings for them leave out the lane `env`, so Code Mode stays off. They were tested with
+`roleAgent` settings instead.
+
+---
+
+The rest of this page is the November evaluation, kept as a record. The retest above replaces
+it wherever they differ: running with `claude -p`, how to turn it on there, and resuming a
+headless session.
+
+## November verdict (replaced by the retest): skip for now
 
 Code Mode cannot run anywhere the runner runs today, and it does not touch the cost that
 prompted the question.
@@ -93,7 +158,7 @@ The idea predates the feature: third-party MCP "code mode" plugins such as
 (Show HN, 11 and 20 Oct 2026), Cloudflare MCP portals and Bifrost routing (per the Reddit
 thread).
 
-## Mapping onto coduo-afk
+## Mapping onto coduo-afk (November, replaced by the retest)
 
 | Session | How it runs | Code Mode? |
 |---|---|---|
@@ -111,12 +176,12 @@ refuses the call instead of letting it through), and per-call accounting in
 Token bill: no change today, since none of our sessions can turn it on. The start-size
 problem is connector names and app tools, which Code Mode does not remove.
 
-## Trial
+## Trial (November)
 
 Not run. A fair trial needs an interactive `claude` in Sahil's own terminal (not one this
 Desktop session starts) and two runs of the same task, and the weekly limit is at 93%.
 
-## Smallest pilot, if wanted later
+## Smallest pilot, if wanted later (November)
 
 Only once the weekly limit resets, and only by hand. No runner change.
 
