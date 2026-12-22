@@ -268,7 +268,7 @@ export const ensureDraftPr = ({
         return done("failed", null, { step: "push", message: (pushed.stderr || "").trim() });
       }
       if (passedCommit) {
-        const tracked = git(`git branch --set-upstream-to=${shellQuote(`origin/${branch}`)} ${shellQuote(branch)}`);
+        const tracked = git(`git config ${shellQuote(`branch.${branch}.remote`)} origin && git config ${shellQuote(`branch.${branch}.merge`)} ${shellQuote(`refs/heads/${branch}`)}`);
         if (tracked.status !== 0) warnings.push(`could not set the upstream of \`${branch}\`: ${(tracked.stderr || "").trim()}.`);
       }
       notes.push(originAlreadyHasIt

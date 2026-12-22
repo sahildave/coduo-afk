@@ -287,6 +287,13 @@ test("a refusing pre-push hook stops the epic push unless the caller names the c
     const newerCommit = git("rev-parse", "HEAD");
     assert.equal(ensure([], { root, exec, passedCommit: newerCommit }).outcome.failure, undefined);
     assert.equal(onOrigin(), newerCommit);
+    git("config", "--unset", `branch.${DAG.branch}.merge`);
+    git("config", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main");
+    git("update-ref", "-d", `refs/remotes/origin/${DAG.branch}`);
+    assert.deepEqual(ensure([], { root, exec, passedCommit: newerCommit }).outcome.warnings, []);
+    assert.equal(git("config", `branch.${DAG.branch}.merge`), `refs/heads/${DAG.branch}`);
+    git("config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*");
+    git("fetch", "-q", "origin");
     const late = ensure([], { root, exec, passedCommit }).outcome;
     assert.equal(late.failure, undefined);
     assert.deepEqual(late.warnings, []);

@@ -946,7 +946,7 @@ integration has just run the project's checks on that tree. The push sends that 
 and skips the hook. The push is queued, and the next ticket's merge can land on the branch before it runs; a
 push by name would send that merge unchecked, and if its checks then failed, the local branch would be reset
 behind origin and later pushes refused. `git push -u` sets no upstream when its source is a commit, so the
-upstream is set in a second command. A commit origin's branch already contains is delivered, not a refused push. In a Linux cloud session a Mac-only hook refused
+upstream is written to the config `-u` writes; `git branch --set-upstream-to` would fail in a single-branch clone. A commit origin's branch already contains is delivered, not a refused push. In a Linux cloud session a Mac-only hook refused
 that push, and finished tickets stayed on a machine that can be reclaimed. Every other caller runs the hook:
 the closeout tip can be red, a launch can hold an interrupted integration, and `afk finish --push` can carry
 hand-made commits.
