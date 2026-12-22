@@ -824,10 +824,14 @@ builds for epic close — decides what that word is worth. Making this return a
 transition is exactly the design docs/epic-schema.md rejects, so the type is
 the guard rail.
 
-  inconclusive     no usable report; the review did not happen
+  inconclusive     no usable report, or `/code-review` is listed in `skipped`:
+                   the review did not run
   must-fix         blockers, or an explicit must-fix list
   criteria-unmet   the review is clean but stated criteria are not met
-  clean            no blockers, no must-fix, no unmet criterion
+  clean            `/code-review` ran; no blockers, no must-fix, no unmet criterion
+
+A skipped `/code-review` ranks below `must-fix` and `criteria-unmet`: a problem
+found by hand is still a problem.
 
 `clean` never means "close the epic". `unknown` criteria are surfaced in
 `notes` rather than folded into the recommendation, because "nobody checked"

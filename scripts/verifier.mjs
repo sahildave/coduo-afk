@@ -61,7 +61,7 @@ export const VERIFIER_JSON_SCHEMA = `{
     { "symbol": "resolveSetting", "file": "path where it is exported" }
   ],
   "skipped": [
-    { "tool": "lint|tests|build|typecheck|ast-grep",
+    { "tool": "lint|tests|build|typecheck|ast-grep|/code-review",
       "reason": "why it could not run here — denied, unavailable, unwritable tree" }
   ]
 }
@@ -669,6 +669,14 @@ export const verifierDecision = (report) => {
   if (blocking.length > 0) return { recommendation: "must-fix", blocking, notes };
   if (unmet > 0) {
     return { recommendation: "criteria-unmet", blocking: [`${unmet} unmet`], notes };
+  }
+  const reviewSkipped = report.skipped?.find((entry) => /code-review/i.test(entry.tool));
+  if (reviewSkipped) {
+    return {
+      recommendation: "inconclusive",
+      blocking: [`/code-review did not run${reviewSkipped.reason ? `: ${reviewSkipped.reason}` : ""}`],
+      notes,
+    };
   }
   return { recommendation: "clean", blocking, notes };
 };

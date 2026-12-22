@@ -2,6 +2,9 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **A closeout review whose `/code-review` did not run recommends `inconclusive`, never `clean` (2026-12-22).**
+  Epic #120's verifier called `/code-review cloud-mode`. In a cloud session, without the personal skill, Claude Code's built-in `/code-review` read that as the branch to review and found nothing. The verifier now passes the range `<base>...HEAD`, retries once with shas when the skill reports no diff or no base on a branch that has one, and then reviews by hand and lists `/code-review` in `skipped`. A report that lists it is `inconclusive`, so the closeout posts no coduo-land-pr review marker. No config change.
+
 - **An epic skips its baseline when its starting commit already passed, and `main` is checked after a merge (2026-12-21).**
   A full baseline on a default-branch commit is now recorded there as the commit status `afk/baseline/<platform>-<arch>`, so every checkout and machine of that type sees it. An epic skips its baseline when the newest status is green, for the same command list and under 7 days old; anything else, a GitHub error included, runs it. The preflight probes and the Infisical check still run. After `afk land` or `afk merge` merges into the default branch, that branch is checked in the background, or recorded green at once when the epic's own gate already passed the same files. A red check sends a desktop notification. Repos that list commit statuses will see the new one on default-branch commits, never on a PR head. `afk preflight --baseline --base=origin/<branch>` reads `.afk-setup/config.yaml` from the fetched commit, not from the checkout. No config change.
 

@@ -454,6 +454,51 @@ test("`verifierDecision` returns a recommendation, never a lifecycle", () => {
   assert.doesNotMatch(source, /saveState|lifecycle\s*=|queueStatus/);
 });
 
+test("a /code-review that did not run is never clean, even with every criterion met", () => {
+  const report = parsed({
+    text: agentText({
+      summary: "Reviewed by hand.",
+      criteria: CRITERIA.map((entry) => ({ id: entry.id, verdict: "met", evidence: "x" })),
+      findings: [],
+      mustFix: [],
+      skipped: [{ tool: "/code-review", reason: "it found no base for cloud-mode" }],
+    }),
+  });
+  const decision = verifierDecision(report);
+  assert.equal(decision.recommendation, "inconclusive");
+  assert.match(decision.blocking[0], /\/code-review did not run: it found no base/);
+});
+
+test("a skipped /code-review never outranks a must-fix item", () => {
+  const report = parsed({
+    text: agentText({
+      ...CLEAN_BLOCK,
+      mustFix: ["sub adds instead of subtracting"],
+      skipped: [{ tool: "/code-review", reason: "no base" }],
+    }),
+  });
+  const decision = verifierDecision(report);
+  assert.equal(decision.recommendation, "must-fix");
+  assert.deepEqual(decision.blocking, ["1 must-fix item"]);
+});
+
+test("a skipped /code-review never outranks an unmet criterion", () => {
+  const report = parsed({
+    text: agentText({
+      ...CLEAN_BLOCK,
+      criteria: CRITERIA.map((entry, index) => ({
+        id: entry.id,
+        verdict: index === 0 ? "unmet" : "met",
+        evidence: "x",
+      })),
+      skipped: [{ tool: "/code-review", reason: "no base" }],
+    }),
+  });
+  const decision = verifierDecision(report);
+  assert.equal(decision.recommendation, "criteria-unmet");
+  assert.deepEqual(decision.blocking, ["1 unmet"]);
+});
+
 test("clean, criteria-unmet and inconclusive are each reachable", () => {
   const clean = parsed({
     text: agentText({
@@ -981,7 +1026,12 @@ test("the prompt carries the extracted criteria and the read-only rules", async 
   assert.match(prompt, /You are read-only/i);
   assert.match(prompt, /\[256\.1\] \(task #256\)/);
   assert.match(prompt, /\/code-review/);
-  assert.match(prompt, /fixed point `main`/);
+  assert.match(prompt, /`\/code-review main\.\.\.HEAD`/);
+  assert.match(prompt, /fixed point is `main` and the diff command is exactly `git diff main\.\.\.HEAD`, with nothing appended/);
+  assert.match(prompt, /Retry once with shas: `\/code-review <merge-base sha>\.\.\.<HEAD sha>`/);
+  assert.match(prompt, /exactly `git diff <merge-base sha>\.\.\.<HEAD sha>`, with nothing appended/);
+  assert.match(prompt, /while `git diff main\.\.\.HEAD` is non-empty, the review did not run/);
+  assert.match(prompt, /review both axes yourself and list `\/code-review` in `skipped`/);
   assert.match(prompt, /LAST thing in your final message/);
   assert.match(prompt, /you do not decide whether this epic is done/);
   rmSync(root, { recursive: true, force: true });
