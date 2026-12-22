@@ -19,6 +19,18 @@ You merge the pull request on github.com.
 4. Set `max_parallel: 2` in the epic's `afk:` block. The machine has 4 CPUs and about 15 GB of memory.
    That is enough on its own: it caps `maxParallel` from `.afk-setup/config.yaml`, so a project you
    also run on a Mac keeps its higher number there.
+5. If the project has Playwright browser tests, allow `cdn.playwright.dev` in the environment's network
+   access. It is not among the default allowed hosts. Keep the default list on as well: it covers the
+   package managers and `storage.googleapis.com`, where the Chromium download redirects.
+6. If the project is a Tauri app:
+   - Add this line to the setup script. Gitsu's Rust lint passed with these packages on Linux.
+
+     ```bash
+     apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev pkg-config
+     ```
+
+   - Start with `max_parallel: 1` instead of 2. One Gitsu build folder measured 9 GB, and the machine
+     has a 30 GB disk.
 
 ## Start a run
 
