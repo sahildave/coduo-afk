@@ -98,7 +98,8 @@ afk epic <n>
 ```
 
 The runner saves the work of an attempt that failed, was rate limited or hit its deadline before
-it resets the worktree, and `afk reset` does not delete it. Find it and look at it:
+it resets the worktree, and `afk reset` does not delete it. With `pr: each` it is on origin too. `afk finish`
+deletes it once the ticket has passed. Find it and look at it:
 
 ```bash
 git for-each-ref refs/afk/attempts

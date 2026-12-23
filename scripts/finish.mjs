@@ -1,10 +1,10 @@
 import { cpSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { configPath, currentRepo, die, ensureDir, existsSync, isMainModule, loadConfig, parseStatusPaths, run, shellQuote } from './lib.mjs';
-import { epicCloseSummary } from './scheduler.mjs';
+import { configPath, currentRepo, die, ensureDir, existsSync, isMainModule, loadConfig, normalizeId, parseStatusPaths, run, shellQuote } from './lib.mjs';
+import { TASK_SUCCESS, epicCloseSummary } from './scheduler.mjs';
 import { readVerifierReport, renderVerifierOutcome } from './verifier.mjs';
 import { closeHerdrEpic, mainCheckout } from './runtime-herdr.mjs';
-import { dropLaneVerification, listAfkWorktrees, ownedEpicParent, pruneOrphanClaims, teardownWorktree } from './worktree.mjs';
+import { dropLaneVerification, dropSavedAttempts, listAfkWorktrees, ownedEpicParent, pruneOrphanClaims, renderDroppedAttempts, teardownWorktree } from './worktree.mjs';
 
 const IN_FLIGHT = new Set(['pending', 'running', 'ready_to_integrate', 'integrating']);
 
@@ -200,6 +200,8 @@ const cli = async () => {
   if (claims.length) console.log(`FINISH: removed ${claims.length} orphan repo claim(s): ${claims.join(', ')}.`);
   for (const line of kept) console.log(`FINISH: retained ${line}`);
   for (const line of renderFinishHooks(hooks)) console.log(line);
+  const finished = Object.keys(state.tasks ?? {}).filter((id) => TASK_SUCCESS.has(state.tasks[id]?.lifecycle));
+  for (const line of renderDroppedAttempts(dropSavedAttempts({ root, epicId: normalizeId(epicId ?? null), ids: finished }))) console.log(`FINISH: ${line}`);
   const reaped = (await closeHerdrEpic(root, { lanes: true })) ?? { panes: 0, workspaces: 0 };
   console.log(`FINISH: herdr: closed ${reaped.panes} pane(s), ${reaped.workspaces} workspace(s).`);
 

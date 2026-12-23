@@ -11,7 +11,7 @@ import { takeOver } from "./gate-lock.mjs";
 import { pidAlive } from "./dashboard-data.mjs";
 import { pruneLanes, removeEpicWorktree } from "./finish.mjs";
 import { mainCheckout } from "./runtime-herdr.mjs";
-import { ownedEpicParent } from "./worktree.mjs";
+import { dropSavedAttempts, ownedEpicParent, renderDroppedAttempts } from "./worktree.mjs";
 import { buildMergeRow, measurePath } from "./measure.mjs";
 import { checkMainAfterMerge, startMainCheck } from "./main-check.mjs";
 
@@ -543,6 +543,7 @@ export const mergeVerb = async ({
     const deleted = git(`git push origin --delete ${shellQuote(branch)}`, { cwd: root });
     if (deleted.status === 0) log(`MERGE: deleted origin/${branch}.`);
     else problems.push(`could not delete origin/${branch}: ${String(deleted.stderr ?? "").trim().split("\n")[0]}`);
+    for (const line of renderDroppedAttempts(dropSavedAttempts({ root, epicId: epic, ids: Object.keys(state.tasks ?? {}), exec: git }))) log(`MERGE: ${line}`);
     const { removed, kept, claims } = pruneLanes(root, Object.keys(state.tasks ?? {}), { setup: config?.worktreeSetup ?? null });
     log(`MERGE: pruned ${removed.length} lane(s)${removed.length ? `: ${removed.join(", ")}` : ""}.`);
     if (claims.length) log(`MERGE: removed ${claims.length} orphan repo claim(s): ${claims.join(", ")}.`);

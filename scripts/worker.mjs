@@ -265,8 +265,8 @@ export const renderPriorAttempts = (verifications = []) => {
 export const retryLesson = (attempt, sessionTexts) =>
   (attempt > 1 ? lessonFromReport(sessionTexts.join("\n")) : null);
 
-const retryStart = (savedAttempt) => (savedAttempt
-  ? `Your worktree already holds the finished work of attempt ${savedAttempt.attempt}, uncommitted. Do not rebuild it. Start from its failing check below: find out why it failed, fix the cause, then run every check.`
+const retryStart = (savedAttempt, failureIsKnown) => (savedAttempt
+  ? `Your worktree already holds the finished work of attempt ${savedAttempt.attempt}, uncommitted. Do not rebuild it. ${failureIsKnown ? 'Start from its failing check below: find out why it failed' : 'One of its checks failed, and the output was lost with the machine that ran it: run every check first to find out which and why'}, fix the cause, then run every check.`
   : 'Their worktrees were discarded; you start from a clean tree.');
 
 export const priorAttemptsFor = ({ root, taskId, attempt, savedAttempt = null }) => {
@@ -278,7 +278,7 @@ export const priorAttemptsFor = ({ root, taskId, attempt, savedAttempt = null })
     } catch {}
   }
   const rendered = renderPriorAttempts(verifications);
-  return rendered || savedAttempt ? [retryStart(savedAttempt), rendered].filter(Boolean).join('\n\n') : null;
+  return rendered || savedAttempt ? [retryStart(savedAttempt, Boolean(rendered)), rendered].filter(Boolean).join('\n\n') : null;
 };
 
 export const agentEvidence = (agent = {}) => ({

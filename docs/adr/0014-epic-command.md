@@ -919,6 +919,22 @@ The last thing recorded counts: a ticket merged once, then reset and failed, is 
 `integratedHead` is not rebuilt, so the baseline runs again. Changes to the epic's graph since the
 first launch are not noticed, because the old graph was in the old state.
 
+### `scripts/take-over.mjs`: `const savedWork = ({ root, dag, head, tasks, exec }) => {`
+
+A ticket that is built again starts from its newest saved attempt that failed a check (ADR 0005).
+The attempt keeps its own base commit, so that base must bring in nothing the taken-over
+branch lacks except the runner's own status files. Otherwise the lane would carry in another ticket's
+merge that never reached origin and is about to be built again. Such work is named, not used.
+
+A failed fetch is printed and the take-over goes on. The work stays on origin, and refusing would
+also block the finished tickets.
+
+### `scripts/take-over.mjs`: `const neverPushed = ({ root, branch, exec }) =>`
+
+The epic branch first reaches origin when a ticket is integrated, so a machine lost during the first
+ticket leaves only saved attempts. The take-over then starts from the base branch. Only a definite
+"no such branch" from origin counts, and only when this clone has no branch of that name either.
+
 ### `scripts/auto.mjs`: `if (!loaded && takenOver) saveState(state);`
 
 Saved before the later refusals (`--accept`, `--task`). The epic's branch is already in this clone

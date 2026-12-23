@@ -9,12 +9,13 @@ import { runAuto } from "./auto.mjs";
 import { freePort } from "./free-port.mjs";
 import { clearTaskRuntime } from "./scheduler.mjs";
 import { readConfig, writeConfig } from "./test-helpers.mjs";
+import { dropSavedAttempts } from "./worktree.mjs";
 
 process.setMaxListeners(60);
 
 const EPIC = "104";
 const ID = "148";
-const FIRST_REF = `refs/afk/attempts/epic-${EPIC}/task-${ID}/attempt-1-dispatch-1`;
+const FIRST_SAVE = `refs/afk/attempts/epic-${EPIC}/task-${ID}/attempt-1-dispatch-1-`;
 const UNRELATED_TIMEOUT = "FAIL design/board.test.ts\nError: Test timed out after 300000ms";
 const OWN_TIMEOUT = "FAIL feature.test.ts\nError: Test timed out after 300000ms";
 const CODE_RED = "AssertionError [ERR_ASSERTION]: expected 2, got 3";
@@ -45,7 +46,7 @@ process.stdin.on("end", () => {
 });
 `;
 
-const fixture = (t, { redRuns = 0, output = "", hang = false, protectedEdit = false, agent = {}, setup = null } = {}) => {
+const fixture = (t, { redRuns = 0, output = "", hang = false, protectedEdit = false, agent = {}, setup = null, pr = null } = {}) => {
   const base = realpathSync(mkdtempSync(join(tmpdir(), "afk-saved-attempt-")));
   const [repo, bin, scratch] = ["repo", "bin", "scratch"].map((name) => join(base, name));
   for (const dir of [repo, bin, scratch]) mkdirSync(dir);
@@ -70,6 +71,7 @@ const fixture = (t, { redRuns = 0, output = "", hang = false, protectedEdit = fa
     maxParallel: 1, defaultChecks: [check], baselineChecks: [],
     agent: { runtime: "direct", timeoutMs: 20_000, ...agent },
     ...(setup ? { worktreeSetup: setup } : {}),
+    ...(pr ? { pr } : {}),
   });
   git(repo, "add", "-A");
   git(repo, "commit", "-qm", "base");
@@ -98,6 +100,20 @@ const fixture = (t, { redRuns = 0, output = "", hang = false, protectedEdit = fa
     builds: () => lines(join(scratch, "builds")).map((line) => JSON.parse(line)),
     checkRuns: () => lines(join(scratch, "checks")).length,
     savedRefs: () => git(repo, "for-each-ref", "--format=%(refname)", "refs/afk/attempts").split("\n").filter(Boolean),
+    firstSave: () => git(repo, "for-each-ref", "--format=%(refname)", "refs/afk/attempts").split("\n").find((ref) => ref.startsWith(FIRST_SAVE)),
+    origin: () => {
+      const origin = join(base, "origin.git");
+      git(base, "init", "-q", "--bare", "-b", "main", origin);
+      git(repo, "remote", "add", "origin", origin);
+      return { refs: () => git(origin, "for-each-ref", "--format=%(refname)").split("\n").filter(Boolean), git: (...args) => git(origin, ...args), path: origin };
+    },
+    startOver: () => {
+      rmSync(join(repo, ".afk"), { recursive: true });
+      rmSync(join(base, "lanes"), { recursive: true });
+      rmSync(join(scratch, "builds"));
+      git(repo, "worktree", "prune");
+      git(repo, "branch", "-D", `afk/task-${ID}`);
+    },
     reset: () => {
       const next = state();
       next.tasks[ID].lifecycle = "pending";
@@ -161,19 +177,19 @@ for (const [what, output] of [["a code failure", CODE_RED], ["a timeout in a tes
 test("a failed attempt's work is saved under a ref before its worktree is reset, and never counts as verified", async (t) => {
   const fx = fixture(t, { redRuns: 99, output: CODE_RED });
   await fx.run();
-  assert.ok(fx.savedRefs().includes(FIRST_REF), `no ${FIRST_REF} in ${fx.savedRefs()}\n${fx.log()}`);
-  assert.equal(git(fx.repo, "show", `${FIRST_REF}:feature.test.ts`), "89 minutes of work");
-  assert.equal(git(fx.repo, "rev-parse", `${FIRST_REF}^`), fx.start);
-  assert.match(fx.log(), new RegExp(`saved builder ${ID} attempt 1's work, unverified, as ${FIRST_REF}`));
-  assert.throws(() => git(fx.repo, "notes", `--ref=refs/notes/afk-verification/${ID}`, "show", FIRST_REF));
-  assert.equal(git(fx.repo, "branch", "--contains", FIRST_REF), "", "a branch holds the unverified commit");
+  assert.ok(fx.firstSave(), `no ${FIRST_SAVE}* in ${fx.savedRefs()}\n${fx.log()}`);
+  assert.equal(git(fx.repo, "show", `${fx.firstSave()}:feature.test.ts`), "89 minutes of work");
+  assert.equal(git(fx.repo, "rev-parse", `${fx.firstSave()}^`), fx.start);
+  assert.match(fx.log(), new RegExp(`saved builder ${ID} attempt 1's work, unverified, as ${fx.firstSave()}`));
+  assert.throws(() => git(fx.repo, "notes", `--ref=refs/notes/afk-verification/${ID}`, "show", fx.firstSave()));
+  assert.equal(git(fx.repo, "branch", "--contains", fx.firstSave()), "", "a branch holds the unverified commit");
   assert.throws(() => git(fx.repo, "show", "main:feature.test.ts"), "unverified work reached the epic branch");
 });
 
 test("a lane killed at its deadline has its work saved, and its retry starts from a clean tree", async (t) => {
   const fx = fixture(t, { hang: true, agent: { timeoutMs: 3_000 } });
   await fx.run();
-  assert.equal(git(fx.repo, "show", `${FIRST_REF}:feature.test.ts`), "89 minutes of work");
+  assert.equal(git(fx.repo, "show", `${fx.firstSave()}:feature.test.ts`), "89 minutes of work");
   assert.deepEqual(fx.builds().map((build) => build.foundEarlierWork), [false, false]);
   assert.match(fx.builds()[1].prompt, /you start from a clean tree/);
 });
@@ -189,7 +205,7 @@ test("work left in a lane that was not saved when it ended is saved before a res
   assert.deepEqual(fx.savedRefs(), []);
   fx.reset();
   await fx.run();
-  assert.equal(git(fx.repo, "show", `${FIRST_REF}:stray.txt`), "kept for a human");
+  assert.equal(git(fx.repo, "show", `${fx.firstSave()}:stray.txt`), "kept for a human");
   assert.equal(fx.task().lifecycle, "passed", fx.log());
 });
 
@@ -204,7 +220,7 @@ test("a retry after a failed check starts from the saved work and integrates onl
   assert.doesNotMatch(retry.prompt, /clean tree/);
   assert.equal(fx.task().lifecycle, "passed", fx.log());
   assert.deepEqual(git(fx.repo, "ls-tree", "--name-only", "main").split("\n").filter((file) => file.endsWith(".ts") || file.endsWith(".txt")), ["feature.test.ts", "second.txt"]);
-  assert.throws(() => git(fx.repo, "merge-base", "--is-ancestor", FIRST_REF, "main"), "the unverified commit was integrated");
+  assert.throws(() => git(fx.repo, "merge-base", "--is-ancestor", fx.firstSave(), "main"), "the unverified commit was integrated");
 });
 
 test("a protected file that worktree setup changed is not blamed on a retry that starts from saved work", async (t) => {
@@ -218,7 +234,7 @@ test("a protected file that worktree setup changed is not blamed on a retry that
 test("an attempt with a reverted protected edit is saved, but its retry starts clean so the revert is reported again", async (t) => {
   const fx = fixture(t, { redRuns: 1, output: CODE_RED, protectedEdit: true });
   await fx.run();
-  assert.equal(git(fx.repo, "show", `${FIRST_REF}:feature.test.ts`), "89 minutes of work");
+  assert.equal(git(fx.repo, "show", `${fx.firstSave()}:feature.test.ts`), "89 minutes of work");
   assert.equal(fx.builds()[1].foundEarlierWork, false);
   assert.match(fx.builds()[1].prompt, /you start from a clean tree/);
 });
@@ -246,4 +262,56 @@ test("a retry that passes forgets the attempt it started from", async (t) => {
   await fx.run();
   assert.equal(fx.task().lifecycle, "passed", fx.log());
   assert.equal(fx.task().retryFrom, undefined);
+});
+
+test("a run started over in the same clone does not overwrite the work an earlier run saved", async (t) => {
+  const fx = fixture(t, { redRuns: 99, output: CODE_RED, agent: { maxBuilderRetries: 0 } });
+  await fx.run();
+  const earlier = fx.savedRefs();
+  fx.startOver();
+  writeFileSync(join(fx.repo, "later.txt"), "main moved on\n");
+  git(fx.repo, "add", "-A");
+  git(fx.repo, "commit", "-qm", "later");
+  await fx.run();
+  assert.equal(earlier.length, 1);
+  assert.equal(fx.savedRefs().length, 2);
+  assert.ok(fx.savedRefs().includes(earlier[0]));
+});
+
+test("under pr: each a saved attempt is on origin, and no branch there holds it", async (t) => {
+  const fx = fixture(t, { redRuns: 99, output: CODE_RED, pr: "each", agent: { maxBuilderRetries: 0 } });
+  const origin = fx.origin();
+  await fx.run();
+  const saved = fx.firstSave();
+  assert.ok(origin.refs().includes(saved), `no ${saved} on origin: ${origin.refs()}\n${fx.log()}`);
+  assert.equal(origin.git("show", `${saved}:feature.test.ts`), "89 minutes of work");
+  assert.equal(origin.git("branch", "--contains", saved), "");
+});
+
+test("without pr: each a saved attempt stays in this clone, like the epic branch", async (t) => {
+  const fx = fixture(t, { redRuns: 1, output: CODE_RED });
+  const origin = fx.origin();
+  await fx.run({ epicBase: "main" });
+  assert.ok(fx.firstSave());
+  assert.deepEqual(origin.refs().filter((ref) => ref.startsWith("refs/afk/")), []);
+});
+
+test("a saved attempt that cannot be pushed is logged, and the retry goes on from it", async (t) => {
+  const fx = fixture(t, { redRuns: 1, output: CODE_RED, pr: "each" });
+  git(fx.repo, "remote", "add", "origin", join(fx.repo, "..", "gone.git"));
+  await fx.run();
+  assert.match(fx.log(), /could not push refs\/afk\/attempts\/\S+ to origin, so only this machine has it: /);
+  assert.equal(fx.builds()[1].foundEarlierWork, true);
+  assert.equal(fx.task().lifecycle, "passed", fx.log());
+});
+
+test("an epic's saved attempts are deleted here and on origin for the tickets named, and kept for the others", async (t) => {
+  const fx = fixture(t, { redRuns: 99, output: CODE_RED, pr: "each", agent: { maxBuilderRetries: 0 } });
+  const origin = fx.origin();
+  await fx.run();
+  const saved = fx.firstSave();
+  assert.deepEqual(dropSavedAttempts({ root: fx.repo, epicId: EPIC, ids: ["14", "999"] }), { local: 0, remote: 0, problem: null });
+  assert.deepEqual([fx.savedRefs(), origin.refs().includes(saved)], [[saved], true]);
+  assert.deepEqual(dropSavedAttempts({ root: fx.repo, epicId: EPIC, ids: [ID] }), { local: 1, remote: 1, problem: null });
+  assert.deepEqual([fx.savedRefs(), origin.refs().includes(saved)], [[], false]);
 });

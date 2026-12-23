@@ -4,9 +4,12 @@
 
 - **A failed lane check no longer costs the ticket's finished work (2026-12-23).**
   - A lane check that fails on the environment (a held port, a refused connection, a timeout in a test the lane did not touch) is rerun once on the same tree. If it passes, the lane passes, and its `verification.json` lists both runs under `checkReruns`. A check killed at `checkTimeoutMs` is not rerun.
-  - When an attempt fails, is rate limited or is killed at its deadline, its work is saved as an unverified commit under `refs/afk/attempts/epic-<epic>/task-<id>/attempt-<n>-dispatch-<m>`, and the log prints the ref. It carries no verification note and is never part of what a lane commits, so nothing integrates it. If the save fails, the lane is left `infra_failed` with its worktree untouched.
+  - When an attempt fails, is rate limited or is killed at its deadline, its work is saved as an unverified commit under `refs/afk/attempts/epic-<epic>/task-<id>/attempt-<n>-dispatch-<m>-<sha>`, and the log prints the ref. It carries no verification note and is never part of what a lane commits, so nothing integrates it. If the save fails, the lane is left `infra_failed` with its worktree untouched.
   - A retry after a failed check starts from that work, on the attempt's own base commit, with the failing check in its prompt. Every other retry still starts from a clean tree, and so does a ticket after `afk reset`. So does the retry of an attempt whose protected edit (`package.json` dependencies, a lockfile, `AGENTS.md`) was reverted: starting from its tree would hide the revert.
-  - The refs stay in the local clone and are never pushed, so a reclaimed cloud machine still loses them. No config change.
+  - With `pr: each`, each saved attempt is also pushed to origin, under the same ref and never on a branch. The push skips the project's pre-push hook. A failed push is logged and the run goes on. With `pr: once` or `off` the refs stay in the local clone.
+  - `afk epic <n> --take-over` fetches the epic's saved attempts. A ticket it has to build starts from its newest attempt that failed a check, and must pass all its own checks. This also works when the machine died before the epic branch was ever pushed. Work from an attempt that was rate limited or killed at its deadline is fetched but not started from.
+  - `afk merge` deletes the epic's saved attempts here and on origin. `afk finish` does the same for the tickets that passed, so it now asks origin, and keeps those of tickets that did not. A failed delete is logged.
+  - No config change.
   - If your project overrides `prompts/implementer.md`, remove its sentence that earlier worktrees were discarded: the runner now says which case applies.
 
 - **`afk epic <n> --take-over` continues an epic whose machine is gone (2026-12-22).**
