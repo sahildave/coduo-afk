@@ -19,7 +19,6 @@ export const gateLockPath = (dir = gateLockDir()) => resolve(dir, 'gate.lock');
 const CORES_LEFT_FREE = 2;
 export const gateBudget = (cores = cpus().length) => Math.max(1, cores - CORES_LEFT_FREE);
 
-const RUNS_ALONE = new Set(['baseline', 'preflight baseline', 'integration', 'fix', 'proof']);
 const PACKAGE_SCRIPT = String.raw`(?:npm|pnpm|yarn|bun) (?:run )?`;
 const COSTS = [
   { cores: 8, name: 'full check', pattern: new RegExp(String.raw`^(?:(?:\S*/)?scripts/check|(?:\S*/)?node \S*afk\.mjs selftest|${PACKAGE_SCRIPT}(?:check(?::all)?|ci:check)|git (?:-[cC] \S+ )*push)(?=\s|$)`) },
@@ -27,13 +26,13 @@ const COSTS = [
   { cores: 8, name: 'Gradle release build', pattern: /^(?:\S*\/)?gradlew?(?=\s)(?=.*[\s:](?:assemble|bundle)\w*Release(?=\s|$))/ },
   { cores: 3, name: 'website build or test', pattern: new RegExp(String.raw`^(?:${PACKAGE_SCRIPT}(?:build|test)(?::(?:web|site|unit|e2e))?|(?:npx |pnpm exec )?(?:(?:next|vite|astro) build|vitest|playwright test))(?=\s|$)`) },
 ];
-const COSTS_NOTHING = /^(?:cd|echo|export|set|tail|head|tee|grep)(?=\s|$)/;
+const COSTS_NOTHING = /^(?:cd|echo|export|set|tail|head|tee|grep|git (?:-[cC] \S+ )*(?:add|commit|fetch|status))(?=\s|$)/;
 const LEADING_ENV = /^(?:\w+=(?:"[^"]*"|'[^']*'|[^\s"']*)\s+)+/;
 const REDIRECT = /\d*>&\d|&?\d*>{1,2}\s*[^\s&|;<>()]+/g;
 const NOT_ONE_AFTER_ANOTHER = /[&`(<]/;
 
-export const costOf = (command, kind, budget = gateBudget()) => {
-  if (RUNS_ALONE.has(kind) || typeof command !== 'string') return budget;
+export const costOf = (command, budget = gateBudget()) => {
+  if (typeof command !== 'string') return budget;
   const steps = command.replace(REDIRECT, ' ').split(/&&|\|\||[;|\n]/).map((step) => step.trim().replace(LEADING_ENV, '').replace(/\s+/g, ' '))
     .filter((step) => step && !COSTS_NOTHING.test(step));
   if (!steps.length || NOT_ONE_AFTER_ANOTHER.test(command.replace(REDIRECT, ' ').replaceAll('&&', ''))) return budget;
@@ -201,7 +200,7 @@ export const acquireGateLock = async ({
   const token = randomUUID();
   const record = {
     pid: process.pid, pidStartedAt: new Date(Date.now() - process.uptime() * 1000).toISOString(), ...holder,
-    cost: costOf(holder.command, holder.kind, budget), since: null, token,
+    cost: costOf(holder.command, budget), since: null, token,
   };
   const ticket = resolve(ticketsDir(path), `${Date.now()}-${token}.json`);
   const { live, learn } = livenessOf(alive, startedAt);
@@ -383,7 +382,8 @@ export const usageLogPath = () => resolve(gateLockDir(), 'usage.jsonl');
 
 const MAX_LOGGED_COMMAND = 500;
 const SECRET = /([\w.-]*(?:token|secret|password|key|auth)[\w.-]*(?:=|:?\s+)(?:(?:bearer|basic|token)\s+)?)("[^"]*"|'[^']*'|[^\s"']+)/gi;
-const hideSecrets = (command) => String(command ?? '').replace(LEADING_ENV, '').slice(0, MAX_LOGGED_COMMAND).replace(SECRET, '$1***');
+const URL_PASSWORD = /(:\/\/[^\s/:@"']*:)[^\s"']+@/g;
+const hideSecrets = (command) => String(command ?? '').replace(LEADING_ENV, '').replace(URL_PASSWORD, '$1***@').slice(0, MAX_LOGGED_COMMAND).replace(SECRET, '$1***');
 
 const SECONDS_IN = [1, 60, 3_600, 86_400];
 const clockSeconds = (clock) => clock.replace('-', ':').split(':').reverse().reduce((sum, part, unit) => sum + Number(part) * SECONDS_IN[unit], 0);
@@ -472,7 +472,7 @@ export const startUsageLog = ({
       mkdirSync(dirname(path), { recursive: true });
       appendFileSync(path, `${JSON.stringify({
         at: new Date(startedMs).toISOString(), project: root ? basename(resolve(root)) : null, kind: kind ?? null,
-        command: hideSecrets(command), cost: costOf(command, kind), durationS: round((now() - startedMs) / 1000), load1, samples,
+        command: hideSecrets(command), cost: costOf(command), durationS: round((now() - startedMs) / 1000), load1, samples,
         ...own.read(), elsewhere: Object.fromEntries(elsewhere.map(([name, meter]) => [name, meter.read()])),
       })}\n`, { mode: 0o600 });
     } catch {}

@@ -39,10 +39,11 @@ const projects = (path) => readGateHolders(path).map((holder) => holder.project)
 test("each kind of command costs its fixed number of cores, and anything unknown costs the whole budget", () => {
   assert.equal(BUDGET, 13);
   assert.equal(gateBudget(1), 1);
-  const cost = (command, kind = "coduo-gate") => costOf(command, kind, BUDGET);
+  const cost = (command) => costOf(command, BUDGET);
   for (const command of [
     "scripts/check", "./scripts/check --all", "cd /a/b && CI=1 scripts/check 2>&1 | tail -40", "node afk.mjs selftest", "npm run check:all",
     "git push -u origin feat/x", "git -C /a/b push", "npm run build && scripts/check",
+    "git add -A && git commit -m 'fix' && git push", "cd /a/b && git fetch origin && git status && git -C /a/b add . && git push -u origin feat/x",
     "xcodebuild -scheme App -configuration Release build", "xcodebuild archive -scheme App", "./gradlew :app:assembleRelease", "gradle bundleRelease",
   ]) assert.equal(cost(command), 8, command);
   for (const command of ["npm test", "npm run build", "pnpm test:e2e", "npx vitest run", "astro build", "next build && npm test"]) assert.equal(cost(command), 3, command);
@@ -50,8 +51,7 @@ test("each kind of command costs its fixed number of cores, and anything unknown
     undefined, "", "cd /a/b", "sleep 60", "scripts/release a", "npm run build:ios", "npm test && ./stress", "npm test & npm test", "npm test $(./stress)",
     "sh -c 'npm test'", "xcodebuild test -scheme App", "xcodebuild -configuration ReleaseDebug", "./gradlew test", "git commit -m 'npm test'", "npm tests",
   ]) assert.equal(cost(command), BUDGET, String(command));
-  for (const kind of ["baseline", "preflight baseline", "integration", "fix", "proof"]) assert.equal(cost(WEB, kind), BUDGET, kind);
-  assert.equal(costOf(FULL, "coduo-gate", 6), 6);
+  assert.equal(costOf(FULL, 6), 6);
 });
 
 test("two checks whose costs fit the budget hold the lock together, and gate.lock names one of them until the last leaves", async (t) => {
@@ -228,6 +228,14 @@ test("an epic's gate waits for a quiet machine and keeps every other check out",
   await late.held;
 });
 
+test("every kind of epic gate holds the whole budget", async (t) => {
+  const { dir, path } = scratch(t);
+  for (const kind of ["baseline", "preflight baseline", "integration", "fix", "proof"]) {
+    const cost = await withGateLock({ root: dir, config: {}, kind, path, budget: BUDGET, say: () => {} }, () => readGateHolder(path).cost);
+    assert.equal(cost, BUDGET, kind);
+  }
+});
+
 test("a gate runs anyway when the holders cannot be written", async (t) => {
   const { dir, path } = scratch(t);
   writeFileSync(`${path}.d`, "not a directory");
@@ -291,7 +299,7 @@ test("the usage log counts the command and all below it, and keeps what macOS st
   assert.equal(at, new Date(1_000_000).toISOString());
   assert.equal(typeof load1, "number");
   assert.deepEqual(row, {
-    project: "site", kind: "coduo-gate", command: "npm test", cost: costOf("npm test", "coduo-gate"), durationS: 12, samples: 2,
+    project: "site", kind: "coduo-gate", command: "npm test", cost: costOf("npm test"), durationS: 12, samples: 2,
     meanCores: 2.25, peakCores: 2, peakMemoryMb: 402,
     elsewhere: {
       simulators: { meanCores: 1.5, peakCores: 1.5, peakMemoryMb: 150 },
@@ -326,6 +334,18 @@ test("the usage log hides secrets, reports null when it saw too little, and neve
   assert.deepEqual([row.samples, row.meanCores, row.peakCores, row.peakMemoryMb], [0, null, null, null]);
   assert.doesNotThrow(() => startUsageLog({ path }).stop());
   assert.doesNotThrow(() => startUsageLog({ pid: 1, path: join(path, "under-a-file"), read: broken }).stop());
+});
+
+test("the usage log hides the password in a URL and keeps the rest", async (t) => {
+  const { dir } = scratch(t);
+  const path = join(dir, "usage.jsonl");
+  const logged = (command) => {
+    startUsageLog({ pid: 1, command, root: dir, kind: "coduo-gate", path, read: async () => [] }).stop();
+    return JSON.parse(readFileSync(path, "utf8").trim().split("\n").at(-1)).command;
+  };
+  assert.equal(logged("git push https://x-access-token:made-up@github.com/o/r.git HEAD"), "git push https://x-access-token:***@github.com/o/r.git HEAD");
+  assert.equal(logged("cd /a && DATABASE_URL=postgres://u:made/u@p@h/db npm test"), "cd /a && DATABASE_URL=postgres://u:***@h/db npm test");
+  assert.doesNotMatch(logged(`echo ${"x".repeat(470)} https://u:made-up-made-up-made-up@h`), /made/);
 });
 
 test("the usage log does not keep its process alive", () => {

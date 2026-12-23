@@ -467,13 +467,7 @@ Create the lock file atomically, or return false if one is already there.
 The cores that checks may share: 13 on the 15-core Mac. Two stay free for the
 agent sessions.
 
-### `scripts/gate-lock.mjs`: `const RUNS_ALONE = new Set(['baseline', 'preflight baseline', 'integration', 'fix', 'proof']);`
-
-An epic's own gates hold the whole budget, because tests in them have time
-limits. `withGateLock` passes no command, so they would cost the whole budget
-anyway; the kinds are named so that adding a command there cannot change it.
-
-### `scripts/gate-lock.mjs`: `export const costOf = (command, kind, budget = gateBudget()) => {`
+### `scripts/gate-lock.mjs`: `export const costOf = (command, budget = gateBudget()) => {`
 
 Fail direction: too high. A cost that is too high makes a job wait; one that
 is too low puts two heavy jobs together and tests hit their time limits. So
@@ -482,6 +476,13 @@ their maximum because they run one after another, and an unknown step, a
 background `&`, a subshell or a substitution costs the whole budget. A `git
 push` counts as a full check: agents gate a push because its pre-push hook
 runs one.
+
+An epic's own gates hold the whole budget, because tests in them have time
+limits: `withGateLock` passes no command, and no command costs everything.
+
+`git add`, `git commit`, `git fetch` and `git status` add nothing to a line
+that also pushes; the push's cost covers a heavy pre-commit hook. A line with
+only such steps still runs alone.
 
 ### `scripts/gate-lock.mjs`: `const BREAKER_STALE_MS = 10_000;`
 
