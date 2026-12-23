@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import {
   atomicWrite,
   buildAgentCommand,
+  checkFailed,
   ensureDir,
   isMainModule,
   loadConfig,
@@ -276,6 +277,13 @@ export const classifyGateFailure = ({ output = "", timedOut = false, changedFile
 
 export const earnsGateRerun = (reading) =>
   reading?.classification === "environment" && reading?.confidence === "high";
+
+export const checkRerunRecord = ({ first, second, reading }) => ({
+  command: first.command, firstCode: first.code, firstOutput: first.output,
+  firstStartedAt: first.startedAt ?? null, firstDurationMs: first.durationMs ?? null, firstLoad1: first.load1 ?? null,
+  ...(first.timedOut ? { firstTimedOut: true } : {}), passed: !checkFailed(second),
+  ...reading,
+});
 
 export const GATE_RERUNS_MAX = 20;
 export const recordGateRerun = (state, entry) => {

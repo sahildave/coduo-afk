@@ -1,4 +1,4 @@
-import { appendFileSync, copyFileSync, existsSync, lstatSync, readFileSync, readdirSync, realpathSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { basename, dirname, isAbsolute, relative, resolve } from 'node:path';
@@ -294,6 +294,37 @@ export const resetTaskWorktree = ({ worktree, baseSha, root, setup }) => {
   const clean = run('git clean -fdq -e runs', { cwd: worktree });
   if (clean.status !== 0) throw new Error(`Cannot clean ${worktree}: ${clean.stderr}`);
   if (root && setup) bootstrapWorktree({ root, worktree, setup });
+};
+
+export const savedAttemptRef = ({ epicId, id, attempt, dispatch }) =>
+  `refs/afk/attempts/epic-${epicId ?? 'none'}/task-${id}/attempt-${attempt}-dispatch-${dispatch}`;
+
+export const saveUnverifiedAttempt = ({ worktree, baseSha, epicId, id, attempt, dispatch }) => {
+  const scratch = mkdtempSync(resolve(tmpdir(), 'afk-save-attempt-'));
+  const env = { ...process.env, GIT_INDEX_FILE: resolve(scratch, 'index') };
+  const gitOk = (command) => {
+    const result = run(`git ${command}`, { cwd: worktree, env });
+    if (result.status !== 0) throw new Error(`Cannot save attempt ${attempt} of ${id}: git ${command}: ${result.stderr || result.stdout}`);
+    return result.stdout.trim();
+  };
+  try {
+    gitOk('read-tree HEAD');
+    gitOk('add -A');
+    const tree = gitOk('write-tree');
+    if (tree === gitOk(`rev-parse ${shellQuote(`${baseSha}^{tree}`)}`)) return null;
+    const message = `unverified work of task ${id}, attempt ${attempt}: do not merge without its checks`;
+    const sha = gitOk(`commit-tree ${tree} -p ${shellQuote(baseSha)} -m ${shellQuote(message)}`);
+    const ref = savedAttemptRef({ epicId, id, attempt, dispatch });
+    gitOk(`update-ref ${shellQuote(ref)} ${sha}`);
+    return { ref, sha, baseSha, attempt };
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+};
+
+export const unstageSavedAttempt = ({ worktree, baseSha }) => {
+  const reset = run(`git reset --mixed ${shellQuote(baseSha)}`, { cwd: worktree });
+  if (reset.status !== 0) throw new Error(`Cannot unstage the saved attempt in ${worktree}: ${reset.stderr}`);
 };
 
 export const changedPaths = (worktree) => parseStatusPaths(run('git status --porcelain -uall', { cwd: worktree }).stdout);

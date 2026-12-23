@@ -172,6 +172,22 @@ pid is stopped the way a fatal stops it, and one that will not stop is
 fatal. Fail direction: closed. An orphan writing into a lane the runner
 is about to reset is worse than ending the run.
 
+### `scripts/auto.mjs`: `const saveAttempt = (taskId) => {`
+
+An 89-minute build was reset away because one unrelated design test timed out
+(#23, #24). Saved under `refs/afk/attempts/`, not on `afk/task-<id>`: a tip on the
+task branch is what the restart sweep and the merger read, and unverified work
+must never be there. The dispatch number is in the ref because a rate-limit retry
+and `afk reset` both reuse the attempt number, and would overwrite the first save.
+Fail direction: closed. When the save fails the worktree is not reset.
+
+### `scripts/auto.mjs`: `if (saved && reason) taskRuntime.retryFrom = saved;`
+
+Only a failed check starts the retry from the saved work. A rate-limited retry
+leaves an earlier `retryFrom` in place, because it is the same retry again. The
+retry keeps the attempt's own `baseSha`, so there is nothing to conflict with;
+the merger meets the newer base, as it would have if the attempt had passed.
+
 ### `scripts/auto.mjs`: `const resetForRetry = (taskId, taskRuntime) => {`
 
 The two retry paths below reset the lane, which re-runs its bootstrap — the
@@ -1642,6 +1658,12 @@ lane writes no stream.jsonl, so this line is the only place its quota shows.
 > agent edit to a file the hook ALSO dirtied is masked. The alternative is
 > hashing every bootstrapped path on every lane, which costs more than the
 > case is worth.
+
+### `scripts/worker.mjs`: `for (const file of bootstrapEditsInSavedAttempt(worktree, baseSha, config)) bootstrapped.add(file);`
+
+A saved attempt also holds what the worktree setup changed. The first attempt's
+own protected edits were already reverted before it was saved, so a protected
+file still changed there came from the setup, not from the builder.
 
 ### `scripts/worker.mjs`: `const routed = roleAgent(role, config, backend, root, worktree);`
 

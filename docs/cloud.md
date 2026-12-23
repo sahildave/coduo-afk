@@ -42,7 +42,8 @@ You merge the pull request on github.com.
    passed and only acceptance is left. A run that stops at a `gate: before` task has pushed nothing, so
    its finished tickets are lost if the machine is reclaimed.
    With `pr: each`, work since the last finished ticket exists only on the cloud machine, so a reclaimed
-   machine costs the tickets being built then and the ones built but still waiting to be integrated. The push after a ticket skips the project's
+   machine costs the tickets being built then and the ones built but still waiting to be integrated.
+   The work saved from a failed attempt (`refs/afk/attempts/`) is not pushed either. The push after a ticket skips the project's
    pre-push hook, so a Mac-only hook cannot stop it. The closeout push runs the hook: if the hook refuses,
    the epic shows `not_delivered` and closeout commits stay on the machine (`docs/runbook.md`, section 12).
 
