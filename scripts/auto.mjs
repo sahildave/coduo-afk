@@ -1821,6 +1821,15 @@ export const runAuto = async ({
       say(`AUTO: saved builder ${taskId} attempt ${dispatched.attempt}'s work, unverified, as ${dispatched.saved.ref} (${dispatched.saved.sha.slice(0, 8)}).`);
     return dispatched.saved;
   };
+  const saveAttemptOrKeepLane = (taskId) => {
+    try {
+      saveAttempt(taskId);
+      return true;
+    } catch (error) {
+      failLaneOnFullDisk(taskId, error, "saving its work, so its worktree was not reset");
+      return false;
+    }
+  };
   const lastAttemptIsUnsaved = (taskRuntime) => {
     const dispatched = taskRuntime.builderRuns?.at(-1);
     return Boolean(dispatched) && dispatched.saved === undefined;
@@ -1838,9 +1847,9 @@ export const runAuto = async ({
     const branch = taskBranch(task.id);
     const worktree = taskWorktree(root, task.id);
     const setup = config.worktreeSetup;
+    if (lastAttemptIsUnsaved(taskRuntime) && !saveAttemptOrKeepLane(task.id)) return;
     try {
       if (savedAttempt || existsSync(worktree) || branchExists(root, branch)) {
-        if (lastAttemptIsUnsaved(taskRuntime)) saveAttempt(task.id);
         createTaskWorktree({ root, id: task.id, baseSha, setup });
         resetTaskWorktree({ worktree, baseSha: savedAttempt?.sha ?? baseSha, root, setup });
       } else {
@@ -2298,17 +2307,10 @@ export const runAuto = async ({
       saveState(state);
       return;
     }
-    let saved = null;
-    if (["failed", "rate_limited"].includes(result.outcome) && !result.verification?.wroteOutsideLane) {
-      try {
-        saved = saveAttempt(taskId);
-      } catch (error) {
-        sayHooks(taskId, teardownWorktree({ worktree: taskRuntime.worktree, setup: config.worktreeSetup }));
-        failLaneOnFullDisk(taskId, error, "saving its work, so its worktree was not reset");
-        return;
-      }
-    }
+    const losesItsWorktree = ["failed", "rate_limited"].includes(result.outcome) && !result.verification?.wroteOutsideLane;
+    const kept = !losesItsWorktree || saveAttemptOrKeepLane(taskId);
     sayHooks(taskId, teardownWorktree({ worktree: taskRuntime.worktree, setup: config.worktreeSetup }));
+    if (!kept) return;
     const codexLaneFallback = thisRun?.backend === "codex" && !result.verification?.wroteOutsideLane
       && (result.quotaRejected || result.verification?.quotaRejected || result.verification?.authFailure)
       ? (result.verification?.authFailure
@@ -2322,6 +2324,7 @@ export const runAuto = async ({
       say(`AUTO: builder ${taskId} ${clock.note}`);
     }
     if (result.outcome === "ready_to_integrate") {
+      delete taskRuntime.retryFrom;
       Object.assign(taskRuntime, {
         lifecycle: "ready_to_integrate",
         commitSha: result.commitSha,
@@ -2411,7 +2414,7 @@ export const runAuto = async ({
       const reason = builderFailureReason(result.verification);
       taskRuntime.lifecycle = "pending";
       taskRuntime.retryAt = Date.now();
-      if (saved && reason) taskRuntime.retryFrom = saved;
+      if (thisRun?.saved && reason && !result.verification.revertedProtected?.length) taskRuntime.retryFrom = thisRun.saved;
       else delete taskRuntime.retryFrom;
       if (resetForRetry(taskId, taskRuntime))
         say(`AUTO: builder ${taskId} failed${reason ? ` — ${reason}` : ""}; retrying with a fresh agent process${taskRuntime.retryFrom ? " from its saved work" : ""}.`);
