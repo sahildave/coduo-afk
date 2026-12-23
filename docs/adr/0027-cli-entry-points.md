@@ -673,3 +673,10 @@ Absent means Claude, like every other backend read in this runner.
 
 The recorded argument is what makes this a real assertion: a check that
 only counted calls would pass with `claude` hardcoded.
+
+### `scripts/cloud.mjs`: ``console.error(`CLOUD: ${error.message}`);``
+
+`afk cloud` refuses on stderr, unlike the dispatcher and `afk start`. Its stdout is the
+JSON body an agent passes on, so nothing but that body may reach it. It reads
+the repository from the git remote, not through `currentRepo` in lib.mjs,
+because that one calls the GitHub API and this verb calls none.

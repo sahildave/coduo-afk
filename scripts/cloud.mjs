@@ -91,8 +91,16 @@ Then wait. The session wakes when the command ends, so do not poll. If the run s
 
 ## Tickets that belong to the Mac
 
-- A \`gate: before\` ticket that needs a Mac: the run parks there. Report and stop. The Mac builds it and closes out.
-- The Mac check, a \`gate: after\` ticket: when only it is left, close out with Phase 5, steps 1 to 7, of the \`coduo-afk\` skill, or with \`${RUNNER_DIR}/docs/closeout.md\` if you do not have that skill. The epic is not closed yet and \`afk close --redo\` refuses that, so step 6 is a rerun of the launch command without \`--accept\`.
+- A \`gate: before\` ticket that needs a Mac: the run parks there. Report and stop. The Mac builds it and closes out. At any other \`gate: before\` ticket, report and wait for the owner's word.
+- The Mac check, a \`gate: after\` ticket: when only it is left, close out with Phase 5, steps 1 to 7, of the \`coduo-afk\` skill. The epic is not closed yet and \`afk close --redo\` refuses that, so step 6 is a rerun of the launch command without \`--accept\`.
+
+If you do not have that skill, close out like this, where \`afk\` is \`node ${RUNNER_DIR}/afk.mjs\`:
+
+1. Read \`.afk/verifier/${epic}/report.json\`, \`.afk/fixer/${epic}/report.json\` and \`.afk/fixer/${epic}/gate.json\`. Rerun any gate the review reports as skipped.
+2. Review the pull request's whole diff for bugs. Fix the confirmed ones and the open findings worth fixing in one pass on the epic branch, test what changed, commit, and review that commit once.
+3. Give every finding a fate. \`afk fate ${epic}\` lists them. Record each with \`afk fate ${epic} <finding-id> --fixed|--dropped|--accepted --reason="<sha, why, or ticket>"\`.
+4. If you committed anything, rerun the launch command without \`--accept\`, so that the review reads the new head. Give a fate to anything new, and make no second fix pass.
+5. Post one comment on the pull request with each finding, its fate, and its sha, reason or ticket.
 
 ## Never
 

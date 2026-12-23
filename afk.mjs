@@ -696,7 +696,6 @@ export const HELP_SECTIONS = {
                                nothing. Run it from the project's checkout. The
                                task attaches the project's repository and
                                sahildave/coduo-agents-marketplace, always.
-                               A refusal goes to stderr.
                                  --environment=<id>   required: the cloud
                                        environment, env_...
                                  --repo=<owner/name>  default: the \`origin\`
