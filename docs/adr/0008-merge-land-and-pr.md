@@ -177,7 +177,7 @@ What counts as the owner saying "merge it" in a comment: a line that starts with
 ### `scripts/land.mjs`: `if (config?.merge?.ci === "none" && noCheckRan(states)) {`
 
 Zero checks pass only under `merge.ci: none`, the same key `afk merge` reads. All checks skipped or neutral
-counts the same (2026-12-22), through `noCheckRan` in `scripts/merge-guards.mjs`.
+counts the same (2026-12-22), through `noCheckRan` in `scripts/merge-checks.mjs`.
 
 ### `scripts/land.mjs`: `const ownerApproval = (pr, owner, { delegated = false } = {}) => {`
 
@@ -594,11 +594,11 @@ Fail direction: toward a new run. A merge, a commit with no files or with 300 (G
 
 `runAt` says what one commit has that ends the walk, or null to go on. `merge-checks` and `ci-green` each pass their own, so the walk and its limits exist once.
 
-### `scripts/merge-checks.mjs`: `export const ciBeforeStatusCommits = ({ repo, number, gh = run }) => {`
+### `scripts/merge-checks.mjs`: `export const ciBeforeStatusCommits = ({ repo, number, headChecks, gh = run }) => {`
 
-The `ci-green` side of the same rule, for `afk merge` and `afk land` (2026-12-23). habit-tracker starts its check by dispatch, so the commit `afk accept` adds has no checks, and `ci-green` asked for a second paid run on code that had not changed. Only a head with zero checks reaches this: a skipped check on the head is a listed check and still decides.
+The `ci-green` side of the same rule, for `afk merge` and `afk land` (2026-12-23). habit-tracker starts its check by dispatch, so the commit `afk accept` adds has no checks, and `ci-green` asked for a second paid run on code that had not changed. Its status commits can also carry one skipped `Proof` check (`e68fc2d0`), so a commit on which no check ran (`noCheckRan`: none, or all skipped or neutral) counts as having none, on the head and on each status commit passed on the way. A red, running or successful check on the head decides alone.
 
-The nearest earlier commit with any check decides, and the caller judges its checks as it judges the head's. `gh pr checks` reads only the head, so this reads the commit's rollup and keeps the newest run per name, workflow and event, as `gh` does. A run with no start time counts as the newest, so a queued rerun is not hidden by an older green one.
+The nearest earlier commit on which a check ran decides, and the caller judges its checks as it judges the head's. `gh pr checks` reads only the head, so this reads the commit's rollup and keeps the newest run per name, workflow and event, as `gh` does. A run with no start time counts as the newest, so a queued rerun is not hidden by an older green one.
 
 Fail direction: closed. A failed call, an unknown commit or more than 100 checks counts nothing, and the refusal says why.
 

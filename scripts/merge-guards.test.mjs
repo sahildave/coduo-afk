@@ -400,6 +400,39 @@ test("ci-green: a head with no checks passes on the green checks before the runn
   }
 });
 
+const HABIT_TRACKER_E68FC2D0_CHECKS = [{ __typename: "CheckRun", name: "Proof", status: "COMPLETED", conclusion: "SKIPPED", startedAt: "2026-12-23T10:37:02Z", checkSuite: { workflowRun: null } }];
+const SKIPPED_HEAD = HABIT_TRACKER_E68FC2D0_CHECKS.map(({ name, conclusion }) => ({ name, state: conclusion }));
+
+test("ci-green: status commits with only the skipped Proof check of habit-tracker e68fc2d0 pass on the green check before them", () => {
+  const fx = makeRepo();
+  try {
+    const commits = [{ ...statusCommit, parents: [CI_MIDDLE] }, { sha: CI_MIDDLE, files: ["docs/progress/104.md"], parents: [CI_CODE] }];
+    const resultFor = (earlier) => guard("ci-green", fx, { gh: ciHistory({ head: SKIPPED_HEAD, commits, at: { [CI_MIDDLE]: HABIT_TRACKER_E68FC2D0_CHECKS, [CI_CODE]: earlier } }) });
+    const green = resultFor([checkRun("check", "SUCCESS")]);
+    assert.equal(green.status, "pass", green.evidence);
+    assert.equal(green.evidence, "check: success at cccccccccccc, and only the runner's status files changed from there to the head aaaaaaaaaaaa");
+    assert.equal(resultFor([checkRun("check", "FAILURE")]).status, "fail");
+    assert.equal(resultFor([checkRun("check", null, { status: "IN_PROGRESS" })]).status, "wait");
+  } finally {
+    cleanup(fx);
+  }
+});
+
+test("ci-green: a real change with only a skipped check is refused with the same message as before", () => {
+  const fx = makeRepo();
+  try {
+    const refused = guard("ci-green", fx, { gh: ciHistory({
+      head: SKIPPED_HEAD,
+      commits: [{ ...statusCommit, files: ["docs/progress/104.md", "src/app.js"] }],
+      at: { [CI_CODE]: [checkRun("check", "SUCCESS")] },
+    }) });
+    assert.equal(refused.status, "fail", refused.evidence);
+    assert.equal(refused.evidence, "no check ran on PR #42: Proof: skipped. Wait for one to succeed, then rerun");
+  } finally {
+    cleanup(fx);
+  }
+});
+
 test("ci-green: a head with a real change and no checks fails, on top of or under a status commit", () => {
   const fx = makeRepo();
   try {

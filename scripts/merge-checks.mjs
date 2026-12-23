@@ -127,7 +127,11 @@ const ciChecksAt = ({ json }, repo) => (sha) => {
   }));
 };
 
-export const ciBeforeStatusCommits = ({ repo, number, gh = run }) => {
+export const checkStates = (checks) => checks.map(({ state }) => String(state ?? "").toUpperCase());
+
+export const noCheckRan = (states) => states.every((state) => state === "SKIPPED" || state === "NEUTRAL");
+
+export const ciBeforeStatusCommits = ({ repo, number, headChecks, gh = run }) => {
   try {
     const reader = ghReader(gh);
     const api = `repos/${repo}`;
@@ -140,16 +144,16 @@ export const ciBeforeStatusCommits = ({ repo, number, gh = run }) => {
       commitAt: commitReader(reader, api),
       runAt: (sha) => {
         const checks = checksAt(sha);
-        return checks.length > 0 ? { checks } : null;
+        return noCheckRan(checkStates(checks)) ? null : { checks };
       },
     });
     return {
-      checks: earlier?.checks ?? [],
+      checks: earlier?.checks ?? headChecks,
       where: earlier?.checks ? ` at ${short(earlier.sha)}${sinceThen(head)}` : "",
       unread: earlier?.unread ? `. It ${earlier.unread}, so no earlier run was counted` : "",
     };
   } catch (error) {
-    return { checks: [], where: "", unread: `. It could not look for an earlier run: ${error.message}` };
+    return { checks: headChecks, where: "", unread: `. It could not look for an earlier run: ${error.message}` };
   }
 };
 

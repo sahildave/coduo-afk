@@ -1,8 +1,7 @@
 import { existsSync } from "node:fs";
 import { configPath, currentRepo, isMainModule, loadConfig, run, shellQuote } from "./lib.mjs";
 import { pickMergeMethod, renderGuardLine } from "./merge.mjs";
-import { ciBeforeStatusCommits, mergeChecksGuard } from "./merge-checks.mjs";
-import { noCheckRan } from "./merge-guards.mjs";
+import { checkStates, ciBeforeStatusCommits, mergeChecksGuard, noCheckRan } from "./merge-checks.mjs";
 import { checkMainAfterMerge, startMainCheck } from "./main-check.mjs";
 import { landReviewGuard } from "./pr.mjs";
 
@@ -25,17 +24,17 @@ const ciGreen = ({ gh, repo, number, config }) => {
     else return check(name, "fail", `gh could not list the checks on PR #${number}: ${String(result.stderr ?? "").trim() || "no output"}`);
   }
   const ciNone = config?.merge?.ci === "none";
-  const earlier = checks.length || ciNone ? null : ciBeforeStatusCommits({ repo, number, gh });
+  const earlier = ciNone || !noCheckRan(checkStates(checks)) ? null : ciBeforeStatusCommits({ repo, number, headChecks: checks, gh });
   if (earlier) checks = earlier.checks;
   const listed = `${checks.map((row) => `${row.name}: ${String(row.state).toLowerCase()}`).join(", ")}${earlier?.where ?? ""}`;
-  const states = checks.map((row) => String(row.state ?? "").toUpperCase());
+  const states = checkStates(checks);
   if (ciNone && noCheckRan(states)) {
     return check(name, "pass", `${checks.length ? `no check ran (${listed})` : "zero checks"}, \`merge.ci: none\` in .afk-setup/config.yaml`);
   }
   if (!checks.length) return check(name, "fail", `PR #${number} has zero checks, so nothing says it is green (set \`merge.ci: none\` if this project has no CI)${earlier.unread}`);
   if (states.some((state) => !PASS_STATES.has(state) && !WAIT_STATES.has(state))) return check(name, "fail", listed);
   if (states.some((state) => WAIT_STATES.has(state))) return check(name, "wait", listed);
-  if (noCheckRan(states)) return check(name, "fail", `no check ran on PR #${number}: ${listed}. Wait for one to succeed, then rerun`);
+  if (noCheckRan(states)) return check(name, "fail", `no check ran on PR #${number}: ${listed}. Wait for one to succeed, then rerun${earlier.unread}`);
   return check(name, "pass", listed);
 };
 

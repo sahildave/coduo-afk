@@ -7,7 +7,7 @@ import { doorHit } from "./criteria-lints.mjs";
 import { checkPaths } from "./epic.mjs";
 import { fixerReportPath, needsHuman, readCloseoutGate } from "./fixer.mjs";
 import { globToRegExp, isStatusFlushPath, normalizeId, onlyStatusFlushSince, reviewIsCurrentAt, run, shellQuote } from "./lib.mjs";
-import { ciBeforeStatusCommits } from "./merge-checks.mjs";
+import { checkStates, ciBeforeStatusCommits, noCheckRan } from "./merge-checks.mjs";
 import { findEpicPr } from "./pr.mjs";
 import { readVerifierReport } from "./verifier.mjs";
 import { describeWaiver, findingId, ownerCleared, readFates } from "./fate.mjs";
@@ -414,7 +414,6 @@ const mustFixOneWay = (c) => {
 
 const CHECK_PASS = new Set(["SUCCESS", "SKIPPED", "NEUTRAL"]);
 const CHECK_WAIT = new Set(["PENDING", "QUEUED", "IN_PROGRESS", "EXPECTED", "WAITING", "REQUESTED"]);
-export const noCheckRan = (states) => states.every((state) => state === "SKIPPED" || state === "NEUTRAL");
 
 const ciGreen = (c) => {
   const name = "ci-green";
@@ -434,11 +433,11 @@ const ciGreen = (c) => {
     else return fail(name, `gh could not list the checks on PR #${pr.number}: ${String(result.stderr ?? "").trim() || "no output"}`);
   }
   const ciNone = c.config?.merge?.ci === "none";
-  const earlier = checks.length || ciNone ? null : ciBeforeStatusCommits({ repo, number: pr.number, gh: c.gh });
+  const earlier = ciNone || !noCheckRan(checkStates(checks)) ? null : ciBeforeStatusCommits({ repo, number: pr.number, headChecks: checks, gh: c.gh });
   if (earlier) checks = earlier.checks;
   const startDraftCi = `run \`gh pr ready ${pr.number}\`, wait for the checks, then rerun`;
   const listed = `${checks.map((check) => `${check.name}: ${String(check.state).toLowerCase()}`).join(", ")}${earlier?.where ?? ""}`;
-  const states = checks.map((check) => String(check.state ?? "").toUpperCase());
+  const states = checkStates(checks);
   if (!checks.length && !ciNone) return fail(name, `PR #${pr.number} has zero checks (set \`merge.ci: none\` if this project has no CI)${pr.isDraft ? `. It is a draft, and CI may skip drafts: ${startDraftCi}` : ""}${earlier.unread}`);
   if (ciNone && noCheckRan(states)) {
     const none = checks.length ? `no check ran (${listed})` : "zero checks";
@@ -449,10 +448,10 @@ const ciGreen = (c) => {
     return fail(name, `${none}, \`merge.ci: none\`, and no green gate recorded at the head ${short(c.head())}`);
   }
   const skipped = checks.filter((_, index) => states[index] === "SKIPPED").map((check) => check.name);
-  if (pr.isDraft && skipped.length) return fail(name, `PR #${pr.number} is a draft and its CI was skipped (${skipped.join(", ")}): ${startDraftCi}. Checks: ${listed}`);
+  if (pr.isDraft && skipped.length) return fail(name, `PR #${pr.number} is a draft and its CI was skipped (${skipped.join(", ")}): ${startDraftCi}. Checks: ${listed}${earlier?.unread ?? ""}`);
   if (states.some((state) => !CHECK_PASS.has(state) && !CHECK_WAIT.has(state))) return fail(name, listed);
   if (states.some((state) => CHECK_WAIT.has(state))) return wait(name, listed);
-  if (noCheckRan(states)) return fail(name, `no check ran on PR #${pr.number}: ${listed}. Wait for one to succeed, then rerun`);
+  if (noCheckRan(states)) return fail(name, `no check ran on PR #${pr.number}: ${listed}. Wait for one to succeed, then rerun${earlier.unread}`);
   return pass(name, listed);
 };
 

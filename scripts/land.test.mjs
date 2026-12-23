@@ -100,6 +100,22 @@ test("afk land counts green checks from before a runner status commit, and refus
   assert.equal(merged(real.calls()), false);
 });
 
+test("afk land counts green checks from before a status commit with only a skipped check, and refuses a real change with one", (t) => {
+  const checks = [{ name: "Proof", state: "SKIPPED" }];
+  const earlierChecks = [{ context: "check", state: "SUCCESS" }];
+  const status = machine(t, { checks, headCommitFiles: ["docs/progress/104.md"], earlierChecks });
+  const ok = status.land("42", "--repo=acme/app");
+  assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+  assert.match(ok.stdout, /PASS ci-green: check: success at eeeeeeeeeeee, .*head cccccccccccc/);
+  assert.equal(merged(status.calls()), true);
+
+  const real = machine(t, { checks, headCommitFiles: ["src/app.js"], earlierChecks });
+  const refused = real.land("42", "--repo=acme/app");
+  assert.equal(refused.status, 1, refused.stdout);
+  assert.match(refused.stdout, /FAIL ci-green: no check ran on PR #42: Proof: skipped\. Wait for one to succeed, then rerun$/m);
+  assert.equal(merged(real.calls()), false);
+});
+
 test("afk land refuses a PR where no check ran, merges one success beside a skip, and with merge.ci: none merges all-skipped", (t) => {
   const skipped = { name: "deploy", state: "SKIPPED" };
   const none = machine(t, { checks: [skipped] });
