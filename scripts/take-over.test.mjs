@@ -1,11 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { writeProgress } from "./lib.mjs";
 import { renderTakeOver, takeOverEpic } from "./take-over.mjs";
+import { pushSavedAttempt, saveUnverifiedAttempt } from "./worktree.mjs";
 
 const BRANCH = "feat/7-x";
 const task = (id, extra = {}) => ({ id, title: `T | ${id}`, dependsOn: [], ...extra });
@@ -41,7 +42,21 @@ const fixture = (t) => {
     git("merge", "-q", "--no-ff", "-m", mergeMessage, `lane-${id}`);
   };
   const takeOver = () => takeOverEpic({ root: clone, branch: BRANCH, dag: DAG, baseBranch: "main" });
-  return { git, inClone: gitIn(clone), status, lane, takeOver };
+  const saveOnFirstMachine = ({ id = "2", attempt = 1, baseSha = "main", startsRetry = true, content = `attempt ${attempt}` } = {}) => {
+    const machine = join(dir, "first-machine");
+    if (!existsSync(machine)) git("clone", "-q", origin, machine);
+    const there = gitIn(machine);
+    there("config", "user.name", "T");
+    there("config", "user.email", "t@example.test");
+    there("fetch", "-q", "origin");
+    there("checkout", "-q", "-B", "lane", there("rev-parse", baseSha === "main" ? "origin/main" : baseSha));
+    writeFileSync(join(machine, "work.txt"), content);
+    const saved = saveUnverifiedAttempt({ worktree: machine, baseSha: there("rev-parse", "HEAD"), epicId: "7", id, attempt, dispatch: attempt, startsRetry });
+    assert.equal(pushSavedAttempt({ root: machine, saved }), null);
+    return saved;
+  };
+  const firstMachine = (...args) => gitIn(join(dir, "first-machine"))(...args);
+  return { git, inClone: gitIn(clone), status, lane, takeOver, saveOnFirstMachine, firstMachine, firstMachinePath: join(dir, "first-machine") };
 };
 
 const FLUSH = (text) => `afk: update task status (${text})`;
@@ -98,4 +113,43 @@ test("--take-over refuses a branch with no recorded progress, a missing branch, 
   fx.git("checkout", "-q", "main");
   fx.git("branch", "-D", BRANCH);
   assert.match(fx.takeOver().reason, /could not fetch/);
+});
+
+test("--take-over starts a ticket from the newest saved attempt that failed a check, never from half-finished work or for a kept ticket", (t) => {
+  const fx = fixture(t);
+  fx.lane("1", "Merge task 1: T");
+  fx.status({ 1: "passed" }, FLUSH("1 passed"));
+  fx.saveOnFirstMachine({ id: "1" });
+  fx.saveOnFirstMachine({ attempt: 1 });
+  const newest = fx.saveOnFirstMachine({ attempt: 2 });
+  fx.saveOnFirstMachine({ attempt: 3, startsRetry: false });
+  const taken = fx.takeOver();
+  assert.deepEqual(taken.saved, { 2: newest });
+  assert.equal(fx.inClone("show", `${newest.ref}:work.txt`), "attempt 2");
+  assert.match(renderTakeOver({ ...taken, dag: DAG, branch: BRANCH }).join("\n"), /#2 starts from the unverified work of attempt 2, and must pass its checks/);
+});
+
+test("--take-over leaves saved work alone when it was built on a merge that never reached origin", (t) => {
+  const fx = fixture(t);
+  fx.status({ 1: "pending" }, FLUSH("1 blocked"));
+  fx.saveOnFirstMachine({ id: "1", startsRetry: false });
+  writeFileSync(join(fx.firstMachinePath, "unpushed.txt"), "another ticket");
+  fx.firstMachine("add", ".");
+  fx.firstMachine("commit", "-q", "-m", "Merge task 1: T");
+  const saved = fx.saveOnFirstMachine({ baseSha: "HEAD", content: "the ticket" });
+  const taken = fx.takeOver();
+  assert.deepEqual(taken.saved, {});
+  assert.match(renderTakeOver({ ...taken, dag: DAG, branch: BRANCH }).join("\n"), new RegExp(`#2 starts from zero: .*${saved.ref}`));
+});
+
+test("--take-over works before any ticket was pushed when origin holds saved work", (t) => {
+  const fx = fixture(t);
+  fx.git("checkout", "-q", "main");
+  fx.git("branch", "-D", BRANCH);
+  assert.match(fx.takeOver().reason, /could not fetch/);
+  const saved = fx.saveOnFirstMachine({ id: "1" });
+  const taken = fx.takeOver();
+  assert.equal(taken.ok, true, taken.reason);
+  assert.deepEqual([taken.head, taken.tasks, taken.saved], [fx.inClone("rev-parse", "main"), {}, { 1: saved }]);
+  assert.match(renderTakeOver({ ...taken, dag: DAG, branch: BRANCH })[0], /no ticket was pushed, but saved work was/);
 });

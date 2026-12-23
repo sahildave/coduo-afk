@@ -1,7 +1,9 @@
-import { progressPath, run, shellQuote } from "./lib.mjs";
+import { isStatusFlushPath, progressPath, run, shellQuote } from "./lib.mjs";
 import { TASK_SUCCESS } from "./scheduler.mjs";
+import { fetchSavedAttempts, listRetryStarts } from "./worktree.mjs";
 
 const FETCH_TIMEOUT_MS = 300_000;
+const REF_NOT_FOUND = 2;
 const MERGE_SUBJECT = /^Merge task (\S+?)(?::|$)/;
 const LANE_SUBJECT = /^task (\S+): /;
 const STATUS_SUBJECT = /^afk: update task status \((.+)\)$/;
@@ -39,9 +41,33 @@ export const keptTasks = ({ dag, progress, recorded }) => {
     .map((task) => [task.id, recorded[task.id]]));
 };
 
+const savedWork = ({ root, dag, head, tasks, exec }) => {
+  const problem = fetchSavedAttempts({ root, epicId: dag.epic?.id, exec });
+  const toBuild = new Set(dag.tasks.filter((task) => !task.gateAfter && !tasks[task.id]).map((task) => task.id));
+  const saved = {};
+  const unusable = {};
+  for (const { id, ...attempt } of listRetryStarts({ root, epicId: dag.epic?.id, exec })) {
+    if (!toBuild.has(id)) continue;
+    const lostWithTheMachine = exec(`git diff --name-only ${head}...${attempt.baseSha}`, { cwd: root });
+    const startsOnTheBranch = lostWithTheMachine.status === 0
+      && lostWithTheMachine.stdout.split("\n").filter(Boolean).every(isStatusFlushPath);
+    (startsOnTheBranch ? saved : unusable)[id] = attempt;
+  }
+  return { problem, saved, unusable };
+};
+
+const neverPushed = ({ root, branch, exec }) =>
+  exec(`GIT_TERMINAL_PROMPT=0 git ls-remote --exit-code origin ${shellQuote(`refs/heads/${branch}`)}`, { cwd: root, timeout: FETCH_TIMEOUT_MS }).status === REF_NOT_FOUND
+  && exec(`git rev-parse --verify --quiet ${shellQuote(`refs/heads/${branch}`)}`, { cwd: root }).status !== 0;
+
 export const takeOverEpic = ({ root, branch, dag, baseBranch, exec = run }) => {
   const refuse = (reason) => ({ ok: false, reason });
   const fetched = exec(`GIT_TERMINAL_PROMPT=0 git fetch origin ${shellQuote(`refs/heads/${branch}`)}`, { cwd: root, timeout: FETCH_TIMEOUT_MS });
+  if (fetched.status !== 0 && neverPushed({ root, branch, exec })) {
+    const [head] = gitLines(root, `rev-parse ${shellQuote(baseBranch)}`, exec);
+    const work = savedWork({ root, dag, head, tasks: {}, exec });
+    if (Object.keys(work.saved).length) return { ok: true, head, age: null, tasks: {}, ...work };
+  }
   if (fetched.status !== 0)
     return refuse(`--take-over could not fetch \`${branch}\` from origin: ${(fetched.stderr || fetched.error?.message || "").trim()}.`);
   const [head] = gitLines(root, "rev-parse FETCH_HEAD", exec);
@@ -53,17 +79,20 @@ export const takeOverEpic = ({ root, branch, dag, baseBranch, exec = run }) => {
     return refuse(`origin's \`${branch}\` has no ${progressPath(dag)}, so no run recorded progress on it and there is nothing to take over.`);
   const [age] = gitLines(root, `log -1 --format=%cr ${head}`, exec);
   const tasks = keptTasks({ dag, progress: progress.stdout, recorded: lastRecordedLifecycles({ root, base: baseBranch, head, exec }) });
-  return { ok: true, head, age, tasks };
+  return { ok: true, head, age, tasks, ...savedWork({ root, dag, head, tasks, exec }) };
 };
 
-export const renderTakeOver = ({ dag, branch, head, age, tasks }) => {
+export const renderTakeOver = ({ dag, branch, head, age, tasks, saved = {}, unusable = {}, problem = null }) => {
   const list = (chosen) => chosen.map((task) => `#${task.id}`).join(", ") || "none";
   const rest = dag.tasks.filter((task) => !tasks[task.id]);
   const gates = rest.filter((task) => task.gateAfter);
   return [
-    `EPIC: taking over \`${branch}\` from origin at ${head.slice(0, 8)} (last commit ${age}). If the other machine is still running, stop it: whichever pushes second is refused.`,
+    `EPIC: taking over \`${branch}\` ${age ? `from origin at ${head.slice(0, 8)} (last commit ${age})` : `at ${head.slice(0, 8)}: no ticket was pushed, but saved work was`}. If the other machine is still running, stop it: whichever pushes second is refused.`,
     `EPIC: kept, finished on the branch: ${list(dag.tasks.filter((task) => tasks[task.id]))}.`,
     `EPIC: will be built, or built again: ${list(rest.filter((task) => !task.gateAfter))}.`,
+    ...rest.filter((task) => saved[task.id]).map((task) => `EPIC: #${task.id} starts from the unverified work of attempt ${saved[task.id].attempt}, and must pass its checks: ${saved[task.id].ref}.`),
+    ...rest.filter((task) => unusable[task.id] && !saved[task.id]).map((task) => `EPIC: #${task.id} starts from zero: its saved work is built on commits that never reached origin. Look at it in ${unusable[task.id].ref}.`),
+    ...(problem ? [`EPIC: could not fetch the saved attempts from origin, so tickets that had one start from zero: ${problem}`] : []),
     ...(gates.length ? [`EPIC: needs your acceptance, even if you gave it before: ${list(gates)}.`] : []),
     "EPIC: lost with the old machine: gate delegations and the --waive-user-facing reason, --instructions, unpushed work, and each ticket's checks, logs and cost. Pass --delegate, --waive-user-facing and --instructions again if you used them.",
   ];

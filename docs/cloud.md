@@ -43,7 +43,8 @@ You merge the pull request on github.com.
    its finished tickets are lost if the machine is reclaimed.
    With `pr: each`, work since the last finished ticket exists only on the cloud machine, so a reclaimed
    machine costs the tickets being built then and the ones built but still waiting to be integrated.
-   The work saved from a failed attempt (`refs/afk/attempts/`) is not pushed either. The push after a ticket skips the project's
+   The work of an attempt that already failed is pushed to `refs/afk/attempts/` when it is saved; if that
+   push is refused, the log says so and the work stays on the machine. The push after a ticket skips the project's
    pre-push hook, so a Mac-only hook cannot stop it. The closeout push runs the hook: if the hook refuses,
    the epic shows `not_delivered` and closeout commits stay on the machine (`docs/runbook.md`, section 12).
 
@@ -86,10 +87,12 @@ Never use `afk start` here. It detaches the run, and an idle session's machine p
   - Lost with the old machine: work that was not pushed, each ticket's checks, logs and cost, gate
     delegations, the `--waive-user-facing` reason and `--instructions`. Pass those flags again if you
     used them.
+  - A ticket that had failed a check starts from that attempt's saved work and must pass all its checks.
+    It prints which tickets do. This also works if the machine was lost before any ticket was pushed.
   - A `gate: after` task needs your acceptance again, even if you had given it.
   - Later reruns in the same session do not need the flag.
-- **You want to start the epic over instead.** This also applies without a pushed branch, where the
-  finished tickets are lost and you only do step 2.
+- **You want to start the epic over instead.** This also applies when nothing was pushed, neither a
+  branch nor saved work, and then you only do step 2.
   1. Delete the remote branch from your Mac. This discards its commits, and GitHub closes its pull
      request. The cloud session's proxy refuses branch deletion.
   2. Run the epic again.
@@ -97,6 +100,13 @@ Never use `afk start` here. It detaches the run, and an idle session's machine p
      one and opens no other.
 
 ## Finish
+
+The saved attempts can stay on origin after a cloud run: `afk finish` and `afk merge` delete them, but
+the proxy refuses branch deletion and may refuse this too. They are not branches and trigger nothing. To remove them, run this on your Mac:
+
+```bash
+git ls-remote origin 'refs/afk/attempts/epic-<n>/*' | cut -f2 | xargs git push origin --delete
+```
 
 Read the pull request and merge it on github.com. `afk merge` needs the run's `.afk/` folder, which
 is only on the cloud machine, and `afk land` refuses an epic's pull request.
