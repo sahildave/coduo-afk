@@ -333,7 +333,7 @@ export const HELP_SECTIONS = {
                                        and spawn nothing`,
   status: `  status                       Show the current run's tasks and runtime state,
                                including a full gate waiting on another epic's
-                               gate lock (one full gate at a time per machine;
+                               gate lock (an epic's full gate runs alone;
                                \`gateLock: false\` in config turns it off)`,
   ps: `  ps [--epic=<n>] [--json]     What runs right now on this machine, and whether
                                it is alive. Read-only, offline, no notification.

@@ -676,8 +676,15 @@ afk epic <n>            # same flags as before
 
 **What it means.** A full gate in this epic (the baseline, an integration's
 post-merge checks, or the closeout fix gate) is parked behind another epic's
-full gate on this machine (#178). One full gate runs at a time across every
-epic and repo, through the lock file `~/.afk-claude/gate.lock`. Lane checks do
+full gate, or behind a check that an agent started through `coduo-gate`, on this
+machine (#178). An epic's full gate always runs alone. Checks from `coduo-gate`
+run at the same time while their core costs fit the machine's cores minus 2 (13
+on a 15-core Mac): a full check (`scripts/check`, `git push`) or an Xcode or
+Gradle release build costs 8, a website build or test (`npm test`, `npm run build`)
+costs 3, and an unknown command costs everything, so it runs alone. The table is
+`COSTS` in `scripts/gate-lock.mjs`. Waiters go in order of arrival. The holders
+and waiters are the files in `~/.afk-claude/gate.lock.d/`; `~/.afk-claude/gate.lock`
+names one of the holders while anything runs. Lane checks do
 not take the lock, so lanes keep running. The log says the same thing, once on
 entry and then every 30 seconds:
 
@@ -696,10 +703,11 @@ and so is one whose pid now belongs to a process that started later (pid reuse
 after a crash): the lock records the holder's start time.
 
 - If the holder is alive but should not be (a run you meant to stop), stop that
-  run. Do not delete `gate.lock` under a live holder: its gate is still running.
+  run. Do not delete `gate.lock` or `gate.lock.d` under a live holder: its gate is still running.
 - If the lock file names a pid that is now a different, unrelated process and
   the wait does not end (a lock written before the start time was recorded, or
-  `ps` unavailable), delete `~/.afk-claude/gate.lock`.
+  `ps` unavailable), delete `~/.afk-claude/gate.lock` and that pid's file in
+  `~/.afk-claude/gate.lock.d/`.
 - If this machine does not need gates serialized, set `gateLock: false` in each
   project's `.afk-setup/config.yaml`. The default is on.
 
@@ -712,6 +720,13 @@ AUTO: baseline gate waiting for a quiet host: load 24.0, threshold 20. Set `quie
 
 It gives up after 30 minutes and runs anyway. Set `quietHostLoad: <n>` to move
 the threshold, or `false` to turn the wait off.
+
+`~/.afk-claude/usage.jsonl` has one line for each check that ran through a
+`coduo-gate` new enough to write it: the cost it was given, how long it ran, and the
+mean and peak cores and peak memory it used. Nothing reads it; use it to correct
+`COSTS`. The cores are a lower bound, because `ps` misses processes that start and
+end between two samples. `elsewhere` holds machine-wide totals for simulators,
+Xcode's build service and Gradle daemons, which may serve other work too.
 
 Lane starts are also capped across every epic on the machine. Each live lane
 writes a file in `~/.afk-claude/lanes/`; a runner starts no lane past

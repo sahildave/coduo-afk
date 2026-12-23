@@ -2,6 +2,11 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **Checks run at the same time when their core costs fit (2026-12-23).**
+  Checks started through `coduo-gate` share the machine's cores minus 2, where before one ran at a time. A full check or an Xcode or Gradle release build costs 8 cores, a website build or test 3, and any other command costs everything and runs alone. An epic's baseline, integration and closeout gates still run alone. Waiters go in order of arrival. `~/.afk-claude/gate.lock` still exists while anything runs; the full list is in the new folder `~/.afk-claude/gate.lock.d/`. A run that started before this version still works beside it, but it has no place in the order of arrival. `gateLock: false` still turns the lock off. No config change.
+
+- **`~/.afk-claude/usage.jsonl` records what each check used (2026-12-23).** One line per check run through a `coduo-gate` version that supports it: cost given, duration, mean and peak cores, peak memory. Secrets in the command are masked. Nothing reads the file. No config change.
+
 - **`afk epic <n> --take-over` continues an epic whose machine is gone (2026-12-22).**
   In a clone with no saved run state, it fetches the epic's branch from origin, keeps each ticket that the progress table shows as finished and the runner's own commits confirm, and builds the rest. It prints both lists. Without the flag `afk epic` still refuses, because it cannot tell whether another machine is running the epic; the refusal now names the flag. A `gate: after` task must be accepted again. Gate delegations, the `--waive-user-facing` reason, `--instructions` and each ticket's checks, logs and cost are not on the branch and are lost. `afk start` takes the flag too. No config change.
 
