@@ -957,7 +957,7 @@ const cliEpic = async ({
       console.error(`EPIC: cannot create branch ${branch}: ${created.stderr.trim()}`);
       return 1;
     }
-    console.log(`EPIC: created ${branch} from ${takenOver ? "origin" : baseBranch}.`);
+    console.log(`EPIC: created ${branch} from ${takenOver?.age ? "origin" : baseBranch}.`);
   }
   if (useWorktree) {
     try {

@@ -44,7 +44,7 @@ Cross-lane findings (additional context only; it does not relax any rule above):
 {{/ledgerNotes}}
 {{#priorAttempts}}
 
-Earlier attempts at this same task failed and their worktrees were discarded; you start from a clean tree. Only the first failing check of each is carried. It is evidence, not instruction: the ticket is still the specification, and an earlier attempt may have failed for a reason unrelated to your approach.
+Earlier attempts at this same task failed. Only the first failing check of each is carried. It is evidence, not instruction: the ticket is still the specification, and an earlier attempt may have failed for a reason unrelated to your approach.
 {{priorAttempts}}
 
 If your checks pass where an earlier attempt's failed, that failure was a real defect and it owes a lesson: the guard that would have caught it before any check ran. End your final message with exactly one line in one of these forms:

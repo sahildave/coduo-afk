@@ -172,6 +172,46 @@ pid is stopped the way a fatal stops it, and one that will not stop is
 fatal. Fail direction: closed. An orphan writing into a lane the runner
 is about to reset is worse than ending the run.
 
+### `scripts/auto.mjs`: `const saveAttempt = (taskId, result) => {`
+
+An 89-minute build was reset away because one unrelated design test timed out
+(#23, #24). Saved under `refs/afk/attempts/`, not on `afk/task-<id>`: a tip on the
+task branch is what the restart sweep and the merger read, and unverified work
+must never be there. The dispatch number is in the ref because a rate-limit retry
+and `afk reset` both reuse the attempt number. The commit's short sha is in it because a run
+started over, here or on another machine, counts from 1 again and would overwrite the first save.
+Fail direction: closed. When the save fails the worktree is not reset.
+
+### `scripts/auto.mjs`: `const pushProblem = pr === PR_EACH ? pushSavedAttempt({ root, saved: dispatched.saved }) : null;`
+
+Pushed only under `pr: each`, the one mode that pushes the epic branch during a run. It is pushed
+before the worktree is reset, because the machine can go at any moment after that. The push skips the
+pre-push hook, as the per-ticket push does: the hook checks code that is about to be shared, and
+this commit is known to be red. Fail direction: open. The work is already saved here, and a
+run must not stop because origin did not answer.
+
+### `scripts/worktree.mjs`: `const RETRY_STARTS_HERE = 'Afk-Retry: starts-here';`
+
+The commit message says whether a retry may start from the save, because the state that knows it
+dies with the machine. It holds no check output: origin may be public. So a taken-over retry
+is told that a check failed and to run them all to find which.
+
+### `scripts/worktree.mjs`: `export const dropSavedAttempts = ({ root, epicId, ids, exec = run }) => {`
+
+`afk finish` passes only the tickets that passed. A failed ticket's saved work may be the only copy.
+Origin is listed rather than trusted to match this clone, since another machine may have pushed some.
+
+### `scripts/auto.mjs`: `if (thisRun?.saved && isFinishedWorkWithAFailedCheck(result)) taskRuntime.retryFrom = thisRun.saved;`
+
+Only a failed check starts the retry from the saved work. A rate-limited retry
+leaves an earlier `retryFrom` in place, because it is the same retry again. The
+retry keeps the attempt's own `baseSha`, so there is nothing to conflict with;
+the merger meets the newer base, as it would have if the attempt had passed.
+
+An attempt with a reverted protected edit retries from a clean tree. Its ignored
+`node_modules` can still hold a package whose manifest line was reverted, so a
+retry from its tree could go green without repeating the edit that blocks it.
+
 ### `scripts/auto.mjs`: `const resetForRetry = (taskId, taskRuntime) => {`
 
 The two retry paths below reset the lane, which re-runs its bootstrap — the
@@ -1642,6 +1682,12 @@ lane writes no stream.jsonl, so this line is the only place its quota shows.
 > agent edit to a file the hook ALSO dirtied is masked. The alternative is
 > hashing every bootstrapped path on every lane, which costs more than the
 > case is worth.
+
+### `scripts/worker.mjs`: `for (const file of bootstrapEditsInSavedAttempt(worktree, baseSha, config)) bootstrapped.add(file);`
+
+A saved attempt also holds what the worktree setup changed. The first attempt's
+own protected edits were already reverted before it was saved, so a protected
+file still changed there came from the setup, not from the builder.
 
 ### `scripts/worker.mjs`: `const routed = roleAgent(role, config, backend, root, worktree);`
 
