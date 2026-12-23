@@ -2,6 +2,9 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **`afk cloud <epic>` prints the cloud task for an epic (2026-12-24).**
+  The output is the JSON body for the `RemoteTrigger` tool's `create`; the verb calls no API and starts nothing. The task always attaches the project's repository and `sahildave/coduo-agents-marketplace`, because a run that could not read the marketplace found no skills and stopped. Flags: `--environment=env_…` (required), `--repo`, `--also`, `--base`, `--instructions` and `--at`. `docs/cloud.md` now says to attach both repositories and to run the project's setup by hand; it used to say to attach only the project. No config change.
+
 - **Checks run at the same time when their core costs fit (2026-12-23).**
   Checks started through `coduo-gate` share the machine's cores minus 2, where before one ran at a time. A full check or an Xcode or Gradle release build costs 8 cores, a website build or test 3, and any other command costs everything and runs alone. An epic's baseline, integration and closeout gates still run alone. Waiters go in order of arrival. `~/.afk-claude/gate.lock` still exists while anything runs; the full list is in the new folder `~/.afk-claude/gate.lock.d/`. A run that started before this version still works beside it, but it has no place in the order of arrival. `gateLock: false` still turns the lock off. No config change.
 

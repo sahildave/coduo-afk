@@ -38,6 +38,7 @@ export const commands = {
   cos: ["cos.mjs"],
   fate: ["fate.mjs"],
   land: ["land.mjs"],
+  cloud: ["cloud.mjs"],
   hub: ["hub.mjs"],
   selftest: ["selftest.mjs", "--test"],
 };
@@ -77,6 +78,7 @@ export const COMMAND_FLAGS = {
   cos: ["mode", "kind", "ttl", "purpose", "notes-file", "auto", "id", "title", "why", "option", "rec", "from", "file", "append", "epic"],
   fate: ["epic", "finding", "accepted", "fixed", "dropped", "reason", "by"],
   land: ["repo", "dry-run"],
+  cloud: ["environment", "repo", "also", "base", "instructions", "at"],
   hub: ["port", "out", "url", "in", "snapshot"],
   selftest: null,
 };
@@ -687,6 +689,28 @@ export const HELP_SECTIONS = {
                                needed (an owner request for changes still
                                blocks), and the PR gets a comment recording
                                the delegation.`,
+  cloud: `  cloud <epic> --environment=env_...
+                               Print the cloud task that runs this epic: one
+                               JSON object, the body for the RemoteTrigger
+                               tool's \`create\`. Calls no API and starts
+                               nothing. Run it from the project's checkout. The
+                               task attaches the project's repository and
+                               sahildave/coduo-agents-marketplace, always.
+                               A refusal goes to stderr.
+                                 --environment=<id>   required: the cloud
+                                       environment, env_...
+                                 --repo=<owner/name>  default: the \`origin\`
+                                       remote's repository
+                                 --also=<owner/name>[,<owner/name>]
+                                       attach more repositories
+                                 --base=<branch>      default: main
+                                 --instructions="<text>"
+                                       passed to \`afk epic\` in the cloud
+                                       exactly as given
+                                 --at=<UTC time>      start then, for example
+                                       2026-12-25T02:00:00Z. Without it the task
+                                       is off and waits to be fired by hand.
+                               See docs/cloud.md.`,
   hub: `  hub [install|uninstall|queue <target>|ack <target> <id>...] [--port=]
                                Serve the machine-wide hub on 127.0.0.1:4099,
                                install or remove its launchd agent, or read and
