@@ -368,6 +368,89 @@ test("ci-green: zero checks name `gh pr ready` on a draft PR only", () => {
   }
 });
 
+const CI_HEAD = "a".repeat(40);
+const CI_MIDDLE = "b".repeat(40);
+const CI_CODE = "c".repeat(40);
+const checkRun = (name, conclusion, extra = {}) => ({ name, status: "COMPLETED", conclusion, startedAt: "2026-12-23T02:00:00Z", checkSuite: { workflowRun: null }, ...extra });
+const rollup = (nodes, hasNextPage = false) => ({ data: { repository: { object: { statusCheckRollup: nodes.length ? { contexts: { pageInfo: { hasNextPage }, nodes } } : null } } } });
+const ciHistory = ({ head = [], commits, at = {} }) => fakeGh([
+  readyPrList,
+  checks(head),
+  [/^gh api 'repos\/acme\/app\/pulls\/42'/, { stdout: JSON.stringify({ commits: commits.length + 1, head: { sha: CI_HEAD } }) }],
+  ...commits.map(({ sha, files, parents }) => [new RegExp(`/commits/${sha}'`), { stdout: JSON.stringify({ files: files.map((filename) => ({ filename })), parents: parents.map((parent) => ({ sha: parent })) }) }]),
+  ...Object.entries(at).map(([sha, answer]) => [new RegExp(`graphql.*sha=${sha}`), Array.isArray(answer) ? { stdout: JSON.stringify(rollup(answer)) } : answer]),
+]);
+const statusCommit = { sha: CI_HEAD, files: ["docs/progress.md"], parents: [CI_CODE] };
+
+test("ci-green: a head with no checks passes on the green checks before the runner's status commits, naming both commits", () => {
+  const fx = makeRepo();
+  try {
+    const green = [checkRun("check / check", "SUCCESS"), { context: "check", state: "SUCCESS" }];
+    const one = guard("ci-green", fx, { gh: ciHistory({ commits: [statusCommit], at: { [CI_CODE]: green } }) });
+    assert.equal(one.status, "pass", one.evidence);
+    assert.equal(one.evidence, "check / check: success, check: success at cccccccccccc, and only the runner's status files changed from there to the head aaaaaaaaaaaa");
+
+    const two = guard("ci-green", fx, { gh: ciHistory({
+      commits: [{ ...statusCommit, parents: [CI_MIDDLE] }, { sha: CI_MIDDLE, files: [".afk-runs/7/ACTION-REQUIRED.md"], parents: [CI_CODE] }],
+      at: { [CI_MIDDLE]: [], [CI_CODE]: green },
+    }) });
+    assert.equal(two.status, "pass", two.evidence);
+  } finally {
+    cleanup(fx);
+  }
+});
+
+test("ci-green: a head with a real change and no checks fails, on top of or under a status commit", () => {
+  const fx = makeRepo();
+  try {
+    const green = [checkRun("check", "SUCCESS")];
+    const histories = [
+      { commits: [{ ...statusCommit, files: ["docs/progress.md", "src/app.js"] }], at: { [CI_CODE]: green } },
+      { commits: [{ ...statusCommit, parents: [CI_MIDDLE] }, { sha: CI_MIDDLE, files: ["src/app.js"], parents: [CI_CODE] }], at: { [CI_MIDDLE]: [], [CI_CODE]: green } },
+    ];
+    for (const history of histories) {
+      const refused = guard("ci-green", fx, { gh: ciHistory(history) });
+      assert.equal(refused.status, "fail", refused.evidence);
+      assert.match(refused.evidence, /zero checks/);
+    }
+  } finally {
+    cleanup(fx);
+  }
+});
+
+test("ci-green: a red or running check on the head decides, and so does the newest run on the earlier commit", () => {
+  const fx = makeRepo();
+  try {
+    const statusOf = (options) => guard("ci-green", fx, { gh: ciHistory({ commits: [statusCommit], ...options }) }).status;
+    const green = checkRun("check", "SUCCESS");
+    const later = "2026-12-23T03:00:00Z";
+    assert.equal(statusOf({ head: [{ name: "check", state: "FAILURE" }], at: { [CI_CODE]: [green] } }), "fail");
+    assert.equal(statusOf({ head: [{ name: "check", state: "PENDING" }], at: { [CI_CODE]: [green] } }), "wait");
+    assert.equal(statusOf({ at: { [CI_CODE]: [checkRun("check", "FAILURE")] } }), "fail");
+    assert.equal(statusOf({ at: { [CI_CODE]: [green, checkRun("check", "FAILURE", { startedAt: later })] } }), "fail");
+    assert.equal(statusOf({ at: { [CI_CODE]: [checkRun("check", "FAILURE"), { ...green, startedAt: later }] } }), "pass");
+    assert.equal(statusOf({ at: { [CI_CODE]: [green, checkRun("check", null, { status: "QUEUED", startedAt: null })] } }), "wait");
+  } finally {
+    cleanup(fx);
+  }
+});
+
+test("ci-green: earlier checks that cannot all be read are not counted, and the refusal says why", () => {
+  const fx = makeRepo();
+  try {
+    for (const [answer, reason] of [
+      [{ status: 1, stderr: "gh: Bad Gateway (HTTP 502)" }, /zero checks.*could not read the checks of cccccccccccc \(gh: Bad Gateway/],
+      [{ stdout: JSON.stringify(rollup([checkRun("check", "SUCCESS")], true)) }, /zero checks.*more than 100/],
+    ]) {
+      const refused = guard("ci-green", fx, { gh: ciHistory({ commits: [statusCommit], at: { [CI_CODE]: answer } }) });
+      assert.equal(refused.status, "fail", refused.evidence);
+      assert.match(refused.evidence, reason);
+    }
+  } finally {
+    cleanup(fx);
+  }
+});
+
 test("ci-green: zero checks with `merge.ci: none` passes on a green gate at the head, and fails without one", () => {
   const fx = makeRepo();
   try {

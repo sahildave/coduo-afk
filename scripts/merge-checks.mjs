@@ -73,15 +73,15 @@ const short = (sha) => sha.slice(0, 12);
 
 const sinceThen = (head) => `, and only the runner's status files changed from there to the head ${short(head)}`;
 
-const runBeforeStatusCommits = ({ head, prCommits, problemsAt, commitAt }) => {
+const runBeforeStatusCommits = ({ head, prCommits, commitAt, runAt }) => {
   let sha = head;
   try {
     for (let left = prCommits - 1; left > 0; left -= 1) {
       const { files, parents } = commitAt(sha);
       if (parents.length !== 1 || files.length >= COMMIT_FILES_LIMIT || !isStatusFlushCommit(namesOf(files))) return null;
       sha = parents[0].sha;
-      const problems = problemsAt(sha);
-      if (problems.length === 0 || problems.some(({ state }) => state !== "missing")) return { sha, problems };
+      const found = runAt(sha);
+      if (found) return { sha, ...found };
     }
   } catch (error) {
     return { unread: error.message };
@@ -89,8 +89,73 @@ const runBeforeStatusCommits = ({ head, prCommits, problemsAt, commitAt }) => {
   return null;
 };
 
+const commitReader = ({ json }, api) => (sha) => json([`${api}/commits/${sha}`], `the files commit ${short(sha)} changed`);
+
+const CHECKS_AT_COMMIT = `query($owner: String!, $name: String!, $sha: GitObjectID!) {
+  repository(owner: $owner, name: $name) { object(oid: $sha) { ... on Commit { statusCheckRollup { contexts(first: 100) {
+    pageInfo { hasNextPage }
+    nodes {
+      ... on CheckRun { name status conclusion startedAt checkSuite { workflowRun { event workflow { name } } } }
+      ... on StatusContext { context state }
+    }
+  } } } } }
+}`;
+
+const startOf = ({ startedAt }) => (startedAt ? Date.parse(startedAt) : Infinity);
+
+const latestRuns = (nodes) => {
+  const latest = new Map();
+  for (const node of nodes) {
+    const workflow = node.checkSuite?.workflowRun;
+    const key = JSON.stringify([node.context ?? null, node.name ?? null, workflow?.workflow?.name ?? null, workflow?.event ?? null]);
+    if (!latest.has(key) || startOf(node) > startOf(latest.get(key))) latest.set(key, node);
+  }
+  return [...latest.values()];
+};
+
+const ciChecksAt = ({ json }, repo) => (sha) => {
+  const what = `the checks of ${short(sha)}`;
+  const [owner, name] = repo.split("/");
+  const answer = json(["graphql", "-f", `owner=${owner}`, "-f", `name=${name}`, "-f", `sha=${sha}`, "-f", `query=${CHECKS_AT_COMMIT}`], what);
+  const commit = answer.data?.repository?.object;
+  if (!commit) throw unreadable(what, "GitHub does not know the commit");
+  const contexts = commit.statusCheckRollup?.contexts;
+  if (contexts?.pageInfo.hasNextPage) throw unreadable(what, "it has more than 100");
+  return latestRuns(contexts?.nodes ?? []).map((node) => ({
+    name: node.context ?? node.name,
+    state: node.state ?? (node.status === "COMPLETED" ? node.conclusion : node.status),
+  }));
+};
+
+export const ciBeforeStatusCommits = ({ repo, number, gh = run }) => {
+  try {
+    const reader = ghReader(gh);
+    const api = `repos/${repo}`;
+    const pull = reader.json([`${api}/pulls/${number}`], `PR ${number}`);
+    const head = pull.head.sha;
+    const checksAt = ciChecksAt(reader, repo);
+    const earlier = runBeforeStatusCommits({
+      head,
+      prCommits: pull.commits,
+      commitAt: commitReader(reader, api),
+      runAt: (sha) => {
+        const checks = checksAt(sha);
+        return checks.length > 0 ? { checks } : null;
+      },
+    });
+    return {
+      checks: earlier?.checks ?? [],
+      where: earlier?.checks ? ` at ${short(earlier.sha)}${sinceThen(head)}` : "",
+      unread: earlier?.unread ? `. It ${earlier.unread}, so no earlier run was counted` : "",
+    };
+  } catch (error) {
+    return { checks: [], where: "", unread: `. It could not look for an earlier run: ${error.message}` };
+  }
+};
+
 const readMergeChecks = ({ repo, number, head, gh, ciRunning }) => {
-  const { text, json, pages } = ghReader(gh);
+  const reader = ghReader(gh);
+  const { text, json, pages } = reader;
   const api = `repos/${repo}`;
   const configName = `${CONFIG_PATH} on the default branch of ${repo}`;
   const config = text(["-H", "Accept: application/vnd.github.raw+json", `${api}/contents/${CONFIG_PATH}`], configName, { missingIsNull: true });
@@ -129,7 +194,7 @@ const readMergeChecks = ({ repo, number, head, gh, ciRunning }) => {
     }
     return statusesByCommit.get(sha);
   };
-  const commitAt = (sha) => json([`${api}/commits/${sha}`], `the files commit ${short(sha)} changed`);
+  const commitAt = commitReader(reader, api);
   const greenAt = new Map();
   const countGreen = (check, sha) => greenAt.set(sha, [...(greenAt.get(sha) ?? []), ...check.statuses]);
   for (const check of needed) {
@@ -141,7 +206,11 @@ const readMergeChecks = ({ repo, number, head, gh, ciRunning }) => {
       continue;
     }
     const onlyMissing = problems.every(({ state }) => state === "missing");
-    const earlier = onlyMissing ? runBeforeStatusCommits({ head, prCommits: pull.commits, problemsAt, commitAt }) : null;
+    const runAt = (sha) => {
+      const found = problemsAt(sha);
+      return found.length === 0 || found.some(({ state }) => state !== "missing") ? { problems: found } : null;
+    };
+    const earlier = onlyMissing ? runBeforeStatusCommits({ head, prCommits: pull.commits, commitAt, runAt }) : null;
     if (earlier?.problems?.length === 0) {
       countGreen(check, earlier.sha);
       continue;

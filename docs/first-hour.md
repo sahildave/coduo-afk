@@ -174,7 +174,9 @@ parser the epic's `afk:` block uses, so the runner stays dependency-free.
     whose pixels moved by 1% or less (8-bit RGB or RGBA, not interlaced; a new,
     deleted or resized baseline counts as above 1%).
   - `ci`: `required` (the default) or `none`. With `required`,
-    `ci-green` needs at least one check that succeeded. With `none`, a PR with
+    `ci-green` needs at least one check that succeeded, on the head or, if the
+    head has no checks and only runner status commits came after it, on an
+    earlier commit of the PR. With `none`, a PR with
     zero checks, or only skipped or neutral ones, passes `afk merge` only when the
     Runner recorded a green gate (fix gate or baseline) at the head; `afk land`
     passes it without a recorded gate.

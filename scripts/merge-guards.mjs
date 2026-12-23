@@ -7,6 +7,7 @@ import { doorHit } from "./criteria-lints.mjs";
 import { checkPaths } from "./epic.mjs";
 import { fixerReportPath, needsHuman, readCloseoutGate } from "./fixer.mjs";
 import { globToRegExp, isStatusFlushPath, normalizeId, onlyStatusFlushSince, reviewIsCurrentAt, run, shellQuote } from "./lib.mjs";
+import { ciBeforeStatusCommits } from "./merge-checks.mjs";
 import { findEpicPr } from "./pr.mjs";
 import { readVerifierReport } from "./verifier.mjs";
 import { describeWaiver, findingId, ownerCleared, readFates } from "./fate.mjs";
@@ -432,11 +433,13 @@ const ciGreen = (c) => {
     if (/no checks reported/i.test(`${result.stderr ?? ""}${result.stdout ?? ""}`)) checks = [];
     else return fail(name, `gh could not list the checks on PR #${pr.number}: ${String(result.stderr ?? "").trim() || "no output"}`);
   }
-  const startDraftCi = `run \`gh pr ready ${pr.number}\`, wait for the checks, then rerun`;
-  const listed = checks.map((check) => `${check.name}: ${String(check.state).toLowerCase()}`).join(", ");
-  const states = checks.map((check) => String(check.state ?? "").toUpperCase());
   const ciNone = c.config?.merge?.ci === "none";
-  if (!checks.length && !ciNone) return fail(name, `PR #${pr.number} has zero checks (set \`merge.ci: none\` if this project has no CI)${pr.isDraft ? `. It is a draft, and CI may skip drafts: ${startDraftCi}` : ""}`);
+  const earlier = checks.length || ciNone ? null : ciBeforeStatusCommits({ repo, number: pr.number, gh: c.gh });
+  if (earlier) checks = earlier.checks;
+  const startDraftCi = `run \`gh pr ready ${pr.number}\`, wait for the checks, then rerun`;
+  const listed = `${checks.map((check) => `${check.name}: ${String(check.state).toLowerCase()}`).join(", ")}${earlier?.where ?? ""}`;
+  const states = checks.map((check) => String(check.state ?? "").toUpperCase());
+  if (!checks.length && !ciNone) return fail(name, `PR #${pr.number} has zero checks (set \`merge.ci: none\` if this project has no CI)${pr.isDraft ? `. It is a draft, and CI may skip drafts: ${startDraftCi}` : ""}${earlier.unread}`);
   if (ciNone && noCheckRan(states)) {
     const none = checks.length ? `no check ran (${listed})` : "zero checks";
     const gate = c.gate();
