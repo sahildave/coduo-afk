@@ -1179,7 +1179,7 @@ the usual root is really removed rather than reported removed.
 > dashboard spawned with `...process.env` otherwise reads this machine's real
 > transcripts and rewrites its real `~/.cache/afk/lanes-cache.json`.
 
-### `scripts/test-helpers.mjs`: `export const holdGateLock = (path, { ms = null, holder = { project: "other-repo", epic: "928", kind: "baseline" } } = {}) => {`
+### `scripts/test-helpers.mjs`: `export const holdGateLock = (path, { ms = null, holder = { project: "other-repo", epic: "928", kind: "baseline" }, budget } = {}) => {`
 
 > Another epic's full gate, in its own process, holding the machine-wide gate
 > lock (#178) at `path` for `ms` (until SIGTERM when null). A separate process because

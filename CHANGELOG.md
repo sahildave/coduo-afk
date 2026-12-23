@@ -2,6 +2,11 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **Checks run at the same time when their core costs fit (2026-12-23).**
+  Checks started through `coduo-gate` share the machine's cores minus 2, where before one ran at a time. A full check or an Xcode or Gradle release build costs 8 cores, a website build or test 3, and any other command costs everything and runs alone. An epic's baseline, integration and closeout gates still run alone. Waiters go in order of arrival. `~/.afk-claude/gate.lock` still exists while anything runs; the full list is in the new folder `~/.afk-claude/gate.lock.d/`. A run that started before this version still works beside it, but it has no place in the order of arrival. `gateLock: false` still turns the lock off. No config change.
+
+- **`~/.afk-claude/usage.jsonl` records what each check used (2026-12-23).** One line per check run through a `coduo-gate` version that supports it: cost given, duration, mean and peak cores, peak memory. Secrets in the command are masked. Nothing reads the file. No config change.
+
 - **A runner status commit no longer voids a green `mergeChecks` status or green CI (2026-12-23).**
   Accepting a gate commits the progress table, and `merge-checks` then asked for a new paid run on the new head. A green status on an earlier commit of the PR now counts when every commit after it changes only the runner's status files, by the rule the closeout review and gate already use. The pass line names both commits. If that earlier run is still going, the check waits for it. Any other file, a merge, a commit whose files cannot all be read, or a red status still needs a new run, and a red status on the head is never overridden. A closeout sweep that deletes `.agents/evidence/` files still needs one, because that rule does not cover them. `ci-green` in `afk merge` and `afk land` follows the same rule when no check ran on the head (none listed, or all skipped or neutral): the nearest earlier commit on which a check ran decides, and the pass line names both commits. A red, running or successful check on the head still decides alone. With `merge.ci: none` nothing changes. `afk merge`, `afk land` and the coduo-gate hook share the `merge-checks` part. No config change.
 

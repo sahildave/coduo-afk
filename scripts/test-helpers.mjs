@@ -34,10 +34,10 @@ export const isolateEnv = (t, dir, overrides = {}) => {
   return values;
 };
 
-export const holdGateLock = (path, { ms = null, holder = { project: "other-repo", epic: "928", kind: "baseline" } } = {}) => {
+export const holdGateLock = (path, { ms = null, holder = { project: "other-repo", epic: "928", kind: "baseline" }, budget } = {}) => {
   const moduleUrl = new URL("./gate-lock.mjs", import.meta.url).href;
   const code = `import(${JSON.stringify(moduleUrl)}).then(async ({ acquireGateLock }) => {
-    const lock = await acquireGateLock({ path: ${JSON.stringify(path)}, holder: ${JSON.stringify(holder)}, pollMs: 20 });
+    const lock = await acquireGateLock({ path: ${JSON.stringify(path)}, holder: ${JSON.stringify(holder)}, budget: ${budget}, pollMs: 20 });
     process.stdout.write("held\\n");
     process.on("SIGTERM", () => { lock.release(); process.exit(0); });
     ${ms === null ? "setInterval(() => {}, 60_000);" : `setTimeout(() => { lock.release(); process.exit(0); }, ${ms});`}
