@@ -181,12 +181,16 @@ must never be there. The dispatch number is in the ref because a rate-limit retr
 and `afk reset` both reuse the attempt number, and would overwrite the first save.
 Fail direction: closed. When the save fails the worktree is not reset.
 
-### `scripts/auto.mjs`: `if (saved && reason) taskRuntime.retryFrom = saved;`
+### `scripts/auto.mjs`: `if (thisRun?.saved && reason && !result.verification.revertedProtected?.length) taskRuntime.retryFrom = thisRun.saved;`
 
 Only a failed check starts the retry from the saved work. A rate-limited retry
 leaves an earlier `retryFrom` in place, because it is the same retry again. The
 retry keeps the attempt's own `baseSha`, so there is nothing to conflict with;
 the merger meets the newer base, as it would have if the attempt had passed.
+
+An attempt with a reverted protected edit retries from a clean tree. Its ignored
+`node_modules` can still hold a package whose manifest line was reverted, so a
+retry from its tree could go green without repeating the edit that blocks it.
 
 ### `scripts/auto.mjs`: `const resetForRetry = (taskId, taskRuntime) => {`
 

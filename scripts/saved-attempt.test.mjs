@@ -35,6 +35,7 @@ process.stdin.on("end", () => {
   if (first) {
     fs.writeFileSync("feature.test.ts", "89 minutes of work\\n");
     fs.rmSync("old.txt");
+    if (process.env.AFK_FAKE_PROTECTED) fs.writeFileSync("AGENTS.md", "edited by the builder\\n");
   } else {
     fs.writeFileSync("second.txt", "the fix\\n");
   }
@@ -44,7 +45,7 @@ process.stdin.on("end", () => {
 });
 `;
 
-const fixture = (t, { redRuns = 0, output = "", hang = false, agent = {}, setup = null } = {}) => {
+const fixture = (t, { redRuns = 0, output = "", hang = false, protectedEdit = false, agent = {}, setup = null } = {}) => {
   const base = realpathSync(mkdtempSync(join(tmpdir(), "afk-saved-attempt-")));
   const [repo, bin, scratch] = ["repo", "bin", "scratch"].map((name) => join(base, name));
   for (const dir of [repo, bin, scratch]) mkdirSync(dir);
@@ -75,7 +76,7 @@ const fixture = (t, { redRuns = 0, output = "", hang = false, agent = {}, setup 
 
   const env = {
     AFK_WORKTREE_ROOT: join(base, "lanes"), AFK_FAKE_SCRATCH: scratch, AFK_BACKEND: "claude", TYPESAFE_API_KEY: undefined,
-    AFK_FAKE_HANG: hang ? "1" : undefined, PATH: `${bin}:${process.env.PATH}`,
+    AFK_FAKE_HANG: hang ? "1" : undefined, AFK_FAKE_PROTECTED: protectedEdit ? "1" : undefined, PATH: `${bin}:${process.env.PATH}`,
   };
   const previous = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
   const apply = (values) => {
@@ -212,4 +213,37 @@ test("a protected file that worktree setup changed is not blamed on a retry that
   assert.equal(fx.builds()[1].foundEarlierWork, true);
   assert.equal(fx.task().lifecycle, "passed", fx.log());
   assert.deepEqual(fx.task().taskVerification.revertedProtected, []);
+});
+
+test("an attempt with a reverted protected edit is saved, but its retry starts clean so the revert is reported again", async (t) => {
+  const fx = fixture(t, { redRuns: 1, output: CODE_RED, protectedEdit: true });
+  await fx.run();
+  assert.equal(git(fx.repo, "show", `${FIRST_REF}:feature.test.ts`), "89 minutes of work");
+  assert.equal(fx.builds()[1].foundEarlierWork, false);
+  assert.match(fx.builds()[1].prompt, /you start from a clean tree/);
+});
+
+test("a lane whose work cannot be saved is left as it is, and does not end the run", async (t) => {
+  const fx = fixture(t);
+  let worktree;
+  await fx.run({
+    builder: async (lane) => {
+      worktree = lane.worktree;
+      mkdirSync(join(worktree, "nested"));
+      git(join(worktree, "nested"), "init", "-q");
+      return { outcome: "failed", verification: { attempt: lane.attempt, checks: [], wroteOutsideLane: [{ tool: "Write", path: "/elsewhere" }] } };
+    },
+  });
+  fx.reset();
+  await fx.run();
+  assert.equal(fx.task().lifecycle, "infra_failed", fx.log());
+  assert.equal(fx.state().fatal, undefined);
+  assert.ok(existsSync(join(worktree, "nested", ".git")), "the unsaved work was reset away");
+});
+
+test("a retry that passes forgets the attempt it started from", async (t) => {
+  const fx = fixture(t, { redRuns: 1, output: CODE_RED });
+  await fx.run();
+  assert.equal(fx.task().lifecycle, "passed", fx.log());
+  assert.equal(fx.task().retryFrom, undefined);
 });

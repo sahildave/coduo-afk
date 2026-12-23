@@ -308,16 +308,16 @@ const readBrokerDecisions = (runDir) => {
 };
 
 export const runBuilder = async ({ root, config, task, worktree, branch, baseSha, attempt, backend = undefined, model = null, reasoningEffort = null, backendFallbackReason = null, customInstructions = null, ledgerNotes = null, priorAttempts = null, savedAttempt = null, onPid = () => {}, say = console.log, runHerdr = runHerdrRole, startGate = null }) => {
-  if (startGate) say(`WORKER: builder ${task.id} launching after the batch's first lane (${await startGate}).`);
-  const runDir = builderRunDir(root, task.id, attempt);
-  ensureDir(runDir);
-  rmSync(resolve(runDir, BROKER_LOG_FILE), { force: true });
-  rmSync(resolve(runDir, 'verification.json'), { force: true });
   const bootstrapped = new Set(statusPaths(worktree));
   if (savedAttempt) {
     unstageSavedAttempt({ worktree, baseSha });
     for (const file of bootstrapEditsInSavedAttempt(worktree, baseSha, config)) bootstrapped.add(file);
   }
+  if (startGate) say(`WORKER: builder ${task.id} launching after the batch's first lane (${await startGate}).`);
+  const runDir = builderRunDir(root, task.id, attempt);
+  ensureDir(runDir);
+  rmSync(resolve(runDir, BROKER_LOG_FILE), { force: true });
+  rmSync(resolve(runDir, 'verification.json'), { force: true });
   const promptPath = resolve(runDir, 'prompt.md');
   const streamPath = resolve(runDir, 'stream.jsonl');
   const taskText = task.body ?? '';

@@ -4,8 +4,8 @@
 
 - **A failed lane check no longer costs the ticket's finished work (2026-12-23).**
   - A lane check that fails on the environment (a held port, a refused connection, a timeout in a test the lane did not touch) is rerun once on the same tree. If it passes, the lane passes, and its `verification.json` lists both runs under `checkReruns`. A check killed at `checkTimeoutMs` is not rerun.
-  - When an attempt fails, is rate limited or is killed at its deadline, its work is saved as an unverified commit under `refs/afk/attempts/epic-<epic>/task-<id>/attempt-<n>-dispatch-<m>`, and the log prints the ref. No branch holds that commit and it carries no verification note, so nothing integrates it. If the save fails, the lane is left `infra_failed` with its worktree untouched.
-  - A retry after a failed check starts from that work, on the attempt's own base commit, with the failing check in its prompt. Every other retry still starts from a clean tree, and so does a ticket after `afk reset`.
+  - When an attempt fails, is rate limited or is killed at its deadline, its work is saved as an unverified commit under `refs/afk/attempts/epic-<epic>/task-<id>/attempt-<n>-dispatch-<m>`, and the log prints the ref. It carries no verification note and is never part of what a lane commits, so nothing integrates it. If the save fails, the lane is left `infra_failed` with its worktree untouched.
+  - A retry after a failed check starts from that work, on the attempt's own base commit, with the failing check in its prompt. Every other retry still starts from a clean tree, and so does a ticket after `afk reset`. So does the retry of an attempt whose protected edit (`package.json` dependencies, a lockfile, `AGENTS.md`) was reverted: starting from its tree would hide the revert.
   - The refs stay in the local clone and are never pushed, so a reclaimed cloud machine still loses them. No config change.
   - If your project overrides `prompts/implementer.md`, remove its sentence that earlier worktrees were discarded: the runner now says which case applies.
 
