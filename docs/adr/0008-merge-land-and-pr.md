@@ -156,7 +156,7 @@ scripts/land.mjs — `afk land <pr>` (#228).
 
 Merges a NON-epic pull request after five checks of its own, so one narrow, checked verb (with one allow line naming it) replaces a `gh pr merge` the auto-mode classifier refuses:
 
-ci-green         every check on the PR concluded success, skipped or neutral, and at least one success; no check that ran passes only with `merge.ci: none` in config not-a-base-push  the PR's head is not its own base branch owner-approval   the repository owner approved the PR, or commented an explicit approval with no agent's mark, and no review since takes it back. With `land: { ownerApproval: delegated }` in .afk-setup/config.yaml the owner delegated non-epic merges: the approval is not required (an owner request for changes still fails it), and after the merge the PR gets a comment recording the delegation. land-pr-review   a comment carries `<!-- coduo-land-pr:reviewed <sha> -->` whose sha is a 7-40 hex prefix of the PR's current head, the same marker coduo-gate's require-review hook demands of a Bash `gh pr merge`. Delegation does not waive it: it replaces the owner's approval, not the review. merge-checks   the commit statuses `mergeChecks` lists, see `scripts/merge-checks.mjs` below.
+ci-green         every check on the PR concluded success, skipped or neutral, and at least one success, on the head or before the runner's status commits (`ciBeforeStatusCommits`); no check that ran passes only with `merge.ci: none` in config not-a-base-push  the PR's head is not its own base branch owner-approval   the repository owner approved the PR, or commented an explicit approval with no agent's mark, and no review since takes it back. With `land: { ownerApproval: delegated }` in .afk-setup/config.yaml the owner delegated non-epic merges: the approval is not required (an owner request for changes still fails it), and after the merge the PR gets a comment recording the delegation. land-pr-review   a comment carries `<!-- coduo-land-pr:reviewed <sha> -->` whose sha is a 7-40 hex prefix of the PR's current head, the same marker coduo-gate's require-review hook demands of a Bash `gh pr merge`. Delegation does not waive it: it replaces the owner's approval, not the review. merge-checks   the commit statuses `mergeChecks` lists, see `scripts/merge-checks.mjs` below.
 
 An epic PR (it carries `prMarker`) is refused: `afk merge` owns those, with the full guardrails. `--dry-run` prints the checks and the merge it would run, and changes nothing. The merge itself is `gh pr merge --match-head-commit` at the head the checks read, so a push after the checks fails the merge.
 
@@ -177,7 +177,7 @@ What counts as the owner saying "merge it" in a comment: a line that starts with
 ### `scripts/land.mjs`: `if (config?.merge?.ci === "none" && noCheckRan(states)) {`
 
 Zero checks pass only under `merge.ci: none`, the same key `afk merge` reads. All checks skipped or neutral
-counts the same (2026-12-22), through `noCheckRan` in `scripts/merge-guards.mjs`.
+counts the same (2026-12-22), through `noCheckRan` in `scripts/merge-checks.mjs`.
 
 ### `scripts/land.mjs`: `const ownerApproval = (pr, owner, { delegated = false } = {}) => {`
 
@@ -583,6 +583,24 @@ The config is read from the default branch on GitHub, never from the PR or the l
 Fail direction: closed. An answer that cannot be read refuses, because a wrong merge reaches users and a wrong refusal costs one retry.
 
 A check that only needs time (pending, or missing with no `run` command) is a WAIT, like pending CI, so `afk merge --wait` polls it. Anything a person must act on, including a missing status that has a `run` command once CI has finished, is a FAIL. Neither verb starts the run.
+
+### `scripts/merge-checks.mjs`: `const runBeforeStatusCommits = ({ head, prCommits, commitAt, runAt }) => {`
+
+Accepting a gate adds a commit that changes only the progress table, and a paid run on the commit before it still describes the same code. When every status a check needs that is not green is missing from the head, this walks back one commit at a time and stops at the first commit that is not a runner status commit. The rule for one commit is `isStatusFlushCommit` in scripts/lib.mjs, the same one the closeout review and gate reuse apply.
+
+It asks GitHub, not git, because the coduo-gate hook and `afk land` may run with no clone that has the PR's commits. It reads each commit rather than one comparison, so a change that a later commit undoes, and a merge, are both seen. `prCommits` keeps it inside the PR.
+
+Fail direction: toward a new run. A merge, a commit with no files or with 300 (GitHub's first page), and an unreadable answer all end the walk with nothing counted. The nearest commit with any red, pending or partial status ends it too, so an older green never hides a newer red. A pending one is a WAIT: that run will count, so naming the command would pay for a second.
+
+`runAt` says what one commit has that ends the walk, or null to go on. `merge-checks` and `ci-green` each pass their own, so the walk and its limits exist once.
+
+### `scripts/merge-checks.mjs`: `export const ciBeforeStatusCommits = ({ repo, number, headChecks, gh = run }) => {`
+
+The `ci-green` side of the same rule, for `afk merge` and `afk land` (2026-12-23). habit-tracker starts its check by dispatch, so the commit `afk accept` adds has no checks, and `ci-green` asked for a second paid run on code that had not changed. Its status commits can also carry one skipped `Proof` check (`e68fc2d0`), so a commit on which no check ran (`noCheckRan`: none, or all skipped or neutral) counts as having none, on the head and on each status commit passed on the way. A red, running or successful check on the head decides alone.
+
+The nearest earlier commit on which a check ran decides, and the caller judges its checks as it judges the head's. `gh pr checks` reads only the head, so this reads the commit's rollup and keeps the newest run per name, workflow and event, as `gh` does. A run with no start time counts as the newest, so a queued rerun is not hidden by an older green one.
+
+Fail direction: closed. A failed call, an unknown commit or more than 100 checks counts nothing, and the refusal says why.
 
 ### `scripts/merge-checks.mjs`: `export const mergeChecksGuard = ({ review, ci, ...pr }) => {`
 

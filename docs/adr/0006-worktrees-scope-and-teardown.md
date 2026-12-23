@@ -233,6 +233,13 @@ And deliberately NARROWER than `isBookkeeping`, which also admits
 `.afk-setup/config.yaml` — a config edit changes HOW the gates run, so a
 commit carrying one is not a commit that changed nothing a reviewer read.
 
+### `scripts/lib.mjs`: `export const isStatusFlushCommit = (files, inert = isStatusFlushPath) => files.length > 0 && files.every(inert);`
+
+The rule for one commit, given its paths. `onlyStatusFlushSince` applies it to
+a local `git log`, and scripts/merge-checks.mjs to commits read from GitHub, so
+the two cannot disagree. An empty list is not a status commit: a merge lists
+none.
+
 ### `scripts/lib.mjs`: `export const onlyStatusFlushSince = (root, recorded, head, inert = isStatusFlushPath, exec = run) => {`
 
 Does `head` still hold what `recorded` held, for anyone who does not read the

@@ -126,6 +126,84 @@ test("smoke green on an older head only is refused", () => {
   refuses("fail", { statuses: [JOURNEYS], answers: { [older]: [{ statuses: [JOURNEYS, FREE, PLUS] }] } }, /smoke\/free: missing/, new RegExp(HEAD.slice(0, 12)));
 });
 
+const CODE = "0123456789abcdef0123456789abcdef01234567";
+const MIDDLE = "89abcdef0123456789abcdef0123456789abcdef";
+const BASE = "fedcba9876543210fedcba9876543210fedcba98";
+const ALL_GREEN = [JOURNEYS, FREE, PLUS];
+const statusesOf = (sha) => `${API}/commits/${sha}/status?per_page=100`;
+const commit = (files, ...parents) => ({ files: files.map((file) => (typeof file === "string" ? { filename: file } : file)), parents: parents.map((sha) => ({ sha })) });
+const PULL_WITH = (commits) => ({ commits, base: { ref: "main", repo: { default_branch: "main" } }, head: { ref: "fix/swipe" } });
+const afterStatusCommit = ({ files = ["docs/progress.md", ".afk-runs/7/ACTION-REQUIRED.md"], parents = [CODE], commits = 2, on = [], before = ALL_GREEN, answers = {} } = {}) => ({
+  statuses: on,
+  answers: {
+    [PULL]: PULL_WITH(commits),
+    [`${API}/commits/${HEAD}`]: commit(files, ...parents),
+    [statusesOf(CODE)]: [{ statuses: before }],
+    ...answers,
+  },
+});
+
+test("a green run counts when only runner status commits came after it, and the pass names both commits", () => {
+  assert.match(passes(afterStatusCommit()).evidence, /journeys, smoke\/free, smoke\/plus green at 0123456789ab, .*runner's status files.*head 3f1c2a9b8d7e/);
+  passes(afterStatusCommit({ files: [{ filename: ".afk-runs/7/verification.json", status: "removed" }] }));
+});
+
+test("a green run counts across several status commits in a row", () => {
+  const middle = { [`${API}/commits/${MIDDLE}`]: commit(["docs/progress/7.md"], CODE), [statusesOf(MIDDLE)]: [{ statuses: [] }] };
+  passes(afterStatusCommit({ parents: [MIDDLE], commits: 3, answers: middle }));
+});
+
+test("any other file after the green run needs a new run", () => {
+  for (const file of ["app/index.tsx", ".afk-setup/config.yaml", ".agents/evidence/7/01.png", "docs/a.md", { filename: ".afk/a.js", previous_filename: "app/a.js" }]) {
+    refuses("wait", afterStatusCommit({ files: ["docs/progress.md", file] }), /journeys: missing/);
+  }
+});
+
+test("a code change under a status commit still needs a new run", () => {
+  const middle = { [`${API}/commits/${MIDDLE}`]: commit(["app/index.tsx"], CODE), [statusesOf(MIDDLE)]: [{ statuses: [] }] };
+  refuses("wait", afterStatusCommit({ parents: [MIDDLE], commits: 3, answers: middle }), /journeys: missing/);
+});
+
+test("a merge from the base after the green run needs a new run", () => {
+  refuses("wait", afterStatusCommit({ parents: [CODE, BASE] }), /journeys: missing/);
+});
+
+test("a commit that lists no files, or as many as GitHub shows at once, needs a new run", () => {
+  refuses("wait", afterStatusCommit({ files: [] }), /journeys: missing/);
+  refuses("wait", afterStatusCommit({ files: Array.from({ length: 300 }, (_, i) => `.afk-runs/7/${i}.json`) }), /journeys: missing/);
+});
+
+test("a commit or an earlier status that cannot be read needs a new run and is named", () => {
+  refuses("wait", afterStatusCommit({ answers: { [`${API}/commits/${HEAD}`]: SERVER_ERROR } }), /journeys: missing.*could not read the files commit 3f1c2a9b8d7e changed.*502/);
+  refuses("wait", afterStatusCommit({ answers: { [statusesOf(CODE)]: SERVER_ERROR } }), /journeys: missing.*could not read the commit statuses of 0123456789ab.*502/);
+});
+
+test("a red, missing or partial status on the earlier commit needs a new run", () => {
+  refuses("wait", afterStatusCommit({ before: [{ ...JOURNEYS, state: "failure" }, FREE, PLUS] }), /journeys: missing/);
+  refuses("wait", afterStatusCommit({ before: [FREE, PLUS] }), /journeys: missing/);
+  refuses("fail", afterStatusCommit({ before: [JOURNEYS, { ...FREE, description: "1/1 flows" }, PLUS] }), /smoke\/free: missing.*start-smoke/);
+});
+
+test("a red status on a later status commit is not skipped to reach an older green one", () => {
+  const middle = { [`${API}/commits/${MIDDLE}`]: commit(["docs/progress/7.md"], CODE), [statusesOf(MIDDLE)]: [{ statuses: [{ ...JOURNEYS, state: "failure" }] }] };
+  refuses("wait", afterStatusCommit({ parents: [MIDDLE], commits: 3, answers: middle }), /journeys: missing/);
+});
+
+test("a red, pending or partial status on the head is never overridden by an older green one", () => {
+  refuses("fail", afterStatusCommit({ on: [{ ...JOURNEYS, state: "failure" }] }), /journeys: failed/);
+  refuses("wait", afterStatusCommit({ on: [{ ...JOURNEYS, state: "pending" }] }), /journeys: pending/);
+  refuses("fail", afterStatusCommit({ on: [JOURNEYS, { ...FREE, description: "1/1 flows" }] }), /not the full run/);
+});
+
+test("a run still going on the earlier commit is waited for, not started again", () => {
+  const { evidence } = refuses("wait", afterStatusCommit({ before: [JOURNEYS, { ...FREE, state: "pending" }, PLUS] }), /smoke\/free: pending.* at 0123456789ab/);
+  assert.doesNotMatch(evidence, /start-smoke/);
+});
+
+test("a green status on a commit of the base, before the PR's first, does not count", () => {
+  refuses("wait", afterStatusCommit({ commits: 1 }), /journeys: missing/);
+});
+
 test("smoke is not offered while an earlier check in the file is unmet", () => {
   const { evidence } = refuses("fail", { statuses: [{ ...JOURNEYS, state: "failure" }] }, /journeys: failed/);
   assert.doesNotMatch(evidence, /start-smoke/);
