@@ -13,7 +13,7 @@ import { runHerdrRole } from './runtime-herdr.mjs';
 import { gitMetadataDirs } from './worktree.mjs';
 import { recordGate } from './measure.mjs';
 import { withGateLock } from './gate-lock.mjs';
-import { classifyGateFailure } from './supervisor.mjs';
+import { checkRerunRecord, classifyGateFailure } from './supervisor.mjs';
 
 const LIMIT_RE = /(session[ _]limit|usage[ _]limit|rate[ _]limit|quota[ _]exceeded|too many requests|agent[ _]limit|resets? (at )?\d)/i;
 const DIFF_CHAR_BUDGET = 400_000;
@@ -188,12 +188,9 @@ export const runIntegration = async ({ root, config, epic = null, say = console.
           onCheckRerun(commandText, checkFailureReason(check));
           const first = check;
           check = await runCheck(commandText);
-          checkReruns.push({
-            command: commandText, firstCode: first.code, firstOutput: first.output,
-            firstStartedAt: first.startedAt ?? null, firstDurationMs: first.durationMs ?? null, firstLoad1: first.load1 ?? null,
-            ...(first.timedOut ? { firstTimedOut: true } : {}), passed: !checkFailed(check),
-            ...classifyGateFailure({ output: first.output, timedOut: first.timedOut }),
-          });
+          checkReruns.push(checkRerunRecord({
+            first, second: check, reading: classifyGateFailure({ output: first.output, timedOut: first.timedOut }),
+          }));
         }
         checks.push(check);
         if (checkFailed(check)) { ok = false; failureReason = checkFailureReason(check); break; }

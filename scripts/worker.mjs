@@ -13,7 +13,8 @@ import { lessonFromReport } from './defects.mjs';
 import { CWD, roleAgent, roleFor, rolePrompt } from './roles.mjs';
 import { neverReachedApi } from './scheduler.mjs';
 import { codexTerminalFailure, runHerdrRole, transcriptFile } from './runtime-herdr.mjs';
-import { attachLaneVerification, listAfkWorktrees } from './worktree.mjs';
+import { checkRerunRecord, classifyGateFailure, earnsGateRerun } from './supervisor.mjs';
+import { attachLaneVerification, listAfkWorktrees, unstageSavedAttempt } from './worktree.mjs';
 import { modelCheck, modelSwitchLine } from './model-check.mjs';
 import { BROKER_LOG_FILE } from './permission-broker.mjs';
 
@@ -165,6 +166,12 @@ export const checksInvalidatedBy = (reverted = []) => reverted.filter((file) => 
 export const agentOutputText = (raw, paneOutput = null) =>
   finalText(raw) || raw.slice(0, 4000) || String(paneOutput ?? '');
 
+const isAllowedProtectedEdit = (worktree, baseSha, file, config) =>
+  allowedProtectedEdit(worktree, baseSha, file, config.protectedEdits ?? DEFAULT_PROTECTED_EDITS);
+
+const bootstrapEditsInSavedAttempt = (worktree, baseSha, config) => statusPaths(worktree)
+  .filter((file) => isProtectedPath(file) && !isAllowedProtectedEdit(worktree, baseSha, file, config));
+
 const restoreProtected = (worktree, baseSha, files) => {
   const tracked = new Set(run(`git ls-tree -r --name-only ${shellQuote(baseSha)}`, { cwd: worktree }).stdout.split('\n').filter(Boolean));
   for (const file of files) {
@@ -258,7 +265,11 @@ export const renderPriorAttempts = (verifications = []) => {
 export const retryLesson = (attempt, sessionTexts) =>
   (attempt > 1 ? lessonFromReport(sessionTexts.join("\n")) : null);
 
-export const priorAttemptsFor = ({ root, taskId, attempt }) => {
+const retryStart = (savedAttempt) => (savedAttempt
+  ? `Your worktree already holds the finished work of attempt ${savedAttempt.attempt}, uncommitted. Do not rebuild it. Start from its failing check below: find out why it failed, fix the cause, then run every check.`
+  : 'Their worktrees were discarded; you start from a clean tree.');
+
+export const priorAttemptsFor = ({ root, taskId, attempt, savedAttempt = null }) => {
   const verifications = [];
   for (let n = 1; n < attempt; n += 1) {
     try {
@@ -266,7 +277,8 @@ export const priorAttemptsFor = ({ root, taskId, attempt }) => {
       verifications.push({ ...JSON.parse(readFileSync(recordPath, 'utf8')), recordPath });
     } catch {}
   }
-  return renderPriorAttempts(verifications);
+  const rendered = renderPriorAttempts(verifications);
+  return rendered || savedAttempt ? [retryStart(savedAttempt), rendered].filter(Boolean).join('\n\n') : null;
 };
 
 export const agentEvidence = (agent = {}) => ({
@@ -295,13 +307,17 @@ const readBrokerDecisions = (runDir) => {
   return { allowed: entries.length - denied, denied, entries };
 };
 
-export const runBuilder = async ({ root, config, task, worktree, branch, baseSha, attempt, backend = undefined, model = null, reasoningEffort = null, backendFallbackReason = null, customInstructions = null, ledgerNotes = null, priorAttempts = null, onPid = () => {}, say = console.log, runHerdr = runHerdrRole, startGate = null }) => {
+export const runBuilder = async ({ root, config, task, worktree, branch, baseSha, attempt, backend = undefined, model = null, reasoningEffort = null, backendFallbackReason = null, customInstructions = null, ledgerNotes = null, priorAttempts = null, savedAttempt = null, onPid = () => {}, say = console.log, runHerdr = runHerdrRole, startGate = null }) => {
   if (startGate) say(`WORKER: builder ${task.id} launching after the batch's first lane (${await startGate}).`);
   const runDir = builderRunDir(root, task.id, attempt);
   ensureDir(runDir);
   rmSync(resolve(runDir, BROKER_LOG_FILE), { force: true });
   rmSync(resolve(runDir, 'verification.json'), { force: true });
   const bootstrapped = new Set(statusPaths(worktree));
+  if (savedAttempt) {
+    unstageSavedAttempt({ worktree, baseSha });
+    for (const file of bootstrapEditsInSavedAttempt(worktree, baseSha, config)) bootstrapped.add(file);
+  }
   const promptPath = resolve(runDir, 'prompt.md');
   const streamPath = resolve(runDir, 'stream.jsonl');
   const taskText = task.body ?? '';
@@ -436,9 +452,8 @@ export const runBuilder = async ({ root, config, task, worktree, branch, baseSha
   }
 
   const beforeProtection = statusPaths(worktree).filter((file) => !bootstrapped.has(file));
-  const protectedEdits = config.protectedEdits ?? DEFAULT_PROTECTED_EDITS;
   const touchedProtected = beforeProtection.filter(isProtectedPath);
-  const keptProtectedEdits = touchedProtected.filter((file) => allowedProtectedEdit(worktree, baseSha, file, protectedEdits));
+  const keptProtectedEdits = touchedProtected.filter((file) => isAllowedProtectedEdit(worktree, baseSha, file, config));
   const protectedFiles = touchedProtected.filter((file) => !keptProtectedEdits.includes(file));
   restoreProtected(worktree, baseSha, protectedFiles);
   const changed = statusPaths(worktree);
@@ -467,19 +482,31 @@ export const runBuilder = async ({ root, config, task, worktree, branch, baseSha
 
   let ok = agentResult.status === 0 && !rateLimited && !escaped.length;
   const checks = [];
+  const checkReruns = [];
   const skipRust = shouldSkipRustChecks(changed);
   const checkTimeout = checkTimeoutMs(config);
+  const runCheck = async (commandText) => checkResult(commandText, await runAsync(commandText, {
+    cwd: worktree,
+    timeout: checkTimeout,
+    env: { ...process.env, PATH: `${process.execPath.replace(/\/node$/, '')}:${process.env.PATH}` },
+  }), checkTimeout);
   if (ok) for (const commandText of task.checks) {
     if (skipRust && isRustCheck(commandText)) {
       checks.push({ command: commandText, skipped: true, code: null, reason: 'run changed no Rust' });
       continue;
     }
-    const check = await runAsync(commandText, {
-      cwd: worktree,
-      timeout: checkTimeout,
-      env: { ...process.env, PATH: `${process.execPath.replace(/\/node$/, '')}:${process.env.PATH}` },
-    });
-    checks.push(checkResult(commandText, check, checkTimeout));
+    let check = await runCheck(commandText);
+    const reading = checkFailed(check)
+      ? classifyGateFailure({ output: check.output, timedOut: Boolean(check.timedOut), changedFiles: changed })
+      : null;
+    if (earnsGateRerun(reading)) {
+      say(`WORKER: builder ${task.id}: \`${commandText}\` failed on the environment, not the code — ${reading.evidence.join('; ')}. Rerunning it once on the same tree.`);
+      const first = check;
+      check = await runCheck(commandText);
+      checkReruns.push(checkRerunRecord({ first, second: check, reading }));
+      say(`WORKER: builder ${task.id}: \`${commandText}\` ${checkFailed(check) ? 'failed again' : 'passed'} on the rerun.`);
+    }
+    checks.push(check);
     if (checkFailed(checks.at(-1))) { ok = false; break; }
   }
   const blocked = ok && produced.length === 0;
@@ -508,6 +535,7 @@ export const runBuilder = async ({ root, config, task, worktree, branch, baseSha
     ...(checksInvalidated.length ? { checksInvalidated } : {}),
     keptOutsideDeclaredPaths: advisory,
     producedFiles: produced, builderCommitsRemoved: agentCommits, blocked, checks,
+    ...(checkReruns.length ? { checkReruns } : {}),
     ...(lesson ? { lesson } : {}),
   };
   atomicWrite(resolve(runDir, 'verification.json'), `${JSON.stringify(verification, null, 2)}\n`);
