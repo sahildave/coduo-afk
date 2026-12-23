@@ -213,6 +213,24 @@ test("every guardrail passes: ready, one guarded merge, the issue closes, the br
   }
 });
 
+test("a merged epic's saved attempts are deleted here and on origin, and another epic's are kept", async () => {
+  const fx = makeRun();
+  try {
+    const [mine, other] = [EPIC, "999"].map((id) => `refs/afk/attempts/epic-${id}/task-190/attempt-1-dispatch-1-0123abcd`);
+    for (const ref of [mine, other]) {
+      git(fx.root, "update-ref", ref, "HEAD");
+      git(fx.root, "push", "-q", "origin", `${ref}:${ref}`);
+    }
+    const { code, out } = await drive(fx, { gh: fakeGh(script(fx)) });
+    assert.equal(code, 0, out);
+    assert.match(out, /MERGE: deleted the saved attempts of finished tickets: 1 here, 1 on origin\./);
+    assert.equal(git(fx.root, "for-each-ref", "--format=%(refname)", "refs/afk/attempts").trim(), other);
+    assert.equal(git(fx.root, "ls-remote", "origin", "refs/afk/attempts/*").trim().split("\t")[1], other);
+  } finally {
+    cleanup(fx);
+  }
+});
+
 test("the merge verb's row carries the run's builder Opus share and first-attempt pass rate (#292)", async () => {
   const fx = makeRun({
     state: (state) => {

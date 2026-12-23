@@ -59,7 +59,7 @@ afk epic <n>            # or: afk auto --dag=<path>
 ```
 
 The reset returns the task to `pending` and the restart rebuilds it in a clean
-worktree. Nothing in the lane's tree is preserved by this, so look at
+worktree. The lane's work is first saved under `refs/afk/attempts/` (section 2), so look there or at
 `~/.afk-claude/worktrees/<sanitised-project-path>/<id>/<repo>` first if you think there
 is work worth keeping.
 
@@ -96,6 +96,18 @@ runner and start the lane over:
 afk reset <id>
 afk epic <n>
 ```
+
+The runner saves the work of an attempt that failed, was rate limited or hit its deadline before
+it resets the worktree, and `afk reset` does not delete it. With `pr: each` it is on origin too. `afk finish`
+deletes it once the ticket has passed. Find it and look at it:
+
+```bash
+git for-each-ref refs/afk/attempts
+git show --stat <ref>
+```
+
+To finish a ticket from it, stop the runner, run `git reset --hard <ref>` in the lane's worktree, then
+`afk salvage <id> --lesson=...`, which runs the checks. The commit is unverified: never merge it directly.
 
 Beware the second-order damage this failure causes: a lane killed mid-edit can
 leave a half-wired change that the suite catches but a diff read does not. Run

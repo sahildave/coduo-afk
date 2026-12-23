@@ -204,6 +204,7 @@ export const clearTaskRuntime = (state, id) => {
   releaseLane(state.activeWorkers?.[id]?.laneFile);
   delete state.activeWorkers?.[id];
   delete state.tasks[id].laneDefect;
+  delete state.tasks[id].retryFrom;
   delete state.epicClose?.acceptances?.[id];
 };
 

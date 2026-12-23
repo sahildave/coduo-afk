@@ -481,18 +481,18 @@ const firstMachineFinishes301 = (t) => {
   return fx;
 };
 
-const freshMachine = (fx) => {
+const freshMachine = (fx, name = "machine-2") => {
   fx.git("checkout", "-q", "main");
-  writeFileSync(join(fx.repo, "landed-meanwhile.txt"), "main moved on\n");
+  writeFileSync(join(fx.repo, `landed-before-${name}.txt`), "main moved on\n");
   fx.git("add", ".");
   fx.git("commit", "-m", "other work");
   assert.equal(fx.git("push", "-q", "origin", "main").status, 0);
-  const repo = join(fx.dir, "machine-2", "work");
+  const repo = join(fx.dir, name, "work");
   assert.equal(spawnSync("git", ["clone", "-q", join(fx.dir, "remote.git"), repo]).status, 0);
   const git = (...args) => spawnSync("git", args, { cwd: repo, encoding: "utf8" });
   git("config", "user.email", "runner@example.test");
   git("config", "user.name", "Runner Test");
-  return { ...fx, repo, git, worktrees: join(fx.dir, "machine-2", "worktrees"), epics: join(fx.dir, "machine-2", "epics") };
+  return { ...fx, repo, git, worktrees: join(fx.dir, name, "worktrees"), epics: join(fx.dir, name, "epics") };
 };
 
 const wasBuiltHere = (fx, id) => existsSync(join(fx.repo, ".afk", "runs", id));
@@ -550,6 +550,53 @@ test("--take-over builds a ticket whose progress row says passed with no commit 
   assert.doesNotMatch(output, /builder 301/);
   assert.equal(onBranch(fx, "file-302.txt").status, 0, output);
 });
+
+const firstMachineFailsACheckOf = (t, id) => {
+  const fx = fixture(payloadFor(UNGATED_BODY, [CHILD(301, "First"), CHILD(302, "Second")]));
+  t.after(() => rmSync(fx.dir, { recursive: true, force: true }));
+  const mended = join(fx.dir, "mended");
+  const config = readConfig(fx.repo);
+  writeConfig(fx.repo, {
+    ...config, pr: "each", supervisor: false, defaultChecks: [`test ! -f file-${id}.txt || test -f ${mended}`],
+    agent: { ...config.agent, maxBuilderRetries: 0 },
+  });
+  fx.git("add", ".");
+  fx.git("commit", "-m", "a check that is red on this machine");
+  const first = epic(fx);
+  assert.equal(stateOf(fx).tasks[id].lifecycle, "failed", `${first.stdout}\n${first.stderr}`);
+  const [saved] = fx.git("for-each-ref", "--format=%(refname)", "refs/afk/attempts").stdout.split("\n");
+  assert.match(saved, new RegExp(`/epic-${EPIC_NUMBER}/task-${id}/`));
+  return { fx, saved, mend: () => writeFileSync(mended, "") };
+};
+
+for (const [what, id, branchReachedOrigin] of [["a later ticket", "302", true], ["the first ticket, before the epic branch was ever pushed", "301", false]])
+  test(`--take-over in a fresh clone starts ${what} from its saved attempt, and integrates it only once its checks pass`, { timeout: 300_000 }, (t) => {
+    const { fx: first, saved, mend } = firstMachineFailsACheckOf(t, id);
+    if (!branchReachedOrigin) assert.equal(first.git("push", "-q", "origin", "--delete", BRANCH).status, 0);
+
+    const fx = freshMachine(first);
+    const red = epic(fx, ["--take-over"]);
+    const said = `${red.stdout}\n${red.stderr}`;
+    assert.match(said, new RegExp(`#${id} starts from the unverified work of attempt 1, and must pass its checks: ${saved}`));
+    assert.match(said, new RegExp(`builder ${id} attempt 1 started .*from attempt 1's saved work`));
+    assert.match(readFileSync(join(fx.repo, ".afk", "runs", id, "builder-1", "prompt.md"), "utf8"), /already holds the finished work of attempt 1.*output was lost with the machine that ran it/);
+    assert.equal(stateOf(fx).tasks[id].lifecycle, "failed", said);
+    assert.notEqual(onBranch(fx, `file-${id}.txt`).status, 0, "work whose checks failed was integrated");
+
+    mend();
+    const second = freshMachine(first, "machine-3");
+    const green = epic(second, ["--take-over"]);
+    assert.equal(green.status, 0, `${green.stdout}\n${green.stderr}`);
+    assert.deepEqual(["301", "302"].map((task) => stateOf(second).tasks[task].lifecycle), ["passed", "passed"]);
+    assert.equal(onBranch(second, `file-${id}.txt`).status, 0);
+
+    const originRefs = () => second.git("ls-remote", "origin", "refs/afk/attempts/*").stdout;
+    assert.match(originRefs(), new RegExp(saved));
+    const finished = spawnSync(process.execPath, [fileURLToPath(new URL("./finish.mjs", import.meta.url))], { cwd: second.repo, encoding: "utf8", env: { ...process.env, PATH: `${fx.bin}:${process.env.PATH}`, AFK_WORKTREE_ROOT: second.worktrees, AFK_EPIC_ROOT: second.epics } });
+    assert.equal(finished.status, 0, `${finished.stdout}\n${finished.stderr}`);
+    assert.match(finished.stdout, /FINISH: deleted the saved attempts of finished tickets: \d+ here, \d+ on origin\./);
+    assert.equal(originRefs(), "");
+  });
 
 test("default config (pr: once) pushes exactly once, at close", { timeout: 300_000 }, (t) => {
   const fx = fixture(payloadFor(UNGATED_BODY, [CHILD(301, "Provision"), CHILD(302, "Widget")]));

@@ -259,7 +259,8 @@ command. It **merges nothing**: the PR is the last human checkpoint of a run nob
 reason the closeout review is advisory and a `gate: after` needs an explicit `--accept`. It refuses
 while `afk auto` holds the lock, while any lane is still moving, or while a gate is unaccepted, and
 it deletes lane branches with `git branch -d` — an unmerged lane is named in the output, not
-destroyed.
+destroyed. It also deletes the saved attempts (`refs/afk/attempts/`) of the tickets that passed, here and
+on origin.
 
 Run from an `afk epic --worktree` checkout with every task passed, it also removes that checkout
 and the `~/code/worktrees/<clone>/epic/<id>/` folder around it (`~/.afk-claude/epics/<slug>-<id>/` for

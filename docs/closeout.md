@@ -250,7 +250,8 @@ things are deliberately left undone:
   `references/evidence.md`. The runner publishes nothing itself.
 
 - **`afk finish`.** The end-of-run checklist: it reads the closeout review off
-  disk (it never spawns one, so it is free and offline), warns about lanes that
+  disk (it never spawns one, so it is free), deletes the saved attempts of the tickets that
+  passed, here and on origin, warns about lanes that
   did not pass, names untracked files sitting in retained lane worktrees, and
   prints the merge command.
 - **The merge.** `afk finish` prints it; you run it. The merge is the last human

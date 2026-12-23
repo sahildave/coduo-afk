@@ -848,6 +848,8 @@ export const isStatusFlushPath = (f) =>
   f.startsWith("runs/") ||
   f.startsWith(".afk/");
 
+export const isStatusFlushCommit = (files, inert = isStatusFlushPath) => files.length > 0 && files.every(inert);
+
 export const onlyStatusFlushSince = (root, recorded, head, inert = isStatusFlushPath, exec = run) => {
   if (!recorded || !head) return false;
   if (recorded === head) return true;
@@ -858,7 +860,7 @@ export const onlyStatusFlushSince = (root, recorded, head, inert = isStatusFlush
   if (listed.status !== 0) return false;
   const commits = listed.stdout.split("@commit").slice(1)
     .map((chunk) => chunk.split("\n").map((line) => line.trim()).filter(Boolean));
-  return commits.length > 0 && commits.every((files) => files.length > 0 && files.every(inert));
+  return commits.length > 0 && commits.every((files) => isStatusFlushCommit(files, inert));
 };
 
 export const reviewIsCurrentAt = (root, verifier, head, exec = run) => Boolean(verifier && !verifier.skipped
