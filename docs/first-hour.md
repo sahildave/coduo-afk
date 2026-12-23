@@ -214,7 +214,9 @@ parser the epic's `afk:` block uses, so the runner stays dependency-free.
   cheap checks first, because only the first unmet one is reported. Each check
   takes four keys; any other is a validation error:
   - `statuses` (required): commit status names that must be green on the PR's
-    exact head commit.
+    head commit, or on an earlier commit of the PR when every commit since
+    changes only the runner's status files (`docs/progress/`, `.afk-runs/`,
+    `.afk/`).
   - `describes`: text each green status's description must contain, so a partial
     run does not count as a full one.
   - `paths`: the check applies only to a PR that changes one of these. A path

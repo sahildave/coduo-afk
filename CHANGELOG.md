@@ -2,6 +2,9 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **A runner status commit no longer voids a green `mergeChecks` status (2026-12-23).**
+  Accepting a gate commits the progress table, and `merge-checks` then asked for a new paid run on the new head. A green status on an earlier commit of the PR now counts when every commit after it changes only the runner's status files, by the rule the closeout review and gate already use. The pass line names both commits. If that earlier run is still going, the check waits for it. Any other file, a merge, a commit whose files cannot all be read, or a red status still needs a new run, and a red status on the head is never overridden. A closeout sweep that deletes `.agents/evidence/` files still needs one, because that rule does not cover them. `ci-green` is unchanged and still reads the head commit only. `afk merge`, `afk land` and the coduo-gate hook share the check. No config change.
+
 - **`afk epic <n> --take-over` continues an epic whose machine is gone (2026-12-22).**
   In a clone with no saved run state, it fetches the epic's branch from origin, keeps each ticket that the progress table shows as finished and the runner's own commits confirm, and builds the rest. It prints both lists. Without the flag `afk epic` still refuses, because it cannot tell whether another machine is running the epic; the refusal now names the flag. A `gate: after` task must be accepted again. Gate delegations, the `--waive-user-facing` reason, `--instructions` and each ticket's checks, logs and cost are not on the branch and are lost. `afk start` takes the flag too. No config change.
 

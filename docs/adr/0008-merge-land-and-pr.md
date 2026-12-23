@@ -584,6 +584,14 @@ Fail direction: closed. An answer that cannot be read refuses, because a wrong m
 
 A check that only needs time (pending, or missing with no `run` command) is a WAIT, like pending CI, so `afk merge --wait` polls it. Anything a person must act on, including a missing status that has a `run` command once CI has finished, is a FAIL. Neither verb starts the run.
 
+### `scripts/merge-checks.mjs`: `const runBeforeStatusCommits = ({ head, prCommits, problemsAt, commitAt }) => {`
+
+Accepting a gate adds a commit that changes only the progress table, and a paid run on the commit before it still describes the same code. When every status a check needs that is not green is missing from the head, this walks back one commit at a time and stops at the first commit that is not a runner status commit. The rule for one commit is `isStatusFlushCommit` in scripts/lib.mjs, the same one the closeout review and gate reuse apply.
+
+It asks GitHub, not git, because the coduo-gate hook and `afk land` may run with no clone that has the PR's commits. It reads each commit rather than one comparison, so a change that a later commit undoes, and a merge, are both seen. `prCommits` keeps it inside the PR.
+
+Fail direction: toward a new run. A merge, a commit with no files or with 300 (GitHub's first page), and an unreadable answer all end the walk with nothing counted. The nearest commit with any red, pending or partial status ends it too, so an older green never hides a newer red. A pending one is a WAIT: that run will count, so naming the command would pay for a second.
+
 ### `scripts/merge-checks.mjs`: `export const mergeChecksGuard = ({ review, ci, ...pr }) => {`
 
 `ci` is the verb's own `ci-green` result. While it is a WAIT, a missing or failed status is a WAIT too, so `afk merge --wait` polls until CI ends. Kosho's smoke posts its statuses only when each half ends, about 21 minutes after the start, and never posts pending, so its check run is the only sign that it is going. Before this, `afk merge --wait` started after a smoke dispatch refused at once. An out of date branch, a partial run and an unreadable answer stay a FAIL, because waiting cannot fix them. The coduo-gate hook calls `evaluateMergeChecks` without `ciRunning`, so its answers do not depend on CI.

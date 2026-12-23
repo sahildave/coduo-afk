@@ -1,9 +1,10 @@
 import { parseYamlSubset } from "./epic-spec.mjs";
-import { run, shellQuote, validateMergeChecksConfig } from "./lib.mjs";
+import { isStatusFlushCommit, run, shellQuote, validateMergeChecksConfig } from "./lib.mjs";
 
 const CONFIG_PATH = ".afk-setup/config.yaml";
 const HAS_MERGE_CHECKS = /^(["']?)mergeChecks\1[ \t]*:/m;
 const COMPARE_FILES_LIMIT = 300;
+const COMMIT_FILES_LIMIT = 300;
 const GH_OUTPUT_LIMIT_BYTES = 256 * 1024 * 1024;
 const FAILED_STATES = new Set(["failure", "error"]);
 
@@ -68,6 +69,26 @@ const unmet = ({ problems, number, run: command, base, branch, found, ciRunning 
   return wait(`${found} Wait until \`gh pr checks ${number}\` shows it green, then merge.${start}`);
 };
 
+const short = (sha) => sha.slice(0, 12);
+
+const sinceThen = (head) => `, and only the runner's status files changed from there to the head ${short(head)}`;
+
+const runBeforeStatusCommits = ({ head, prCommits, problemsAt, commitAt }) => {
+  let sha = head;
+  try {
+    for (let left = prCommits - 1; left > 0; left -= 1) {
+      const { files, parents } = commitAt(sha);
+      if (parents.length !== 1 || files.length >= COMMIT_FILES_LIMIT || !isStatusFlushCommit(namesOf(files))) return null;
+      sha = parents[0].sha;
+      const problems = problemsAt(sha);
+      if (problems.length === 0 || problems.some(({ state }) => state !== "missing")) return { sha, problems };
+    }
+  } catch (error) {
+    return { unread: error.message };
+  }
+  return null;
+};
+
 const readMergeChecks = ({ repo, number, head, gh, ciRunning }) => {
   const { text, json, pages } = ghReader(gh);
   const api = `repos/${repo}`;
@@ -101,14 +122,38 @@ const readMergeChecks = ({ repo, number, head, gh, ciRunning }) => {
     }
   }
 
-  const statuses = pages(`${api}/commits/${head}/status`, `the commit statuses of ${head.slice(0, 12)}`).flatMap((page) => page.statuses);
+  const statusesByCommit = new Map();
+  const statusesAt = (sha) => {
+    if (!statusesByCommit.has(sha)) {
+      statusesByCommit.set(sha, pages(`${api}/commits/${sha}/status`, `the commit statuses of ${short(sha)}`).flatMap((page) => page.statuses));
+    }
+    return statusesByCommit.get(sha);
+  };
+  const commitAt = (sha) => json([`${api}/commits/${sha}`], `the files commit ${short(sha)} changed`);
+  const greenAt = new Map();
+  const countGreen = (check, sha) => greenAt.set(sha, [...(greenAt.get(sha) ?? []), ...check.statuses]);
   for (const check of needed) {
-    const problems = check.statuses.map((name) => problemWith(name, check.describes, statuses)).filter(Boolean);
-    if (problems.length === 0) continue;
-    const found = `its head commit ${head.slice(0, 12)} needs ${check.statuses.join(", ")} green, and a run on an earlier commit does not count. ${problems.map(({ text: said }) => said).join("; ")}.`;
+    const names = check.statuses.join(", ");
+    const problemsAt = (sha) => check.statuses.map((name) => problemWith(name, check.describes, statusesAt(sha))).filter(Boolean);
+    const problems = problemsAt(head);
+    if (problems.length === 0) {
+      countGreen(check, head);
+      continue;
+    }
+    const onlyMissing = problems.every(({ state }) => state === "missing");
+    const earlier = onlyMissing ? runBeforeStatusCommits({ head, prCommits: pull.commits, problemsAt, commitAt }) : null;
+    if (earlier?.problems?.length === 0) {
+      countGreen(check, earlier.sha);
+      continue;
+    }
+    if (earlier?.problems?.some(({ state }) => state === "pending")) {
+      return wait(`${earlier.problems.map(({ text: said }) => said).join("; ")} at ${short(earlier.sha)}${sinceThen(head)}, so that run counts. Wait for it, then merge.`);
+    }
+    const unread = earlier?.unread ? ` It ${earlier.unread}, so no earlier run was counted.` : "";
+    const found = `its head commit ${short(head)} needs ${names} green, and a run on an earlier commit counts only if nothing but the runner's status files changed since. ${problems.map(({ text: said }) => said).join("; ")}.${unread}`;
     return unmet({ problems, number, run: runFor(check), base, branch, found, ciRunning });
   }
-  return pass(`${needed.flatMap((check) => check.statuses).join(", ")} green at ${head.slice(0, 12)}`);
+  return pass([...greenAt].map(([sha, names]) => `${names.join(", ")} green at ${short(sha)}${sha === head ? "" : sinceThen(head)}`).join("; "));
 };
 
 export const evaluateMergeChecks = ({ repo, number, head, gh = run, ciRunning = false }) => {
