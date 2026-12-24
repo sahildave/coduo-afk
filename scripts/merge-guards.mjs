@@ -9,6 +9,7 @@ import { fixerReportPath, needsHuman, readCloseoutGate } from "./fixer.mjs";
 import { globToRegExp, isStatusFlushPath, normalizeId, onlyStatusFlushSince, reviewIsCurrentAt, run, shellQuote } from "./lib.mjs";
 import { checkStates, ciBeforeStatusCommits, noCheckRan } from "./merge-checks.mjs";
 import { findEpicPr } from "./pr.mjs";
+import { readChecksAt, readIssueBody, readRepoName } from "./gh-rest.mjs";
 import { readVerifierReport } from "./verifier.mjs";
 import { describeWaiver, findingId, ownerCleared, readFates } from "./fate.mjs";
 
@@ -261,10 +262,7 @@ const withInputs = (ctx) => {
     }),
     repo: () => once("repo", () => {
       if (ctx.repo) return ctx.repo;
-      const result = gh("gh repo view --json nameWithOwner -q .nameWithOwner", { cwd: root });
-      const name = result.status === 0 ? String(result.stdout).trim() : "";
-      if (!name) throw new Error(`gh could not name the repository: ${String(result.stderr ?? "").trim()}`);
-      return name;
+      return readRepoName({ exec: gh, cwd: root });
     }),
   };
   return c;
@@ -421,16 +419,11 @@ const ciGreen = (c) => {
   const branch = c.state?.branch ?? String(c.gitOk("git rev-parse --abbrev-ref HEAD")).trim();
   const pr = findEpicPr({ repo, branch, exec: c.gh, cwd: c.root });
   if (!pr) return fail(name, `no pull request for ${branch}`);
-  const result = c.gh(`gh pr checks ${shellQuote(String(pr.number))} --repo ${shellQuote(repo)} --json name,state`, { cwd: c.root });
   let checks;
   try {
-    checks = JSON.parse(String(result.stdout ?? "").trim() || "null");
-  } catch {
-    checks = null;
-  }
-  if (!Array.isArray(checks)) {
-    if (/no checks reported/i.test(`${result.stderr ?? ""}${result.stdout ?? ""}`)) checks = [];
-    else return fail(name, `gh could not list the checks on PR #${pr.number}: ${String(result.stderr ?? "").trim() || "no output"}`);
+    checks = readChecksAt({ repo, sha: pr.headRefOid, exec: c.gh, cwd: c.root });
+  } catch (error) {
+    return fail(name, `could not list the checks on PR #${pr.number}: ${error.message.split("\n")[0]}`);
   }
   const ciNone = c.config?.merge?.ci === "none";
   const earlier = ciNone || !noCheckRan(checkStates(checks)) ? null : ciBeforeStatusCommits({ repo, number: pr.number, headChecks: checks, gh: c.gh });
@@ -549,9 +542,12 @@ const walkthrough = (c) => {
   } catch (error) {
     return fail(name, error.message);
   }
-  const issue = c.gh(`gh issue view ${shellQuote(String(c.taskId))} --repo ${shellQuote(c.repo())} --json body`, { cwd: c.root });
-  if (issue.status !== 0) return fail(name, `gh could not read #${c.taskId}: ${String(issue.stderr ?? "").trim()}`);
-  const body = JSON.parse(String(issue.stdout || "{}")).body ?? "";
+  let body;
+  try {
+    body = readIssueBody({ repo: c.repo(), number: c.taskId, exec: c.gh, cwd: c.root });
+  } catch (error) {
+    return fail(name, error.message);
+  }
   const checklist = String(body).split("\n")
     .map((line) => /^\s*- \[ \]\s?(.*)$/.exec(line)?.[1]).filter((item) => item !== undefined).map((item) => item.trim());
   if (!checklist.length) return fail(name, `#${c.taskId} has no \`- [ ]\` checklist line to walk through`);

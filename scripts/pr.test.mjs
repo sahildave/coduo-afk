@@ -217,7 +217,7 @@ test("never hands a PR body back — the flow is one-directional", () => {
   findEpicPr({ repo: "owner/afk", branch: "feat/255-keymap", exec });
   assert.equal(exec.calls.length, 1);
   const withBody = fakeExec([[LIST_PRS, ok(JSON.stringify([{ ...restPull({ number: 42 }), body: "typed by a human" }]))]]);
-  assert.deepEqual(findEpicPr({ repo: "owner/afk", branch: "feat/255-keymap", exec: withBody }), { number: 42, state: "OPEN", isDraft: true });
+  assert.deepEqual(findEpicPr({ repo: "owner/afk", branch: "feat/255-keymap", exec: withBody }), { number: 42, state: "OPEN", isDraft: true, headRefOid: "" });
 });
 
 test("a freshly branched epic with no commits is a note, not a warning", () => {
