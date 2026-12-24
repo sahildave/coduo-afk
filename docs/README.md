@@ -111,7 +111,7 @@ that launches and watches a lane is in
 
 **[`headless-core.md`](headless-core.md)**, **[`validate-lints.md`](validate-lints.md)**
 and **[`wave-mode.md`](wave-mode.md)** — the feature-map contract, the ticket lints
-`afk validate` runs, and runs from a hand-written DAG instead of an epic.
+`afk validate` runs, and runs from a folder of markdown task files instead of an epic.
 
 **[`permissions.md`](permissions.md)** — what actually caps each of the five
 roles, and why the three mechanisms that look like one are not: tool deny
