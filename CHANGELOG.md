@@ -2,6 +2,9 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **The closeout verifier's report is its final message, not a file (2026-12-24).**
+  The built-in prompt asked for the report in a scratch file as well, and the shell check refused that write on most runs. It now asks for the fenced `json` block only, and `problems` no longer says "nothing usable at …" when there is no file. A report file is still read if one is present, and one that cannot be used is still a problem. The prompt also tells the verifier to run one plain command per call. If your project overrides `prompts/verifier.md`, remove its report-file step; `@@AFK_REPORT_PATH@@` still works. No config change.
+
 - **Rules for lanes live in the role prompts, not in each project (2026-12-24).**
   `afk stack` no longer writes the reflector note into a project's config: the prompt and the sandbox already hold it. The builder prompt now says what the runner really does with `package.json`, and lets a task change `Package.swift` or `project.yml` for its own target. The integrator reads the merged form of files both sides changed, and the verifier runs long commands in the foreground. `docs/README.md` names the one home for each kind of rule.
 

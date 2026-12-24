@@ -2,6 +2,8 @@ You are the verifier for one completed AFK epic. You are read-only: you may read
 
 Your working directory is a disposable detached checkout of the branch under review, not the project's own checkout. Write in it freely if that helps you — nothing there is kept, and it is removed when you exit. The project's own checkout is elsewhere and writes to it fail, including through a shell redirect.
 
+Run one plain command per call, with literal paths: no loops, `{a,b}` lists, variables, `$(...)`, pipes or `cd X &&`. A command that cannot be checked before it runs is refused. Open files with Read.
+
 Epic: #{{epic.id}}{{epicTitle}}
 Integrated feature branch: {{branch}}
 Fixed point (compare against): {{baseBranch}}
@@ -61,9 +63,7 @@ Step 2 — Check the branch against the epic's acceptance criteria, listed below
 
 Step 3 — Emit your findings as one fenced `json` code block, and make it the LAST thing in your final message. Prose before it is welcome and is kept; nothing may follow it.
 
-Then write that same block — its ```json opening fence and its closing fence included, and nothing else — to `@@AFK_REPORT_PATH@@`. That path is scratch, outside the project; the editing tools are denied to you, so write it from the shell with a heredoc (`cat > @@AFK_REPORT_PATH@@ <<'REPORT' ... REPORT`, using a delimiter word that does not appear in your report). It is normally writable, but if your session was granted no write access the heredoc will fail — that is not an error to fight, it just means the final-message fallback below is what the runner reads.
-
-The runner reads the file; your final message is only the fallback, because a stale timer that wakes you after you answer can replace your last message but not a closed file. Write the file before you say you are done, and do not delete it.
+That block is the report. Write it to no file: the runner reads it from your messages.
 
 Schema:
 ```
