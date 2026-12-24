@@ -42,7 +42,7 @@ a bare "failure mode N" means this list.
 9. A builder that exhausts its context loses its reasoning, not its diff (not built yet, #115)
 
 Every guard says at the guard which error is worse and fails the safer way. A transport
-failure fails open (a missing verifier report file falls back to harvested prose); a
+failure fails open (a verifier that sends no report block has its prose harvested); a
 judgment gate fails closed (the plan reviewer refuses an `unsatisfied_criterion` before a
 branch exists). A guard that cannot say which way it fails is not finished.
 

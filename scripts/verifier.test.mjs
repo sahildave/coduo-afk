@@ -1409,7 +1409,7 @@ test("the criteria heading and the decision both count the unverified ticks", ()
 
 const scratchPath = (root) => join(root, "scratch-report.md");
 
-test("an absent report file falls back to harvested text", async () => {
+test("a report that arrives only in the messages is the normal path, not a problem", async () => {
   const root = workspace();
   const scratch = scratchPath(root);
   const report = await runVerifier({
@@ -1422,10 +1422,28 @@ test("an absent report file falls back to harvested text", async () => {
   assert.ok(!existsSync(scratch), "the fake agent wrote no file");
   assert.equal(report.status, "ok", JSON.stringify(report.problems));
   assert.equal(report.counts.criteria.met, 2);
-  assert.ok(
-    report.problems.some((problem) => /harvested/.test(problem) && problem.includes(scratch)),
-    `the fallback is named: ${JSON.stringify(report.problems)}`,
-  );
+  assert.equal(report.reportChannel, "transcript");
+  assert.deepEqual(report.problems, []);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test("a later message with an unrelated JSON block does not displace the report", async () => {
+  const root = workspace();
+  let spawns = 0;
+  const report = await runVerifier({
+    root,
+    config: {},
+    dag: DAG,
+    scratchReportPath: scratchPath(root),
+    runAgent: fakeAgent(() => {
+      spawns += 1;
+      return [agentText(), "Cleaned up:\n```json\n{}\n```\n"].map(streamWith).join("\n");
+    }),
+  });
+  assert.deepEqual(report.findings.map((finding) => finding.title), GOOD_BLOCK.findings.map((finding) => finding.title));
+  assert.equal(report.summary, GOOD_BLOCK.summary);
+  assert.deepEqual(report.problems, []);
+  assert.equal(spawns, 1, "a report already in hand is not nudged");
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -1507,7 +1525,7 @@ test("invalid or empty report files fall back to the fenced transcript", async (
     assert.equal(report.status, "ok", `${label}: ${JSON.stringify(report.problems)}`);
     assert.equal(report.reportChannel, "transcript", label);
     assert.equal(report.summary, `${label} file fallback`, label);
-    assert.ok(report.problems.some((problem) => /harvested/.test(problem)), label);
+    assert.ok(report.problems.some((problem) => /harvested/.test(problem) && problem.includes(scratch)), label);
     rmSync(root, { recursive: true, force: true });
   }
 });
@@ -1515,7 +1533,7 @@ test("invalid or empty report files fall back to the fenced transcript", async (
 test("the report names the channel it came from", async () => {
   const root = workspace();
   const scratch = scratchPath(root);
-  const fallback = await runVerifier({
+  const fromMessages = await runVerifier({
     root,
     config: {},
     dag: DAG,
@@ -1532,11 +1550,9 @@ test("the report names the channel it came from", async () => {
       return streamWith("nothing useful here");
     }),
   });
-  assert.equal(fallback.reportChannel, "transcript");
+  assert.equal(fromMessages.reportChannel, "transcript");
   assert.equal(fromFile.reportChannel, "file");
-  const named = (report) => report.problems.filter((problem) => problem.includes(scratch));
-  assert.equal(named(fallback).length, 1, JSON.stringify(fallback.problems));
-  assert.equal(named(fromFile).length, 0, JSON.stringify(fromFile.problems));
+  assert.deepEqual(fromMessages.problems, [], "a healthy review has nothing to warn about");
   assert.deepEqual(fromFile.problems, [], "a healthy review has nothing to warn about");
   rmSync(root, { recursive: true, force: true });
 });
@@ -1610,29 +1626,45 @@ test("the transport adds no status value", () => {
   for (const value of assigned) assert.ok(allowed.has(value), `unexpected status ${value}`);
 });
 
-test("the prompt names the scratch path the runner will read back", async () => {
-  const root = workspace();
-  const scratch = scratchPath(root);
+const promptHandedTo = async (root, scratch, extra = {}) => {
   let handed = null;
   await runVerifier({
     root,
     config: {},
     dag: DAG,
     scratchReportPath: scratch,
+    ...extra,
     runAgent: async (args) => {
       handed = args;
       return fakeAgent(() => streamWith(agentText()))(args);
     },
   });
-  assert.ok(handed?.promptPath, "the agent is launched with a prompt file");
-  const prompt = readFileSync(handed.promptPath, "utf8");
   assert.equal(
-    handed.promptPath,
+    handed?.promptPath,
     resolve(root, ".afk", "verifier", "255", "prompt.md"),
-    "and it is the prompt this run wrote",
+    "the agent is launched with the prompt this run wrote",
   );
-  assert.ok(prompt.includes(scratch), "the agent is told where to write its report");
+  const prompt = readFileSync(handed.promptPath, "utf8");
   assert.ok(!/@@[A-Z_]+@@/.test(prompt), "no substitution mark survives into the prompt");
+  return prompt;
+};
+
+test("the prompt asks for the report in the final message and for no file", async () => {
+  const root = workspace();
+  const scratch = scratchPath(root);
+  const prompt = await promptHandedTo(root, scratch);
+  assert.match(prompt, /LAST thing in your final message/);
+  assert.ok(!prompt.includes(scratch), "no report path is named");
+  assert.doesNotMatch(prompt, /heredoc|<<'/);
+  assert.match(prompt, /Run one plain command per call, with literal paths/);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test("the report path mark is still filled, for a project prompt that asks for the file", async () => {
+  const root = workspace();
+  const scratch = scratchPath(root);
+  const prompt = await promptHandedTo(root, scratch, { epicBody: "Write it to @@AFK_REPORT_PATH@@ too." });
+  assert.ok(prompt.includes(`Write it to ${scratch} too.`));
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -1841,7 +1873,9 @@ test("a transcript ending in a wait gets exactly one nudge, resuming its session
   assert.equal(calls.length, 2, "one nudge");
   assert.equal(calls[0].resume, undefined);
   assert.equal(calls[1].resume, "sess-878", "the nudge resumes the session that was waiting");
-  assert.match(readFileSync(calls[1].promptPath, "utf8"), /foreground of THIS turn/);
+  const prompt = readFileSync(calls[1].promptPath, "utf8");
+  assert.match(prompt, /foreground of THIS turn/);
+  assert.ok(!prompt.includes(scratchPath(root)), "the nudge asks for no file");
   assert.equal(report.status, "ok", JSON.stringify(report.problems));
   assert.equal(report.counts.criteria.met, 2);
   assert.deepEqual(report.nudge, { sent: true, status: 0 });
@@ -1884,6 +1918,7 @@ test("a session that finishes with prose and no report is nudged once for the bl
   const prompt = readFileSync(calls[1].promptPath, "utf8");
   assert.match(prompt, /no report/i, "the nudge names the cause");
   assert.doesNotMatch(prompt, /waiting on a background command/, "the waiting wording is not used for a finished session");
+  assert.ok(!prompt.includes(scratchPath(root)), "the nudge asks for no file");
   assert.equal(report.status, "ok", JSON.stringify(report.problems));
   assert.equal(report.counts.criteria.met, 2, "the nudge's block is the report");
   assert.deepEqual(report.nudge, { sent: true, status: 0 });
@@ -1917,6 +1952,8 @@ test("a session with no report and no session to resume records no nudge: it nev
     scratchReportPath: scratchPath(root),
     runAgent: fakeAgent(() => streamWith(PROSE_ONLY)),
   });
+  assert.equal(report.status, "unparseable");
+  assert.ok(report.problems.some((problem) => /no fenced `json` report block/.test(problem)), JSON.stringify(report.problems));
   assert.equal(report.problems.some((problem) => /could not be nudged/.test(problem)), false, JSON.stringify(report.problems));
   assert.equal(report.nudge ?? null, null);
   rmSync(root, { recursive: true, force: true });

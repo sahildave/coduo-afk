@@ -307,10 +307,10 @@ is capped by its cwd and by nothing else. `scripts/selftest.mjs` asserts the
 mode for all seven roles, so this table cannot drift from the code again.
 
 The `verifier` row is the mode `codexSandbox` returns, and `spawnVerifier`
-widens it in one place for one reason: `prompts/verifier.md` tells the agent to
-write its report to a scratch path with a heredoc, and a `read-only` session can
-write nothing, so every `afk-codex` closeout lost the file channel and fell back
-to harvesting the final prose. The spawn therefore passes the scratch directory
+widens it in one place. The report is the fenced block in the final message and
+needs no write (#90), but the runner still reads a report file if one is present,
+and a project's own verifier prompt may ask for one; a `read-only` session can
+write nothing. The spawn therefore passes the scratch directory
 as `--add-dir` and asks for `workspace-write` — but ONLY when the role got its
 disposable checkout, which is thrown away when the review ends. Without that
 checkout the cwd is the project being gated and the session stays `read-only`.

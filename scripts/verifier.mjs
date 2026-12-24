@@ -143,12 +143,12 @@ export const gateChecklist = (dag = {}) =>
 
 const FENCE_RE = /```[^\n]*\n([\s\S]*?)\n?```/g;
 
-export const lastJsonBlock = (text) => {
+export const lastJsonBlock = (text, accepts = () => true) => {
   const blocks = [...String(text ?? "").matchAll(FENCE_RE)].map((m) => m[1]);
   for (let i = blocks.length - 1; i >= 0; i -= 1) {
     try {
       const value = JSON.parse(blocks[i]);
-      if (value && typeof value === "object" && !Array.isArray(value)) return value;
+      if (value && typeof value === "object" && !Array.isArray(value) && accepts(value)) return value;
     } catch {
     }
   }
@@ -168,6 +168,8 @@ const reportShaped = (block) =>
     || Array.isArray(block.findings)
     || Array.isArray(block.criteria)
   );
+
+const lastReportBlock = (text) => lastJsonBlock(text, reportShaped) ?? lastJsonBlock(text);
 
 const wholeJsonObject = (text) => {
   try {
@@ -526,7 +528,7 @@ export const verifierReportCounts = (report) => {
 export const parseVerifierOutput = ({
   head = null,
   text = "",
-  file = "",
+  file = null,
   raw = "",
   criteria = [],
   agentStatus = 0,
@@ -549,9 +551,9 @@ export const parseVerifierOutput = ({
   }
 
   const fileBlock = lastJsonBlock(file) ?? wholeJsonObject(file);
-  const block = fileBlock ?? lastJsonBlock(text);
+  const block = fileBlock ?? lastReportBlock(text);
   const reportChannel = meta.reportPath ? (fileBlock ? "file" : "transcript") : null;
-  if (meta.reportPath && !fileBlock) {
+  if (meta.reportPath && file !== null && !fileBlock) {
     problems.push(
       `nothing usable at ${meta.reportPath} — the report was harvested from the agent's transcript instead`,
     );
@@ -1102,19 +1104,17 @@ export const VERIFIER_NUDGE_TIMEOUT_MS = 10 * 60 * 1000;
 
 export { sessionIdOf };
 
-export const verifierNudge = (reportPath, { waiting = true } = {}) =>
+export const verifierNudge = ({ waiting = true } = {}) =>
   waiting ? [
     "Your last message said you were waiting on a background command. Nothing will wake this session when it finishes: once this turn ends, what you have said is harvested as your review.",
     "",
     "Finish in the foreground of THIS turn. Run whatever you were waiting on again, in the foreground, and wait for it here. Start nothing in the background.",
     "",
-    `Then write the report now: the fenced \`json\` block to ${reportPath}, and the same block as the last thing in your final message. If a check still cannot finish, say so in \`skipped\` and write the report anyway.`,
+    "Then give the report now: the fenced `json` block, in the schema you were given, as the LAST thing in your final message. If a check still cannot finish, say so in `skipped` and give the report anyway.",
   ].join("\n") : [
-    `Your session ended with no report: nothing readable was written to ${reportPath}, and your final message carried no fenced \`json\` block. Once this turn ends, your prose is harvested as the review, and every criterion it does not state in the schema reads \`unknown\`.`,
+    `Your session ended with no report: your messages carried no fenced \`json\` block. Once this turn ends, your prose is harvested as the review, and every criterion it does not state in the schema reads \`unknown\`.`,
     "",
-    "Do not redo the review. Turn the verdicts you already reached into the fenced `json` block, in the schema you were given, and make it the LAST thing in your final message. That message is the channel the runner always reads.",
-    "",
-    `You may also write the same block to ${reportPath}, but if the shell refuses that write, do not retry it or work around it: the block in your final message is enough.`,
+    "Do not redo the review. Turn the verdicts you already reached into the fenced `json` block, in the schema you were given, and make it the LAST thing in your final message. That block is the report: write no file.",
   ].join("\n");
 
 const OWNER_ONLY_DIR_MODE = 0o700;
@@ -1211,7 +1211,7 @@ export const runVerifier = async ({
     try {
       scratch = readFileSync(reportPath, "utf8");
     } catch {}
-    return [lastJsonBlock(scratch) ?? wholeJsonObject(scratch), lastJsonBlock(reportText(raw))].some(counts);
+    return [lastJsonBlock(scratch) ?? wholeJsonObject(scratch), lastReportBlock(reportText(raw))].some(counts);
   };
   let cwdHeld = true;
   const waiting = endsWaiting(raw);
@@ -1223,7 +1223,7 @@ export const runVerifier = async ({
     } else {
       const nudgePromptPath = resolve(dir, "nudge.md");
       const nudgeStreamPath = resolve(dir, "stream-nudge.jsonl");
-      atomicWrite(nudgePromptPath, `${verifierNudge(reportPath, { waiting })}\n`);
+      atomicWrite(nudgePromptPath, `${verifierNudge({ waiting })}\n`);
       rmSync(nudgeStreamPath, { force: true });
       const second = await spawnAndRead({
         ...spawnArgs,
@@ -1254,11 +1254,11 @@ export const runVerifier = async ({
   const durationMs = Date.now() - startedAt;
   const text = reportText(raw) || raw;
   atomicWrite(resolve(dir, "review.md"), `${text}\n`);
-  let fileText = "";
+  let fileText = null;
   try {
     fileText = readFileSync(reportPath, "utf8");
-  } catch {
-    fileText = "";
+  } catch (error) {
+    if (error.code !== "ENOENT") fileText = "";
   }
   if (fileText) atomicWrite(resolve(dir, "report-block.md"), fileText);
   rmSync(reportPath, { force: true });
