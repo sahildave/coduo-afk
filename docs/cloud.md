@@ -81,7 +81,9 @@ covers the steps below. It starts nothing. Add `--at=<UTC time>` to start the ru
    `run_in_background: true` and `timeout: 3600000` (the default timeout would stop it after 10 minutes).
    - When it fires, Claude reads `afk status` and the last 40 lines of `.afk/agent-auto.log`, posts at most
      five lines (time and tally, builders in flight, what changed), and arms it again.
-   - It stops when the epic closes, parks on a gate it reported, or stops on a refusal.
+   - It stops when the epic closes, when the run parks on a gate it reported, when it stops on a refusal,
+     or the run has ended and you are not relaunching it. After a relaunch Claude arms it again, with
+     only one sleep at a time.
    - Why 50 minutes: a one-hour prompt cache is then still warm, so the check-in re-reads the conversation
      cheaply and restarts the hour. After a longer gap the whole conversation is processed again at full
      price. Do not poll in between: each check-in adds to what is re-read.

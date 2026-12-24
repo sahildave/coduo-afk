@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -114,8 +114,16 @@ test("the brief arms a check-in after the launch that fires inside the one-hour 
   assert.match(checkIn, /afk\.mjs status` and `tail -n 40 \.afk\/agent-auto\.log`/);
   assert.match(checkIn, /at most five lines/);
   assert.match(checkIn, /Arm it again/);
-  assert.match(checkIn, /Stop when the epic closes, when the run parks on a gate you have reported, or when it stops on a refusal/);
+  assert.match(checkIn, /Stop when the epic closes, when the run parks on a gate you have reported, when it stops on a refusal, or the run has ended and you are not relaunching it\./);
   assert.match(checkIn, /wakes at once when the command ends/);
+});
+
+test("the check-in in docs/cloud.md ends with a halted run and keeps one sleep, as the brief does", () => {
+  const page = readFileSync(new URL("../docs/cloud.md", import.meta.url), "utf8").replace(/\s+/g, " ");
+  for (const text of [page, brief(task(ENV, "--repo=acme/shop"))]) {
+    assert.match(text, /or the run has ended and you are not relaunching it/);
+    assert.match(text, /only one sleep at a time/);
+  }
 });
 
 test("--note reaches the run's brief and stays out of the builders' launch command", () => {

@@ -103,7 +103,7 @@ When it fires:
 2. Post at most five lines: the time and the tally, the builders in flight, and what changed since the last check-in.
 3. Arm it again.
 
-Stop when the epic closes, when the run parks on a gate you have reported, or when it stops on a refusal. A sleep that fires after that needs no check-in. If you launch again, arm it again, with only one sleep at a time.
+Stop when the epic closes, when the run parks on a gate you have reported, when it stops on a refusal, or the run has ended and you are not relaunching it. A sleep that fires after that needs no check-in. If you launch again, arm it again, with only one sleep at a time.
 
 ## Tickets that belong to the Mac
 
