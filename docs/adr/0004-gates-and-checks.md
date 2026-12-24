@@ -571,6 +571,16 @@ counted against them. The lock is released however `gate` ends, including a
 throw and a per-command timeout kill. While waiting, `.afk/gate-wait.json`
 names the holder for `afk status`.
 
+### `scripts/gate-lock.mjs`: `export const recordGateWait = (state, { lockWaitS = 0, quietWaitS = 0 }) => {`
+
+(coduo-afk#89) Adds one gate's waits to `state.gateWaits`, which a relaunch
+keeps, so the closeout can total them. `gates` counts a gate once if it waited
+for the lock, a quiet host or both. It is called when the wait ends, before the
+checks run, so a runner that dies mid-check keeps the wait.
+
+The baseline, integration, closeout fix and proof gates report here. The
+preflight baseline does not: it runs before there is run state to add to.
+
 ### `scripts/gate-lock.mjs`: `export const QUIET_HOST_LOAD = 20;`
 
 ---------------------------------------------------------------------------

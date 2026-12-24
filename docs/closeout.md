@@ -58,6 +58,13 @@ has no next wave. quillnote wave-34 (2026-09-04) shipped `18cdd44` as the tip
 with the wave's five gates recorded two commits below it. After the fixer, the
 chain only re-runs when HEAD actually moved.
 
+## Gate waits
+
+When the epic's gates waited 60 seconds or more in all, the closeout says so
+under the outcome: `Gate waits: lock 3357s over 3 gates, quiet host 775s`. The
+total covers baseline, integration, fix and proof gates, across relaunches, and
+lives in `state.gateWaits`.
+
 ## When the review comes back as prose
 
 The verifier is asked for a fenced `json` block, written to a scratch file and
@@ -109,6 +116,14 @@ The fixer runs on an `unparseable` review too, over the recovered findings, the
 `unwired` entries and the unread seams. It still does not run on `agent_failed`
 or `auth_failed`. The closeout's Verifier row then says the findings came from
 the prose, rather than that nothing was reviewed.
+
+## When a finding is only in the prose
+
+A review can write its JSON report and still leave a finding in the prose around
+it. Those lines are found by the rules above, matched by file and wording
+against the findings, must-fix items and unwired exports, and the ones left over
+are counted as `unparsedFindings`. The closeout lists up to 25 of them under
+"Stated in prose, not in the report". The fix pass is not given them.
 
 ## What the fix pass leaves out
 

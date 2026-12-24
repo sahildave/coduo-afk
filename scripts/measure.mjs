@@ -85,13 +85,14 @@ export const recordGate = async (meta, runner = null) => {
     const attempt = meta.attempt ?? prior.filter((event) => event.kind === kind).length + 1;
     const at = new Date().toISOString();
     const lockWaitS = meta.lockWaitS ?? null;
+    const quietWaitS = meta.quietWaitS ?? null;
     const base = { schema: MEASURE_SCHEMA, taskId: taskId == null ? null : String(taskId), attempt, at, ...shas(root) };
     const events = [];
     if (runner) {
       const ran = Array.isArray(outcome?.ran) ? outcome.ran.map(commandRecord) : null;
       const skipped = Array.isArray(outcome?.skipped) ? outcome.skipped.map((check) => check.command) : [];
       events.push({
-        ...base, kind, load1: startLoad, lockWaitS, clean: cleanBefore && isCleanCheckout(root),
+        ...base, kind, load1: startLoad, lockWaitS, quietWaitS, clean: cleanBefore && isCleanCheckout(root),
         declared: meta.commands ?? ran?.map((check) => check.command) ?? null,
         commands: ran,
         ...(skipped.length ? { skipped } : {}),

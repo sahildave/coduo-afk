@@ -703,6 +703,18 @@ The Reach arithmetic, recomputed here for the same reason as every number
 above it: `verifierDecision` blocks on these two, so a model-supplied
 total would be a model deciding its own verdict.
 
+### `scripts/verifier.mjs`: `export const findingsOnlyInProse = (text, report) => {`
+
+(coduo-afk#109) What the review says in prose and leaves out of its JSON. A
+prose line restates a reported finding when at least half of its longer words
+are in that finding and, if it names a file, the finding names the same file.
+The same rule broken in a second file is therefore a second finding.
+
+It is a word match and it errs toward listing: a section label or a "no
+violation" line can appear. A person dismisses that in a second, and nobody can
+dismiss a finding they never saw. For the same reason the lines are listed and
+counted only. They never become structured findings and never reach the fixer.
+
 ### `scripts/verifier.mjs`: `export const parseVerifierOutput = ({`
 
 The whole of "prose in, report out". Pure, total, and never throws.

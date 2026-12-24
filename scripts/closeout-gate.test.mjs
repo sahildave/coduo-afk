@@ -30,7 +30,7 @@ import { epicToDag } from "./epic.mjs";
 import { measurePath } from "./measure.mjs";
 import { renderCloseoutGateLine, renderDigest } from "./wave-driver.mjs";
 import { cliWaveRun } from "./wave.mjs";
-import { readConfig, writeConfig } from "./test-helpers.mjs";
+import { holdGateLock, readConfig, writeConfig } from "./test-helpers.mjs";
 import { freePort } from "./free-port.mjs";
 
 process.setMaxListeners(60);
@@ -1001,7 +1001,7 @@ const fixRepo = (t, files) => {
   return { repo, base };
 };
 
-const settle = ({ repo, base }, { fixed, allowedPaths = ["**"], runProof }) => settleCloseoutFix({
+const settle = ({ repo, base }, { fixed, allowedPaths = ["**"], runProof, onGateWait }) => settleCloseoutFix({
   root: repo,
   config: {},
   dag: { tasks: [{ id: "204", allowedPaths }] },
@@ -1010,6 +1010,7 @@ const settle = ({ repo, base }, { fixed, allowedPaths = ["**"], runProof }) => s
   items: [],
   report: { fixed, deferred: [] },
   runProof,
+  ...(onGateWait ? { onGateWait } : {}),
 });
 
 test("a proof runs under the baseline timeout when the project sets none", async (t) => {
@@ -1031,8 +1032,12 @@ test("proofs run under the gate lock, and a proof that fails on the environment 
     rmSync(dir, { recursive: true, force: true });
   });
   const calls = [];
+  const waits = [];
+  const holder = holdGateLock(join(dir, "gate.lock"), { ms: 1_200 });
+  await holder.held;
   const settled = await settle(fixRepo(t, { "src/deal.ts": "price\n" }), {
     fixed: [{ id: "F1", title: "drops the price", proof: "npm test -- deal" }],
+    onGateWait: (wait) => waits.push(wait),
     runProof: () => {
       calls.push(existsSync(join(dir, "gate.lock")));
       return calls.length === 1
@@ -1041,6 +1046,8 @@ test("proofs run under the gate lock, and a proof that fails on the environment 
     },
   });
   assert.deepEqual(calls, [true, true]);
+  assert.equal(waits.length, 1, "the proof gate reports its wait once");
+  assert.ok(waits[0].lockWaitS >= 1, JSON.stringify(waits));
   assert.equal(settled.ok, true, settled.problems.join("; "));
 });
 
