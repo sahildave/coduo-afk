@@ -826,9 +826,10 @@ export const isProtectedPath = (file) =>
   isRunnerOwned(file) ||
   PROTECTED_FILES.has(file) ||
   PROTECTED_PREFIXES.some((prefix) => file.startsWith(prefix)) ||
+  file.includes("/.afk-setup/") ||
   file.startsWith("planning/") ||
   file.startsWith(".claude/") ||
-  file === "AGENTS.md" ||
+  basename(file) === "AGENTS.md" ||
   file === "PLANNER.md";
 
 export const DEFAULT_PROTECTED_EDITS = { "package.json": ["scripts"] };

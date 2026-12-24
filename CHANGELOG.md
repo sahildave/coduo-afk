@@ -2,6 +2,9 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **Every `AGENTS.md` and `.afk-setup/` folder is protected, at any depth (2026-12-24).**
+  Only the root ones were, so in a repository with several apps a builder could rewrite `game-blocks/AGENTS.md` and the edit was kept. The runner now reverts it, and `afk validate` refuses a ticket whose acceptance criteria name such a path, as it does for the root file. A builder cannot add a new app's `AGENTS.md` either: write it by hand. No config change. If your project overrides `prompts/implementer.md` or `prompts/integrator.md`, change its list of paths to match.
+
 - **The closeout verifier's report is its final message, not a file (2026-12-24).**
   The built-in prompt asked for the report in a scratch file as well, and the shell check refused that write on most runs. It now asks for the fenced `json` block only, and `problems` no longer says "nothing usable at …" when there is no file. A report file is still read if one is present, and one that cannot be used is still a problem. The prompt also tells the verifier to run one plain command per call. If your project overrides `prompts/verifier.md`, remove its report-file step; `@@AFK_REPORT_PATH@@` still works. No config change.
 

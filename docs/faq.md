@@ -222,8 +222,8 @@ every lane but its own. A Codex builder ignores `--settings` and has only the
 detection. [`docs/findings.md`](findings.md) 3.15 has the table, the
 transcripts and the four directions; widening the sandbox is not one of them.
 
-One thing *is* not advisory: `PROTECTED_FILES` in `scripts/lib.mjs`
-(`.afk-setup/config.yaml`, `docs/progress.md` and `docs/progress/`,
+One thing *is* not advisory: `isProtectedPath` in `scripts/lib.mjs`
+(any `AGENTS.md` or `.afk-setup/` folder at any depth, `docs/progress.md` and `docs/progress/`,
 `agent-auto.log`, the dependency
 manifests and lockfiles) is reverted by `restoreProtected` in
 `scripts/worker.mjs` before the commit. Note the scope, given the above — it
