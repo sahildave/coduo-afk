@@ -315,7 +315,7 @@ test("the invocation never carries --dangerously-skip-permissions, and does carr
   const command = buildAgentCommand(agent, {
     nodeBin: "/n",
     promptPath: "/p",
-    streamPath: "/s",
+    streamPath: join(mkdtempSync(join(tmpdir(), "afk-stream-")), "stream.jsonl"),
     taskId: "plan-review-203",
     processName: role.processName("203"),
   });
@@ -324,7 +324,7 @@ test("the invocation never carries --dangerously-skip-permissions, and does carr
     "docs/epic-schema.md: only implementer and integrator get bypass",
   );
   assert.match(command, /--settings /);
-  const settings = JSON.parse(command.match(/--settings '(.*?)' --append-system-prompt /s)[1].replaceAll("'\\''", "'"));
+  const settings = JSON.parse(command.match(/--settings '(.*?)' --append-system-prompt-file /s)[1].replaceAll("'\\''", "'"));
   assert.deepEqual(settings.sandbox.filesystem.allowWrite, []);
   assert.ok(settings.permissions.deny.includes("Skill(herdr)"));
 });

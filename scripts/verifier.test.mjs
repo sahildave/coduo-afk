@@ -32,6 +32,8 @@ import {
   verifierSpawnPlan,
 } from "./verifier.mjs";
 
+const STREAM_PATH = join(mkdtempSync(join(tmpdir(), "afk-stream-")), "stream.jsonl");
+
 const CHILD_BODY = `## Objective
 Parse the keymap file.
 
@@ -928,7 +930,7 @@ test("the command line carries the profile and never --dangerously-skip-permissi
   const command = buildAgentCommand(agent, {
     nodeBin: "/n",
     promptPath: "/p",
-    streamPath: "/s",
+    streamPath: STREAM_PATH,
     taskId: "verify-255",
     processName: role.processName("255"),
   });
@@ -1223,7 +1225,7 @@ test("`afk verify` runs a whole review with a fake claude and reaches no network
   const argv = readFileSync(seen, "utf8").trim();
   assert.doesNotMatch(argv, /--dangerously-skip-permissions/);
   assert.match(argv, /--permission-mode default/);
-  const settings = JSON.parse(/--settings (\{.*\}) --append-system-prompt A standing instruction/.exec(argv)?.[1] ?? "{}");
+  const settings = JSON.parse(/--settings (\{.*\}) --append-system-prompt-file \S+\.system-prompt\.md/.exec(argv)?.[1] ?? "{}");
   assert.deepEqual(settings.sandbox.filesystem.allowWrite, ["/tmp", "/private/tmp", "/var/tmp"]);
   assert.ok(settings.permissions.deny.includes("Skill(herdr)"));
   assert.ok(settings.permissions.deny.includes("Write"));
@@ -1583,7 +1585,7 @@ test("a Codex verifier can write the report path its prompt names", () => {
   const command = buildAgentCommand(plan.agent, {
     nodeBin: "/n",
     promptPath: "/p",
-    streamPath: "/s",
+    streamPath: STREAM_PATH,
     taskId: "verify-255",
     processName: "agent-verify-255",
     cwd: "/tmp/afk-verify-255",
@@ -1610,7 +1612,7 @@ test("the Claude verifier invocation is unchanged by the Codex grant", () => {
   const command = buildAgentCommand(plan.agent, {
     nodeBin: "/n",
     promptPath: "/p",
-    streamPath: "/s",
+    streamPath: STREAM_PATH,
     taskId: "verify-255",
     processName: "agent-verify-255",
     addDirs: plan.addDirs,
@@ -2014,7 +2016,7 @@ test("a wait with no session to resume is harvested and says so", async () => {
 
 test("the nudge's command line resumes the session; no other command line changes", () => {
   const agent = verifierAgent(roleFor("verifier"), { agent: { model: "claude-opus-5" } });
-  const paths = { nodeBin: "/n", promptPath: "/p", streamPath: "/s", taskId: "verify-255", processName: "agent-verify-255" };
+  const paths = { nodeBin: "/n", promptPath: "/p", streamPath: STREAM_PATH, taskId: "verify-255", processName: "agent-verify-255" };
   assert.match(buildAgentCommand({ ...agent, resume: "sess-878" }, paths), / --resume 'sess-878' /);
   assert.doesNotMatch(buildAgentCommand(agent, paths), /--resume/);
 });

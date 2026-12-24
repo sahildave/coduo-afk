@@ -17,7 +17,7 @@ import { builderRunDir, staggerGate } from "./worker.mjs";
 import { readConfig, writeConfig } from "./test-helpers.mjs";
 import { CLAUDE_FALLBACK_MODEL } from "./builder-routing.mjs";
 
-const PATHS = { nodeBin: "/runtime/bin", promptPath: "p.md", streamPath: "s.jsonl" };
+const PATHS = { nodeBin: "/runtime/bin", promptPath: "p.md", streamPath: join(mkdtempSync(join(tmpdir(), "afk-stream-")), "stream.jsonl") };
 
 process.env.AFK_CONTEXT_HOME ??= mkdtempSync(join(tmpdir(), "afk-ctx-empty-home-"));
 
@@ -670,7 +670,7 @@ test("a repo rule reaches an implementer lane on both runtimes, with CLAUDE.md o
 
     execFileSync("bash", ["-c", direct], { cwd: project });
     const argv = JSON.parse(readFileSync(streamPath, "utf8"));
-    const system = argv[argv.indexOf("--append-system-prompt") + 1];
+    const system = readFileSync(argv[argv.indexOf("--append-system-prompt-file") + 1], "utf8");
     assert.ok(system.startsWith("A standing instruction from the runner"), "the standing instruction no longer leads");
     assert.ok(system.includes(E2E_RULE), "direct runtime: the repo rule did not reach claude");
     assert.ok(!system.includes(OPERATOR_NOTE), "direct runtime: an operator file reached claude");
@@ -806,6 +806,26 @@ test("under the budget, every nested file is inlined whatever the scope", () => 
       assert.doesNotMatch(text, /read it before reading or changing/);
     }
   } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("the supervisor and reflector, which run away from the repo root, get pointers they can open; a builder's stay relative", () => {
+  const base = mkdtempSync(join(tmpdir(), "afk-ctx-scope-"));
+  const saved = process.env.AFK_CONTEXT_HOME;
+  try {
+    const project = process.env.AFK_CONTEXT_HOME = scopedRepo(base);
+    for (const name of ["supervisor", "reflector"]) {
+      const text = roleAgent(roleFor(name), {}, "claude").appendSystemPrompt;
+      const paths = [...text.matchAll(/^- `([^`]+)` \(\d+ bytes\)/gm)].map((match) => match[1]);
+      assert.deepEqual(paths, ["apps/a/AGENTS.md", "apps/b/AGENTS.md", "apps/c/CLAUDE.md"].map((rel) => join(project, rel)), name);
+      for (const path of paths) assert.ok(readFileSync(path, "utf8").includes("RULE"));
+    }
+    const builder = roleAgent(roleFor("implementer"), {}, "claude").appendSystemPrompt;
+    assert.match(builder, pointer("apps/a", "AGENTS.md"));
+    assert.doesNotMatch(builder, /outside this task's paths/);
+  } finally {
+    process.env.AFK_CONTEXT_HOME = saved;
     rmSync(base, { recursive: true, force: true });
   }
 });

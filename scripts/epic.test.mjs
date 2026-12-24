@@ -18,6 +18,7 @@ import {
   criteriaSection,
   protectedPathsNamed,
   checkPaths,
+  ticketPaths,
   epicModifiedPaths,
   unrelatedChecks,
   validateEpic,
@@ -129,6 +130,59 @@ test("epicToDag carries a ticket's Allowed paths as ticketPaths, and ** when the
   assert.deepEqual(byId["205"].ticketPaths, ["src/checkout", "src/checkout/**", "src/stripe.ts", "src/stripe.ts/**"]);
   assert.deepEqual(byId["204"].ticketPaths, ["**"]);
   assert.deepEqual(byId["205"].allowedPaths, ["**"]);
+});
+
+const declaredPaths = (section) => ticketPaths(`# Ticket\n\n## Allowed paths\n${section}\n\n## Acceptance\n- done\n`)
+  .filter((path) => !path.endsWith("/**"));
+
+test("a ticket's Swift files and capitalised folders count as its paths", () => {
+  assert.deepEqual(declaredPaths("- `apps/Reader/Sources/PageView.swift`"), ["apps/Reader/Sources/PageView.swift"]);
+  assert.deepEqual(declaredPaths("- apps/Reader/Sources/PageView.swift"), ["apps/Reader/Sources/PageView.swift"]);
+  assert.deepEqual(declaredPaths("- `apps/CalmReader/**`"), ["apps/CalmReader"]);
+  assert.deepEqual(declaredPaths("- `Packages/Reader/**`, `Sources/App/*.swift`"), ["Packages/Reader", "Sources/App"]);
+  assert.deepEqual(declaredPaths("- `apps/CalmReader`\n- `apps/calm/App/`"), ["apps/CalmReader", "apps/calm/App"]);
+});
+
+test("a ticket's Swift extension files and Swift name globs keep their folder", () => {
+  assert.deepEqual(declaredPaths("- `apps/Reader/Sources/View+Extras.swift`"), ["apps/Reader/Sources/View+Extras.swift"]);
+  assert.deepEqual(declaredPaths("- `apps/Reader/Sources/Page*.swift`"), ["apps/Reader/Sources"]);
+  assert.deepEqual(declaredPaths("- `apps/Reader/Page*View.swift`, `apps/Reader/Tests/**`"), ["apps/Reader", "apps/Reader/Tests"]);
+});
+
+test("a ticket's {a,b} glob counts as one path per alternative", () => {
+  assert.deepEqual(declaredPaths("`Packages/{HotReload,StatesCanvas}/**`"), ["Packages/HotReload", "Packages/StatesCanvas"]);
+  assert.deepEqual(
+    declaredPaths("`apps/{calendar,email}/{App,Tests}/**`"),
+    ["apps/calendar/App", "apps/calendar/Tests", "apps/email/App", "apps/email/Tests"],
+  );
+});
+
+test("capitals in prose are still not paths, in a ticket's section or a check command", () => {
+  assert.deepEqual(declaredPaths("- `src/lib/**`, for the **Close/Reopen** buttons and Preview/Production"), ["src/lib"]);
+  assert.deepEqual(declaredPaths("- `src/lib/**`, only `.swift` files"), ["src/lib"]);
+  assert.deepEqual(checkPaths("`apps/Reader/PageView.swift` and `apps/CalmReader/**`"), []);
+});
+
+test("a ticket's unquoted capitalised folders and files count beside its quoted ones", () => {
+  assert.deepEqual(declaredPaths("- `src/lib/**`\n- apps/CalmReader/"), ["apps/CalmReader", "src/lib"]);
+  assert.deepEqual(declaredPaths("- `src/lib/**`\n- apps/CalmReader"), ["apps/CalmReader", "src/lib"]);
+  assert.deepEqual(declaredPaths("- `src/lib/**`\n- apps/Reader2/Info.plist"), ["apps/Reader2/Info.plist", "src/lib"]);
+  assert.deepEqual(declaredPaths("src/lib/a.ts, Packages/HotReload/, Sources/App/Info.plist."), [
+    "Packages/HotReload", "Sources/App/Info.plist", "src/lib/a.ts",
+  ]);
+});
+
+test("and/or and Preview/Production are not a ticket's paths, quoted or not", () => {
+  for (const words of ["and/or", "Preview/Production"]) {
+    assert.deepEqual(declaredPaths(`- \`src/lib/**\`, ${words} the rest`), ["src/lib"], words);
+    assert.deepEqual(declaredPaths(`- \`src/lib/**\`, \`${words}\` the rest`), ["src/lib"], `quoted ${words}`);
+  }
+});
+
+test("a glob, a spaced path or a URL never leaves a cut-off capitalised path", () => {
+  assert.deepEqual(declaredPaths("- `src/lib/**`\n- apps/Reader/Page*.plist"), ["src/lib"]);
+  assert.deepEqual(declaredPaths("- `src/lib/**`\n- `apps/My Reader/Assets/`"), ["src/lib"]);
+  assert.deepEqual(declaredPaths("- `src/lib/**`, see https://example.com/Docs/Guide/"), ["src/lib"]);
 });
 
 test("epicToDag carries gate: after through as gateAfter, and never as humanGated", () => {

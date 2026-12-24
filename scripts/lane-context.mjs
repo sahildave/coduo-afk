@@ -204,13 +204,14 @@ export const laneInstructionPlan = (projectRoot, scope = null) => {
   return { inlined, pointers };
 };
 
-export const laneInstructions = (projectRoot, scope = null, plan = laneInstructionPlan(projectRoot, scope)) => {
+export const laneInstructions = (projectRoot, scope = null, plan = laneInstructionPlan(projectRoot, scope), { absolutePointers = false } = {}) => {
   const files = [...plan.inlined].filter(([, text]) => text.trim());
   if (!files.length && !plan.pointers.length) return "";
   const label = (path) => {
     const rel = relative(projectRoot, path);
     return rel.startsWith("..") ? path : rel;
   };
+  const pointTo = (path) => (absolutePointers ? resolve(projectRoot, path) : path);
   return [
     "This repository's instruction files follow, verbatim. Claude Code's own CLAUDE.md loading is off for runner agents, "
       + "so this is the only copy you get: follow them as you would a CLAUDE.md or AGENTS.md. A file in a subdirectory "
@@ -219,12 +220,12 @@ export const laneInstructions = (projectRoot, scope = null, plan = laneInstructi
     ...files.map(([path, text]) => `## ${label(path)}\n\n${text.trim()}`),
     ...(plan.pointers.length
       ? [[
-        "## Instruction files outside this task's paths",
+        "## Instruction files not copied here",
         "",
-        "These apply to their folders and are not copied here. Open the file with the Read tool first if your work takes you into its folder.",
+        "Each applies to its folder. Read the file first if your work takes you into its folder.",
         "",
         ...plan.pointers.map(({ path, dir, bytes: size }) =>
-          `- \`${path}\` (${size} bytes): read it before reading or changing anything under \`${dir}/\``),
+          `- \`${pointTo(path)}\` (${size} bytes): read it before reading or changing anything under \`${pointTo(dir)}/\``),
       ].join("\n")]
       : []),
   ].join("\n\n");

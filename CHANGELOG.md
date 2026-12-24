@@ -5,6 +5,15 @@
 - **`afk merge` works in a cloud session too, over REST only (2026-12-24).**
   It read the epic's PR with `gh pr view`, its checks with `gh pr checks`, the repository with `gh repo view` and a walkthrough ticket with `gh issue view`, merged with `gh pr merge`, and commented and closed issues with `gh pr comment`, `gh issue comment` and `gh issue close`, all of which use GraphQL. Each now goes through REST: the merge is `PUT /pulls/<n>/merge` pinned to the guarded head, closing an issue posts its comment and then sets it closed, and a draft is marked ready with `gh pr ready`, falling back to the cloud's REST route for it. Every guardrail runs as before; a read that cannot be answered in full fails its guardrail. `ci-green` now also lists commit statuses, as `gh pr checks` did on GitHub. No config change.
 
+- **A long system prompt no longer stops an agent from starting on Linux (2026-12-24).**
+  The direct runtime put the prompt into the agent's command, and Linux refuses a single argument of 128 KB or more, so a ticket whose paths cover many apps failed with `E2BIG`. The text now goes to `<stream file>.system-prompt.md` in the attempt's run folder, passed with `--append-system-prompt-file`. No config change.
+
+- **A ticket's "Allowed paths" now count Swift files, folders with capitals and `{a,b}` globs (2026-12-24).**
+  They were skipped, so a builder could get its own app's `AGENTS.md` as a pointer instead of in full. The closeout fix pass reads the same list, so its allowed files now follow the ticket: it may edit those paths, and a ticket that names only such paths no longer counts as allowing every file. Unquoted `apps/CalmReader/` and `apps/Reader2/Info.plist` count too. The supervisor's and reflector's pointers are now absolute paths, because neither runs at the repository root. No config change.
+
+- **The closeout fix pass may not edit a protected file unless a finding names it (2026-12-24).**
+  A ticket path such as `apps/Reader/**`, or no "Allowed paths" at all, let it edit `AGENTS.md`, `.claude/`, `.afk-setup/`, `package.json` and lockfiles. Its commit is now set aside if it does, also when the edit adds a `standard` lesson or changes only `package.json` `scripts`. `protectedEdits` still applies to builders only. If your project overrides `prompts/fixer.md`, add its paragraph on protected files. No config change.
+
 - **`afk land` works in a cloud session, over GitHub's REST API only (2026-12-24).**
   A Claude Code cloud session refuses GraphQL, and `afk land` read the PR with `gh pr view`, the checks with `gh pr checks`, and merged with `gh pr merge`, so it failed before checking anything. It now reads the PR, its reviews and comments, its check runs and commit statuses, and the last merged PRs over REST, merges with `PUT /pulls/<n>/merge` pinned to the checked head, and posts the delegation comment over REST. Every check it ran before still runs; an answer it cannot read in full fails that check, and nothing merges. `mergeChecks` pages its reads itself instead of `gh api --paginate`. No config change.
 
