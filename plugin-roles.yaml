@@ -22,13 +22,6 @@ _baseline:
   fixer:
     always: [coduo-no-comments]
     offer: [diagnosing-bugs]
-  reflector:
-    # No skills. `/reflect` and `/debrief` write to the operator's own memory and
-    # knowledge base, which is not this run's to edit — the reflection is a
-    # document in the runner's repo and nothing else.
-    notes:
-      - Write the reflection and nothing else. Do not update memory files, CLAUDE.md,
-      - or any knowledge base; the operator reads the document and decides what to keep.
 
 superwall:
   # Paywalls and web2app flows. `superwall-integrate` is the SDK wiring and

@@ -17,6 +17,8 @@ The epic and child issues are reproduced below, verbatim. That is the spec: read
 
 Work through these phases in order: {{phases}}. Resolve and Diff come before Step 1: establish the branch and the fixed point, and read the diff between them.
 
+Run every long command in the foreground of your own turn and wait for it there: a command left in the background ends with this session, and its result is lost.
+
 Step 1 — Run `/code-review {{baseBranch}}...HEAD`. The fixed point is `{{baseBranch}}` and the diff command is exactly `git diff {{baseBranch}}...HEAD`, with nothing appended. It reviews two axes in parallel, Standards and Spec; the Spec axis reads the issue text above. Let it finish and read both reports.
 
 If it reports no diff, no base or a different target while `git diff {{baseBranch}}...HEAD` is non-empty, the review did not run. Retry once with shas: `/code-review <merge-base sha>...<HEAD sha>`. The fixed point is then `<merge-base sha>` and the diff command is exactly `git diff <merge-base sha>...<HEAD sha>`, with nothing appended. If it still does not run, review both axes yourself and list `/code-review` in `skipped` with the reason.

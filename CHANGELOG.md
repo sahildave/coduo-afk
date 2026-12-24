@@ -2,6 +2,9 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **Rules for lanes live in the role prompts, not in each project (2026-12-24).**
+  `afk stack` no longer writes the reflector note into a project's config: the prompt and the sandbox already hold it. The builder prompt now says what the runner really does with `package.json`, and lets a task change `Package.swift` or `project.yml` for its own target. The integrator reads the merged form of files both sides changed, and the verifier runs long commands in the foreground. `docs/README.md` names the one home for each kind of rule.
+
 - **`afk cloud <epic>` prints the cloud task for an epic (2026-12-24).**
   The output is the JSON body for the `RemoteTrigger` tool's `create`; the verb calls no API and starts nothing. The task always attaches the project's repository and `sahildave/coduo-agents-marketplace`, because a run that could not read the marketplace found no skills and stopped. Flags: `--environment=env_…` (required), `--repo`, `--also`, `--base`, `--instructions`, `--note` and `--at`. `docs/cloud.md` now says to attach both repositories and to run the project's setup by hand; it used to say to attach only the project. No config change.
 

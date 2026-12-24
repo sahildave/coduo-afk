@@ -79,7 +79,7 @@ prompted the question.
    tool calls: it batches them in JavaScript and returns only the part of the output it
    needs. Nothing in the doc says the tool list, deferred connector names or MCP schemas
    leave the starting context. The 142k start is mostly those, so the cuts in
-   `docs/context-bloat-2026-11.md` (about 30k, connector toggles first) are still the fix.
+   the November context audit (about 30k, connector toggles first) are still the fix.
 3. **It is one day old in public.** v2.1.323 shipped on 12 Nov. The only user reports are
    one Reddit thread from 14 Nov. It is marked experimental, "may change or be removed".
 
