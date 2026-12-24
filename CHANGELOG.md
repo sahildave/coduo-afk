@@ -11,6 +11,9 @@
 - **The closeout fix pass may not edit a protected file unless a finding names it (2026-12-24).**
   A ticket path such as `apps/Reader/**`, or no "Allowed paths" at all, let it edit `AGENTS.md`, `.claude/`, `.afk-setup/`, `package.json` and lockfiles. Its commit is now set aside if it does, also when the edit adds a `standard` lesson or changes only `package.json` `scripts`. `protectedEdits` still applies to builders only. If your project overrides `prompts/fixer.md`, add its paragraph on protected files. No config change.
 
+- **`afk land` works in a cloud session, over GitHub's REST API only (2026-12-24).**
+  A Claude Code cloud session refuses GraphQL, and `afk land` read the PR with `gh pr view`, the checks with `gh pr checks`, and merged with `gh pr merge`, so it failed before checking anything. It now reads the PR, its reviews and comments, its check runs and commit statuses, and the last merged PRs over REST, merges with `PUT /pulls/<n>/merge` pinned to the checked head, and posts the delegation comment over REST. Every check it ran before still runs; an answer it cannot read in full fails that check, and nothing merges. `mergeChecks` pages its reads itself instead of `gh api --paginate`. `afk merge` still uses GraphQL (`gh pr view`, `gh pr checks` and its merge-method query in `scripts/merge.mjs`). No config change.
+
 - **The brief from `afk cloud` loads the `coduo-afk` skill and checks in every 50 minutes (2026-12-24).**
   The session loads the skill before the launch and goes on without it if it is missing. After the launch it runs `sleep 3000` in the background, posts at most five lines when that fires, and arms it again, so the conversation is re-read before a one-hour prompt cache expires. It used to wait until the run ended. A task that already exists keeps its old brief: print it again and update the task. No config change.
 

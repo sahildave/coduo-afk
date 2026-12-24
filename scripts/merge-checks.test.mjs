@@ -33,22 +33,27 @@ const REVIEWED = { name: "land-pr-review", status: "pass" };
 const CI_RUNNING = { name: "ci-green", status: "wait" };
 const CI_FINISHED = { name: "ci-green", status: "pass" };
 
+const FULL_PAGE_PADDING = Array.from({ length: 99 }, (_, index) => ({ filename: `docs/padding-${index}.md` }));
+
 const github = ({ base = "main", config = CHECKS, files = ["app/index.tsx"], statuses = [JOURNEYS, FREE, PLUS], mainGained = [], answers = {} } = {}) => {
   const asFiles = (names) => names.map((file) => (typeof file === "string" ? { filename: file } : file));
   const known = {
     ...(config !== null && { [CONFIG]: config }),
     [PULL]: { base: { ref: base, repo: { default_branch: "main" } }, head: { ref: "fix/swipe" } },
-    [FILES]: [asFiles(files.slice(0, 1)), asFiles(files.slice(1))],
+    [FILES]: [[...asFiles(files.slice(0, 1)), ...FULL_PAGE_PADDING], asFiles(files.slice(1))],
     [STATUSES]: [{ statuses }],
     [COMPARE]: { files: asFiles(mainGained) },
     ...answers,
   };
   const calls = [];
   const gh = (command) => {
-    const path = /'(repos\/[^']+)'/.exec(command)[1];
+    const asked = /'(repos\/[^']+)'/.exec(command)[1];
+    const page = Number(/&page=(\d+)$/.exec(asked)?.[1] ?? 0);
+    const path = asked.replace(/&page=\d+$/, "");
     calls.push(path);
     const pages = known[path] ?? { fails: "gh: Not Found (HTTP 404)" };
-    const answer = Array.isArray(pages) && !command.includes("'--paginate'") ? pages[0] : pages;
+    const lastPage = (rows) => (Array.isArray(rows[0]) ? [] : { statuses: [] });
+    const answer = Array.isArray(pages) ? (page ? pages[page - 1] ?? lastPage(pages) : pages[0]) : pages;
     if (answer.fails) return { status: 1, stdout: "", stderr: answer.fails };
     return { status: 0, stdout: typeof answer === "string" ? answer : JSON.stringify(answer), stderr: "" };
   };

@@ -18,7 +18,7 @@ process.env.AFK_MEASURE_ROOT = join(SCRATCH, "measure");
 test.after(() => rmSync(SCRATCH, { recursive: true, force: true }));
 
 const WRITES = /^gh (pr (merge|ready|comment|close|edit)|issue (close|comment|edit)|api (?!graphql))/;
-const API_GET = /^gh api (?:'-H' '[^']*' |'--paginate' '--slurp' )?'repos\/[^']+'$/;
+const API_GET = /^gh api (?:'-H' '[^']*' )?'repos\/[^']+'$/;
 const READS = new RegExp(`^gh (issue view|pr list|pr view|pr checks|api graphql) |${API_GET.source}`);
 
 const git = (cwd, ...args) => {
@@ -138,7 +138,7 @@ const script = (fx, { checks = [{ name: "test", state: "SUCCESS" }], pr = {}, co
   const rows = [
     [/^gh api .*\/contents\/\.afk-setup\/config\.yaml/, mergeChecks === null ? { status: 1, stderr: "gh: Not Found (HTTP 404)" } : { stdout: mergeChecks }],
     [/^gh api 'repos\/acme\/app\/pulls\/42'/, { stdout: JSON.stringify({ base: { ref: "main", repo: { default_branch: "main" } }, head: { ref: "feat" } }) }],
-    [/^gh api .*\/commits\/[0-9a-f]+\/status/, () => ({ stdout: JSON.stringify([{ statuses: statuses() }]) })],
+    [/^gh api .*\/commits\/[0-9a-f]+\/status/, () => ({ stdout: JSON.stringify({ statuses: statuses() }) })],
     [/^gh api 'repos\/acme\/app\/pulls\?/, { stdout: JSON.stringify([restPull({ number: PR })]) }],
     [/^gh pr view 42 .*--json number,url/, { stdout: prJson(fx, pr) }],
     [/^gh pr view 42 .*--json comments/, { stdout: JSON.stringify({ comments }) }],
