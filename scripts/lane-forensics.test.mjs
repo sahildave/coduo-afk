@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import {
   agentOutputText, allowedProtectedEdit, checksInvalidatedBy, DEFAULT_TEST_SCRIPTS,
@@ -139,13 +139,17 @@ test('an unrun test script is a human action item in the same words as a revert'
 
 const git = (cwd, ...args) => spawnSync('git', args, { cwd, encoding: 'utf8' });
 
-const laneWith = (edit) => {
+const laneWith = (edit, baseFiles = {}) => {
   const repo = mkdtempSync(join(tmpdir(), 'afk-protected-'));
   assert.equal(git(repo, 'init', '-b', 'main').status, 0);
   git(repo, 'config', 'user.email', 'runner@example.test');
   git(repo, 'config', 'user.name', 'Runner Test');
   writeFileSync(join(repo, '.gitignore'), '.afk/\n');
   writeFileSync(join(repo, 'package.json'), manifest());
+  for (const [file, text] of Object.entries(baseFiles)) {
+    mkdirSync(dirname(join(repo, file)), { recursive: true });
+    writeFileSync(join(repo, file), text);
+  }
   git(repo, 'add', '.');
   git(repo, 'commit', '-m', 'base');
   const baseSha = git(repo, 'rev-parse', 'HEAD').stdout.trim();
@@ -396,6 +400,37 @@ test('bun.lock is protected and invalidates, like every other lockfile', () => {
 test('bookkeeping is protected WITHOUT invalidating — the sets are not the same list', () => {
   assert.equal(isProtectedPath('AGENTS.md'), true);
   assert.deepEqual(checksInvalidatedBy(['AGENTS.md', '.claude/settings.json']), []);
+});
+
+test('AGENTS.md and .afk-setup/ are protected at any depth, and lookalikes are not', () => {
+  for (const file of [
+    'AGENTS.md', 'game-blocks/AGENTS.md', 'apps/notes/AGENTS.md',
+    '.afk-setup/config.yaml', 'word-grid/.afk-setup/config.yaml', 'apps/notes/.afk-setup/prompts/implementer.md',
+  ]) assert.equal(isProtectedPath(file), true, `${file} must be protected`);
+  for (const file of [
+    'docs/AGENTS.md.example', 'docs/MY-AGENTS.md', 'AGENTS.md/notes.txt',
+    'docs/my.afk-setup/config.yaml', 'docs/.afk-setup-notes/a.md', 'apps/notes/README.md',
+  ]) assert.equal(isProtectedPath(file), false, `${file} must stay editable`);
+});
+
+test('a lane cannot rewrite, add or delete an app\'s own rules, and its other work is kept', async () => {
+  const fixture = laneWith(`
+    fs.writeFileSync('game-blocks/AGENTS.md', 'rewritten by the builder');
+    fs.rmSync('word-grid/.afk-setup/config.yaml');
+    fs.mkdirSync('game-new');
+    fs.writeFileSync('game-new/AGENTS.md', 'invented by the builder');
+    fs.mkdirSync('docs');
+    fs.writeFileSync('docs/AGENTS.md.example', 'an example');`, {
+    'game-blocks/AGENTS.md': 'the app rules',
+    'word-grid/.afk-setup/config.yaml': 'version: 2',
+  });
+  const { built } = await buildIn(fixture);
+  assert.equal(built.outcome, 'ready_to_integrate');
+  assert.deepEqual([...built.verification.revertedProtected].sort(),
+    ['game-blocks/AGENTS.md', 'game-new/AGENTS.md', 'word-grid/.afk-setup/config.yaml']);
+  const committed = git(fixture.lane.worktree, 'diff', '--name-only', fixture.baseSha, 'HEAD').stdout.trim().split('\n');
+  assert.deepEqual(committed.filter((file) => !file.startsWith('.afk-runs/')).sort(),
+    ['docs/AGENTS.md.example', 'scripts/test-judgement.ts']);
 });
 
 test('a file the bootstrap hook dirtied is not attributed to the builder, and is not reverted', async () => {

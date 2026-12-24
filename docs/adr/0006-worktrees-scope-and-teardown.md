@@ -185,6 +185,14 @@ runtime once deleted the whole directory on lane teardown and every lane
 committed the deletion of a tracked `.claude/settings.json` (docs/findings.md
 3.11). That cause is fixed; this makes the class of bug non-committable.
 
+`AGENTS.md` and `.afk-setup/` are protected at any depth, not only at the root.
+A repository with several apps gives each app its own (`game-blocks/AGENTS.md`,
+`apps/notes/.afk-setup/`), and a root-only match let a lane rewrite an app's
+rules and keep the edit. The match is on whole path parts, so
+`docs/AGENTS.md.example` stays ordinary work. A lane also cannot add the first
+`AGENTS.md` of a new app: the owner writes the rules that govern lanes. The
+other entries stay root-only.
+
 Lives here rather than in worker.mjs because two callers need the same list:
 the worker reverts these paths after a lane runs, and `afk validate` refuses a
 ticket whose acceptance criteria require editing one before the lane starts.

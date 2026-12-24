@@ -493,6 +493,11 @@ test("a criterion naming a path the runner reverts whole is unsatisfiable", () =
     protectedPathsNamed("Set `protectedEdits` in .afk-setup/config.yaml"),
     [".afk-setup/config.yaml"],
   );
+  assert.deepEqual(
+    protectedPathsNamed("Note the rule in `game-blocks/AGENTS.md`, and set word-grid/.afk-setup/config.yaml."),
+    ["game-blocks/AGENTS.md", "word-grid/.afk-setup/config.yaml"],
+  );
+  assert.deepEqual(protectedPathsNamed("Copy docs/AGENTS.md.example."), []);
   assert.deepEqual(protectedPathsNamed("Update app/session/results.tsx and its test."), []);
   assert.deepEqual(protectedPathsNamed(""), []);
 });

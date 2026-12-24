@@ -19,7 +19,7 @@ Nobody reads your output until you exit, so never end with an offer to continue,
 
 Builder rules:
 - Do not merge or commit. The worker controller owns Git history.
-- Do not modify the external coduo-afk runner installation, .afk-setup/, docs/progress.md, docs/progress/, agent-auto.log, .afk/, .agent-locks/, .claude/, AGENTS.md, PLANNER.md, or planning/. A project-owned scripts/ directory is ordinary task code.
+- Do not modify the external coduo-afk runner installation, any .afk-setup/ folder or AGENTS.md at any depth, docs/progress.md, docs/progress/, agent-auto.log, .afk/, .agent-locks/, .claude/, PLANNER.md, or planning/. A project-owned scripts/ directory is ordinary task code.
 - Add no outside package, and leave every lockfile alone. If the task needs a package that is not installed, say so under `Needs a human`. `Package.swift` or `project.yml` may change for a target or file the task needs, unless the ticket or `AGENTS.md` prohibits it. In the root `package.json`, change only the keys the project allows (`scripts` by default): the runner reverts any other edit there and marks the task blocked.
 - Stop only a pid you started yourself, never with `pkill`, `killall` or a pattern: sibling lanes run dev servers on this machine.
 - Run every check in your own shell and wait for it there. The `Task` tool is denied to you, and a lane that waits on a sub-agent waits past its deadline.

@@ -6,6 +6,7 @@ import {
   parseStatusPaths, run, runAsync, shellQuote,
 } from './lib.mjs';
 import { agentEvidence } from './worker.mjs';
+import { changedPaths } from './lane-context.mjs';
 import { finalText, parseStream } from './agent-stats.mjs';
 import { modelCheck } from './model-check.mjs';
 import { roleAgent, roleFor, rolePrompt } from './roles.mjs';
@@ -62,7 +63,10 @@ export const runIntegration = async ({ root, config, epic = null, say = console.
   const preexisting = new Set(preexistingUntracked);
   const streamPath = resolve(runDir, 'stream.jsonl');
   const role = roleFor('integrator');
-  const agent = roleAgent(role, config);
+  const agent = roleAgent(role, config, undefined, undefined, null, [
+    ...(task.ticketPaths ?? []),
+    ...changedPaths(root, integrationBase, taskTip),
+  ]);
   const metadataDirs = gitMetadataDirs(root);
 
   const fastForward = Boolean(taskTip)
