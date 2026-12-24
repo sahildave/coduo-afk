@@ -79,6 +79,7 @@ says **how** your stack is verified, and `.afk/state.json` says what is happenin
 Every `afk` command runs **from the project you are working on**, not from this repo.
 
 To run an epic in a Claude Code cloud session instead of on your machine, see [`docs/cloud.md`](docs/cloud.md).
+`afk cloud <epic> --environment=env_…` prints the scheduled task for it.
 
 ## Set up a project
 
@@ -187,6 +188,7 @@ The `--dag=<path>` seam is still supported and takes the same JSON the bridge pr
 afk auto --dag=dag.json
 afk status
 afk ps --epic=<n>               # is it alive, what phase, for how long: machine-wide
+afk cloud <n> --environment=env_…   # print the cloud task for an epic; starts nothing
 afk dashboard
 afk stats
 afk stats --efficiency <id>   # where a lane's tokens went; --json for machines
