@@ -171,6 +171,7 @@ const script = (fx, { checks = [{ name: "test", state: "SUCCESS" }], pr = {}, co
       const list = statuses();
       return { stdout: JSON.stringify({ total_count: list.length, statuses: firstPage(command, list, []) }) };
     }],
+    ["workflow-runs", /^gh api 'repos\/acme\/app\/actions\/runs\?/, { stdout: JSON.stringify({ total_count: 0, workflow_runs: [] }) }],
     ["merged-pulls", /^gh api 'repos\/acme\/app\/pulls\?state=closed/, { stdout: JSON.stringify(MERGED_PULLS) }],
     ["merge-commits", /^gh api 'repos\/acme\/app\/commits\/merged-/, (command) => ({ stdout: JSON.stringify(MERGE_COMMITS[/merged-(\d+)/.exec(command)[1]]) })],
     ["find-pr", /^gh api 'repos\/acme\/app\/pulls\?/, { stdout: JSON.stringify([restPull({ number: PR, headRefOid: fields.headRefOid })]) }],
@@ -178,6 +179,7 @@ const script = (fx, { checks = [{ name: "test", state: "SUCCESS" }], pr = {}, co
     ["ready", READY_CALL, () => { readied = true; return {}; }],
     ["merge", MERGE_CALL, () => { merged = true; return { stdout: JSON.stringify({ merged: true, sha: MERGE_SHA }) }; }],
     ["close", CLOSE_CALL, { stdout: "{}" }],
+    ["issue", /^gh api 'repos\/acme\/app\/issues\/\d+'$/, { stdout: JSON.stringify({ state: "open" }) }],
   ];
   return rows.filter(([name]) => !omit.includes(name)).map(([, pattern, answer]) => [pattern, answer]);
 };

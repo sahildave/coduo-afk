@@ -40,10 +40,10 @@ export const postIssueComment = ({ repo = CHECKOUT_REPO, number, path, exec = ru
 export const editIssueComment = ({ repo = CHECKOUT_REPO, commentId, path, exec = run, cwd }) =>
   exec(`gh api -X PATCH ${shellQuote(`repos/${repo}/issues/comments/${commentId}`)} -F ${shellQuote(`body=@${path}`)} --jq .html_url`, inDir(cwd));
 
-const pagedRows = ({ path, key, what, exec, cwd }) => {
+const pagedRows = ({ path, query = "", key, what, exec, cwd }) => {
   const rows = [];
   for (let page = 1; ; page += 1) {
-    const found = restGet({ path: `${path}?per_page=${PAGE_SIZE}&page=${page}`, what, exec, cwd });
+    const found = restGet({ path: `${path}?${query}per_page=${PAGE_SIZE}&page=${page}`, what, exec, cwd });
     const list = found?.[key];
     if (!Array.isArray(list) || !Number.isInteger(found.total_count)) throw new Error(`gh could not ${what}: GitHub did not answer with ${key}`);
     rows.push(...list);
@@ -54,10 +54,11 @@ const pagedRows = ({ path, key, what, exec, cwd }) => {
 
 const startedAt = (row) => (row.started_at ? Date.parse(row.started_at) : Infinity);
 
-const latestPerSuite = (runs) => {
+const latestPerWorkflow = (runs, workflowOf) => {
   const latest = new Map();
   for (const row of runs) {
-    const key = JSON.stringify([row.name, row.check_suite?.id ?? null]);
+    const workflow = workflowOf.get(row.check_suite?.id) ?? null;
+    const key = JSON.stringify([row.name, workflow?.name ?? null, workflow?.event ?? null]);
     if (!latest.has(key) || startedAt(row) > startedAt(latest.get(key))) latest.set(key, row);
   }
   return [...latest.values()];
@@ -69,8 +70,12 @@ export const readChecksAt = ({ repo, sha, exec = run, cwd }) => {
   const what = `read the checks on ${String(sha).slice(0, 12)}`;
   const runs = pagedRows({ path: `repos/${repo}/commits/${sha}/check-runs`, key: "check_runs", what, exec, cwd });
   const statuses = pagedRows({ path: `repos/${repo}/commits/${sha}/status`, key: "statuses", what, exec, cwd });
+  const workflowRuns = runs.length
+    ? pagedRows({ path: `repos/${repo}/actions/runs`, query: `head_sha=${sha}&`, key: "workflow_runs", what, exec, cwd })
+    : [];
+  const workflowOf = new Map(workflowRuns.map((run) => [run.check_suite_id, { name: run.name, event: run.event }]));
   return [
-    ...latestPerSuite(runs).map((row) => ({ name: row.name, state: runState(row) })),
+    ...latestPerWorkflow(runs, workflowOf).map((row) => ({ name: row.name, state: runState(row) })),
     ...statuses.map((row) => ({ name: row.context, state: String(row.state ?? "").toUpperCase() })),
   ];
 };
@@ -105,7 +110,12 @@ export const recentMergeCommits = ({ repo, count, exec = run, cwd }) => {
   const pulls = restGet({ path: `repos/${repo}/pulls?state=closed&sort=updated&direction=desc&per_page=${PAGE_SIZE}`, what: "read the last closed PRs", exec, cwd });
   if (!Array.isArray(pulls)) throw new Error("gh could not read the last closed PRs: GitHub did not answer with a list");
   return pulls.filter((pull) => pull.merged_at && pull.merge_commit_sha).slice(0, count).map((pull) => {
-    const commit = restGet({ path: `repos/${repo}/commits/${pull.merge_commit_sha}`, what: `read the merge commit of #${pull.number}`, exec, cwd });
+    let commit;
+    try {
+      commit = restGet({ path: `repos/${repo}/commits/${pull.merge_commit_sha}`, what: `read the merge commit of #${pull.number}`, exec, cwd });
+    } catch {
+      return { number: pull.number, mergeCommit: { messageHeadline: "", parents: { totalCount: 0 } } };
+    }
     return { number: pull.number, mergeCommit: { messageHeadline: String(commit.commit?.message ?? "").split("\n")[0], parents: { totalCount: commit.parents?.length ?? 0 } } };
   });
 };
@@ -134,6 +144,15 @@ export const commentOn = ({ repo, number, body, exec = run, cwd }) =>
   exec(`gh api -X POST ${shellQuote(`repos/${repo}/issues/${number}/comments`)} -f ${shellQuote(`body=${body}`)}`, inDir(cwd));
 
 export const closeIssue = ({ repo, number, comment, exec = run, cwd }) => {
+  const read = exec(`gh api ${shellQuote(`repos/${repo}/issues/${number}`)}`, { ...inDir(cwd), maxBuffer: OUTPUT_LIMIT_BYTES });
+  if (failed(read)) return read;
+  let issue;
+  try {
+    issue = JSON.parse(read.stdout);
+  } catch {
+    return { status: 1, stdout: "", stderr: `#${number} did not read as JSON` };
+  }
+  if (issue.state === "closed") return { status: 0, stdout: "", stderr: "", alreadyClosed: true };
   const commented = commentOn({ repo, number, body: comment, exec, cwd });
   if (failed(commented)) return commented;
   return exec(`gh api -X PATCH ${shellQuote(`repos/${repo}/issues/${number}`)} -f state=closed -f state_reason=completed`, inDir(cwd));

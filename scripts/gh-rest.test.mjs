@@ -133,23 +133,33 @@ test("a gh that cannot read the repo names no repo and fails the preflight with 
 const runPage = (rows, total = rows.length) => (query) => ok({ total_count: total, check_runs: Number(query.get("page")) === 1 ? rows : [] });
 const statusPage = (rows) => (query) => ok({ total_count: rows.length, statuses: Number(query.get("page")) === 1 ? rows : [] });
 
-test("readChecksAt lists check runs and commit statuses over REST, keeping the newest run of a name in a suite", () => {
+test("readChecksAt lists check runs and commit statuses over REST, keeping the newest run of each workflow, event and name", () => {
   const { exec, calls } = restServer({
     [`repos/o/r/commits/${SHA}/check-runs`]: runPage([
-      { name: "test", status: "completed", conclusion: "failure", started_at: "2026-12-24T01:00:00Z", check_suite: { id: 1 } },
-      { name: "test", status: "completed", conclusion: "success", started_at: "2026-12-24T02:00:00Z", check_suite: { id: 1 } },
-      { name: "test", status: "in_progress", conclusion: null, started_at: "2026-12-24T01:30:00Z", check_suite: { id: 2 } },
+      { name: "test", status: "completed", conclusion: "cancelled", started_at: "2026-12-24T01:00:00Z", check_suite: { id: 1 } },
+      { name: "test", status: "completed", conclusion: "success", started_at: "2026-12-24T02:00:00Z", check_suite: { id: 2 } },
+      { name: "test", status: "in_progress", conclusion: null, started_at: "2026-12-24T01:30:00Z", check_suite: { id: 3 } },
+      { name: "deploy", status: "completed", conclusion: "failure", started_at: "2026-12-24T01:00:00Z", check_suite: { id: 9 } },
+      { name: "deploy", status: "completed", conclusion: "success", started_at: "2026-12-24T02:00:00Z", check_suite: { id: 10 } },
     ]),
     [`repos/o/r/commits/${SHA}/status`]: statusPage([{ context: "smoke/free", state: "pending" }]),
+    "repos/o/r/actions/runs": (query) => {
+      assert.equal(query.get("head_sha"), SHA);
+      return ok({ total_count: 3, workflow_runs: Number(query.get("page")) === 1 ? [
+        { check_suite_id: 1, name: "CI", event: "pull_request" },
+        { check_suite_id: 2, name: "CI", event: "pull_request" },
+        { check_suite_id: 3, name: "CI", event: "push" },
+      ] : [] });
+    },
   });
   assert.deepEqual(readChecksAt({ repo: "o/r", sha: SHA, exec }), [
-    { name: "test", state: "SUCCESS" }, { name: "test", state: "IN_PROGRESS" }, { name: "smoke/free", state: "PENDING" },
+    { name: "test", state: "SUCCESS" }, { name: "test", state: "IN_PROGRESS" }, { name: "deploy", state: "SUCCESS" }, { name: "smoke/free", state: "PENDING" },
   ]);
   assert.ok(calls.every((call) => !/graphql/.test(call)), calls.join("\n"));
 });
 
 test("readChecksAt refuses an answer it cannot read in full rather than return part of it", () => {
-  const statuses = { [`repos/o/r/commits/${SHA}/status`]: statusPage([]) };
+  const statuses = { [`repos/o/r/commits/${SHA}/status`]: statusPage([]), "repos/o/r/actions/runs": () => ok({ total_count: 0, workflow_runs: [] }) };
   for (const [runs, reason] of [
     [runPage([], 3), /listed 0 of 3/],
     [() => refused, /HTTP 403/],
@@ -211,16 +221,22 @@ test("markReady uses gh pr ready, falls back to the REST ready route, and throws
   assert.throws(() => markReady({ repo: "o/r", number: 7, exec: answers(refused, refused).exec }), /could not mark PR #7 ready/);
 });
 
-test("closeIssue comments first and closes only once the comment posted", () => {
+test("closeIssue skips a closed issue, comments first, and closes only once the comment posted", () => {
+  const issueAnswer = (state) => ok({ state });
   const calls = [];
   const exec = (command) => {
     calls.push(command);
+    if (/issues\/5'$/.test(command)) return issueAnswer("open");
     return command.includes("comments") ? refused : ok({});
   };
   assert.equal(closeIssue({ repo: "o/r", number: 5, comment: "Shipped.", exec }).status, 1);
-  assert.equal(calls.length, 1, "no close after a failed comment");
+  assert.equal(calls.filter((call) => /PATCH/.test(call)).length, 0, "no close after a failed comment");
+  const closed = [];
+  const already = closeIssue({ repo: "o/r", number: 5, comment: "Shipped.", exec: (command) => { closed.push(command); return issueAnswer("closed"); } });
+  assert.equal(already.status, 0);
+  assert.equal(closed.length, 1, "a closed issue gets no comment and no close");
   const done = [];
-  closeIssue({ repo: "o/r", number: 5, comment: "Shipped.", exec: (command) => { done.push(command); return ok({}); } });
-  assert.match(done[0], /issues\/5\/comments' -f 'body=Shipped\.'$/);
-  assert.match(done[1], /^gh api -X PATCH 'repos\/o\/r\/issues\/5' -f state=closed/);
+  closeIssue({ repo: "o/r", number: 5, comment: "Shipped.", exec: (command) => { done.push(command); return /issues\/5'$/.test(command) ? issueAnswer("open") : ok({}); } });
+  assert.match(done[1], /issues\/5\/comments' -f 'body=Shipped\.'$/);
+  assert.match(done[2], /^gh api -X PATCH 'repos\/o\/r\/issues\/5' -f state=closed/);
 });

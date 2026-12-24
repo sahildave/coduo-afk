@@ -32,3 +32,12 @@ test("a tie or an unreadable history falls back to a merge commit and says why",
   assert.equal(refused.method, "merge");
   assert.match(refused.evidence, /could not read the last merged PRs: .*HTTP 502/);
 });
+
+test("a merge commit that cannot be read counts as unknown, and the rest still decide", () => {
+  const { gh } = merged([
+    { number: 9, message: "Fix (#9)", parents: 1 },
+    { number: 8, message: "Add (#8)", parents: 1 },
+  ]);
+  const lossy = (command) => (command.includes("commits/m9") ? { status: 1, stdout: "", stderr: "gh: Bad Gateway (HTTP 502)" } : gh(command));
+  assert.deepEqual(pickMergeMethod({ gh: lossy, repo: "o/r" }), { method: "squash", evidence: "squash: 1 of the last 2 merged PRs (#9 unknown, #8 squash)" });
+});

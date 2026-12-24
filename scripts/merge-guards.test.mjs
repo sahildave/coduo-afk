@@ -128,7 +128,7 @@ const fakeGh = (script = []) => {
   const calls = [];
   const gh = (command) => {
     calls.push(command);
-    const hit = script.find(([pattern]) => pattern.test(command));
+    const hit = [...script, NO_WORKFLOWS].find(([pattern]) => pattern.test(command));
     if (!hit) throw new Error(`unscripted gh call: ${command}`);
     const answer = typeof hit[1] === "function" ? hit[1](command) : hit[1];
     return { status: 0, stdout: "", stderr: "", ...answer };
@@ -139,6 +139,7 @@ const fakeGh = (script = []) => {
 const prList = [/^gh api 'repos\/[^']+\/pulls\?/, { stdout: JSON.stringify([restPull({ number: 42 })]) }];
 const readyPrList = [prList[0], { stdout: JSON.stringify([restPull({ number: 42, isDraft: false })]) }];
 const HEAD_CHECKS = /\/commits\/\/(check-runs|status)\?/;
+const NO_WORKFLOWS = [/\/actions\/runs\?/, { stdout: JSON.stringify({ total_count: 0, workflow_runs: [] }) }];
 const asRun = ({ name, state }) => {
   const lower = state.toLowerCase();
   return ["queued", "in_progress", "pending", "waiting", "requested", "expected"].includes(lower) ? { name, status: lower, conclusion: null } : { name, status: "completed", conclusion: lower };

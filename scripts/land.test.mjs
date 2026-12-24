@@ -58,6 +58,7 @@ if (route === "repos/acme/app/pulls/42") say({
 if (route === "repos/acme/app/pulls/42/reviews") say(pageOf((pr.reviews ?? []).map((r) => ({ ...user(r), state: r.state, body: r.body, submitted_at: r.submittedAt }))));
 if (route === "repos/acme/app/issues/42/comments") say(pageOf((pr.comments ?? []).map((c) => ({ ...user(c), body: c.body, created_at: c.createdAt }))));
 if (route === "repos/acme/app/pulls") say([]);
+if (route === "repos/acme/app/actions/runs") say({ total_count: 0, workflow_runs: [] });
 const at = /^repos\\/acme\\/app\\/commits\\/([0-9a-f]{40})(\\/check-runs|\\/status)?$/.exec(route);
 if (at) {
   const [, sha, what] = at;

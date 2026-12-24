@@ -462,6 +462,7 @@ test("afk land starts the check after it merges, and keeps its exit code when th
     if (api.startsWith("issues/42/comments?")) return say(pr.comments.map((c) => ({ user: { login: c.author.login }, author_association: c.authorAssociation, body: c.body, created_at: c.createdAt })));
     if (api.startsWith(`commits/${head}/check-runs?`)) return say({ total_count: 1, check_runs: [{ name: "test", status: "completed", conclusion: "success" }] });
     if (api.startsWith(`commits/${head}/status?`)) return say({ total_count: 0, statuses: [] });
+    if (api.startsWith("actions/runs?")) return say({ total_count: 0, workflow_runs: [] });
     if (api === "pulls/42/merge") return say({ merged: true });
     if (command === "gh api 'repos/{owner}/{repo}'") return say({ full_name: REPO, owner: { login: "acme" }, default_branch: "main" });
     return { status: 1, stdout: "", stderr: "HTTP 404" };
