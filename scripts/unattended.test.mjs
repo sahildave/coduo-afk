@@ -82,7 +82,7 @@ test("the direct runtime's command hands the paragraph to claude byte for byte",
     const ran = spawnSync("sh", ["-c", command], { cwd: dir, encoding: "utf8" });
     assert.equal(ran.status, 0, ran.stderr);
     const argv = JSON.parse(readFileSync(streamPath, "utf8"));
-    assert.equal(argv[argv.indexOf("--append-system-prompt") + 1], agent.appendSystemPrompt);
+    assert.equal(readFileSync(argv[argv.indexOf("--append-system-prompt-file") + 1], "utf8"), agent.appendSystemPrompt);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
