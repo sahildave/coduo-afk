@@ -180,8 +180,8 @@ Read AGENTS.md and the task specification below. …
 ```
 
 The runner prepends explicit builder rules: do not merge or commit, do not touch the runner
-installation or `afk.config.json` / `docs/progress.md` / `docs/progress/` / `agent-auto.log` / `.afk/` / `.agent-locks/`
-/ `AGENTS.md` / `PLANNER.md` / `planning/`, do not touch dependency manifests or lockfiles, treat
+installation, any `AGENTS.md` or `.afk-setup/` folder at any depth, or `docs/progress.md` / `docs/progress/` / `agent-auto.log` / `.afk/` / `.agent-locks/`
+/ `PLANNER.md` / `planning/`, do not touch dependency manifests or lockfiles, treat
 allowed paths as advisory, run investigative/check commands as needed, and leave the implementation
 in the worktree. Merger agents receive a separate one-task prompt with the branch/base/current-tip
 data, verification result, branch diff, semantic-conflict instructions, and the requirement to
@@ -244,8 +244,8 @@ Therefore:
   `docs/architecture.md`.
 
 Never-writable by an agent (the runner reverts project-local changes even if a pattern matches):
-`.agent-locks/**`, `.afk/**`, `afk.config.json`, `docs/progress.md`, `docs/progress/**`, `agent-auto.log`, `planning/**`,
-`AGENTS.md`, `PLANNER.md`, dependency manifests, and lockfiles. `planning/**` stays protected even
+`.agent-locks/**`, `.afk/**`, `docs/progress.md`, `docs/progress/**`, `agent-auto.log`, `planning/**`,
+any `AGENTS.md` or `.afk-setup/` folder at any depth, `PLANNER.md`, dependency manifests, and lockfiles. `planning/**` stays protected even
 though the runner keeps no task files there any more — it costs nothing, and a project may still hold
 planning documents a builder has no business rewriting. The external coduo-afk installation is also
 off-limits. A project's own `scripts/**` is normal task code and may be listed in `allowedPaths`.
@@ -871,8 +871,8 @@ block, a set of child issues, and `afk.config.json` — check those, not a manif
 18. Every pattern uses only `*`, `**` and `?`; no `{`, `!` or `[`; no array is empty (an empty array
     allows nothing).
 19. Each task's `allowedPaths` covers every file its Scope names, including tests in `TEST_LOCATION`.
-20. No entry matches `.agent-locks/**`, `.afk/**`, `afk.config.json`, `docs/progress.md`, `docs/progress/**`,
-    `agent-auto.log`, `planning/**`, `AGENTS.md`, `PLANNER.md`, a dependency manifest or a lockfile —
+20. No entry matches `.agent-locks/**`, `.afk/**`, `docs/progress.md`, `docs/progress/**`, `agent-auto.log`,
+    `planning/**`, any `AGENTS.md` or `.afk-setup/` folder at any depth, `PLANNER.md`, a dependency manifest or a lockfile —
     the runner reverts those regardless, so listing one only hides work that will be thrown away.
 21. Concurrent-eligible tasks overlap as little as possible; scope is advisory and unchecked across
     lanes, so overlap surfaces as a merge conflict, not as a refusal to schedule.

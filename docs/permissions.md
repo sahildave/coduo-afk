@@ -106,7 +106,8 @@ Not a permission, but worth knowing: after the builder exits, `worker.mjs`
 manifests and lockfiles) or under `PROTECTED_PREFIXES` (`.afk-setup/`, so the
 config that says how a lane is verified and the prompt overrides that instruct
 the lane itself, and `docs/progress/`, where the runner writes each epic's
-table). That is a post-hoc revert, not a prohibition: the write
+table). Any `AGENTS.md` and any `.afk-setup/` folder is reverted too, at any
+depth, so an app's own rules in a repository with several apps are covered. That is a post-hoc revert, not a prohibition: the write
 happens and is then undone.
 
 ### `integrator`
