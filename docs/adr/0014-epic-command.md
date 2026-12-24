@@ -509,7 +509,8 @@ evidence" (#145).
 `declared` is for a ticket's "Allowed paths" section (`ticketPaths`), which is
 a list of paths and not prose. There a `.swift` file counts, and so does a
 folder with capitals written as a glob (`apps/Reader/**`) or alone in
-backticks. Without it a Swift builder got its own app's AGENTS.md as a
+backticks. `View+Extras.swift` keeps its whole name, and `Sources/Page*.swift`
+counts as its folder. Without it a Swift builder got its own app's AGENTS.md as a
 pointer. Other callers do not pass it: landing's one-way-door check and the
 epic clash check read prose, and their answers stay as they were.
 @returns {string[]} sorted, deduplicated

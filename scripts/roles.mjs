@@ -345,6 +345,7 @@ export const ROLES = {
     },
     phases: ['Read', 'Reconstruct', 'Sort', 'Write', 'Report'],
     pane: 'parent',
+    runsAwayFromRepoRoot: true,
     timeoutMs: null,
     processName: (epicId) => `agent-reflect-${epicId}`,
     laneKey: (epicId) => `reflect-${epicId}`,
@@ -373,7 +374,7 @@ export const ROLES = {
     },
     phases: ['Read', 'Judge', 'Answer'],
     pane: 'parent',
-    runsOutsideRepo: true,
+    runsAwayFromRepoRoot: true,
     timeoutMs: SUPERVISOR_TIMEOUT_MS,
     processName: (key) => `agent-supervise-${key}`,
     laneKey: (key) => `supervise-${key}`,
@@ -547,7 +548,7 @@ const repoInstructions = (scope, absolutePointers) => {
 };
 
 const appendedSystemPrompt = (role, scope) => {
-  const repo = repoInstructions(scope, Boolean(role.runsOutsideRepo));
+  const repo = repoInstructions(scope, Boolean(role.runsAwayFromRepoRoot));
   console.error(`ROLES: ${role.name} ${repo.summary}`);
   return [role.unattended ? unattendedInstruction() : '', hostInstruction(), repo.text].filter(Boolean).join('\n\n');
 };

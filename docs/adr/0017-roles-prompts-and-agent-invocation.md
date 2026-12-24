@@ -158,8 +158,9 @@ A ticket whose paths cover many apps inlines every app's AGENTS.md: about
 194,500 bytes for three builders of coduo-swiftui-apps epic 211. macOS has no
 such limit, so only cloud runs failed. The text goes to
 `<stream file>.system-prompt.md` (`.jsonl` dropped) beside the stream file,
-which no two launches share: each retry, checklist continuation and verifier
-nudge has its own.
+so two running agents never share one: each builder attempt, plan-review retry,
+checklist continuation and verifier nudge has its own. A later closeout pass
+reuses its role's folder and overwrites the file, as it does the stream.
 
 `--settings` stays inline. It holds deny rules, plugin and skill switches and
 hook paths, never instruction text: about 7,600 bytes for the largest role on

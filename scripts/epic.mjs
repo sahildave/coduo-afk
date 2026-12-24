@@ -267,13 +267,14 @@ const isAlternatives = (path) => path.split("/").every((segment) => ALTERNATIVE_
 const SELF_CLOSING_TAGS = new Set(["br", "hr", "img", "input", "meta", "link", "wbr", "col", "area", "base", "embed", "source", "track", "param"]);
 
 const SWIFT_FILE = /[^/]\.swift$/i;
+const SWIFT_NAME_GLOB = /^\*[\w+*-]*\.swift/i;
 
 const LOWERCASE_PATH = /^[a-z0-9._-]+(?:\/[a-z0-9._-]+)*$/;
 
 export const checkPaths = (command, { declared = false } = {}) => {
   const text = String(command ?? "");
   const found = new Set();
-  for (const match of text.matchAll(/[\w.][\w./-]*/g)) {
+  for (const match of text.matchAll(declared ? /[\w.][\w./+-]*/g : /[\w.][\w./-]*/g)) {
     const token = match[0].replace(/[.,;:)]+$/, "");
     const before = text[match.index - 1] ?? "";
     const after = text[match.index + token.length] ?? "";
@@ -282,8 +283,13 @@ export const checkPaths = (command, { declared = false } = {}) => {
     if (before === "@" || before === "\\") continue;
     const folder = path.includes("/") && before !== "/"
       && ((token.endsWith("/") && after === "*") || (before === "`" && after === "`"));
-    if (declared && (SWIFT_FILE.test(path) || folder)) {
+    const globTail = /\*\/?$/.test(text.slice(0, match.index));
+    if (declared && (folder || (SWIFT_FILE.test(path) && !globTail))) {
       found.add(path);
+      continue;
+    }
+    if (declared && path.includes("/") && SWIFT_NAME_GLOB.test(text.slice(match.index + token.length))) {
+      found.add(path.slice(0, path.lastIndexOf("/")));
       continue;
     }
     if (WORD_SEGMENTS.test(path)) continue;

@@ -810,15 +810,17 @@ test("under the budget, every nested file is inlined whatever the scope", () => 
   }
 });
 
-test("the supervisor, which runs outside the repo, gets pointers it can open; a builder's stay relative", () => {
+test("the supervisor and reflector, which run away from the repo root, get pointers they can open; a builder's stay relative", () => {
   const base = mkdtempSync(join(tmpdir(), "afk-ctx-scope-"));
   const saved = process.env.AFK_CONTEXT_HOME;
   try {
     const project = process.env.AFK_CONTEXT_HOME = scopedRepo(base);
-    const supervisor = roleAgent(roleFor("supervisor"), {}, "claude").appendSystemPrompt;
-    const paths = [...supervisor.matchAll(/^- `([^`]+)` \(\d+ bytes\)/gm)].map((match) => match[1]);
-    assert.deepEqual(paths, ["apps/a/AGENTS.md", "apps/b/AGENTS.md", "apps/c/CLAUDE.md"].map((rel) => join(project, rel)));
-    for (const path of paths) assert.ok(readFileSync(path, "utf8").includes("RULE"));
+    for (const name of ["supervisor", "reflector"]) {
+      const text = roleAgent(roleFor(name), {}, "claude").appendSystemPrompt;
+      const paths = [...text.matchAll(/^- `([^`]+)` \(\d+ bytes\)/gm)].map((match) => match[1]);
+      assert.deepEqual(paths, ["apps/a/AGENTS.md", "apps/b/AGENTS.md", "apps/c/CLAUDE.md"].map((rel) => join(project, rel)), name);
+      for (const path of paths) assert.ok(readFileSync(path, "utf8").includes("RULE"));
+    }
     const builder = roleAgent(roleFor("implementer"), {}, "claude").appendSystemPrompt;
     assert.match(builder, pointer("apps/a", "AGENTS.md"));
     assert.doesNotMatch(builder, /outside this task's paths/);

@@ -143,6 +143,12 @@ test("a ticket's Swift files and capitalised folders count as its paths", () => 
   assert.deepEqual(declaredPaths("- `apps/CalmReader`\n- `apps/calm/App/`"), ["apps/CalmReader", "apps/calm/App"]);
 });
 
+test("a ticket's Swift extension files and Swift name globs keep their folder", () => {
+  assert.deepEqual(declaredPaths("- `apps/Reader/Sources/View+Extras.swift`"), ["apps/Reader/Sources/View+Extras.swift"]);
+  assert.deepEqual(declaredPaths("- `apps/Reader/Sources/Page*.swift`"), ["apps/Reader/Sources"]);
+  assert.deepEqual(declaredPaths("- `apps/Reader/Page*View.swift`, `apps/Reader/Tests/**`"), ["apps/Reader", "apps/Reader/Tests"]);
+});
+
 test("a ticket's {a,b} glob counts as one path per alternative", () => {
   assert.deepEqual(declaredPaths("`Packages/{HotReload,StatesCanvas}/**`"), ["Packages/HotReload", "Packages/StatesCanvas"]);
   assert.deepEqual(

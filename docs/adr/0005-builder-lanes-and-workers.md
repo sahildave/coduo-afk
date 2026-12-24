@@ -616,9 +616,9 @@ The repository's instruction files as one block for the system prompt
 has none. Each file under its repo-relative path, so a nested one reads as
 scoped to its directory. Files left out by the scope (below) follow as one
 pointer line each: "`<dir>/AGENTS.md` (N bytes): read it before reading or
-changing anything under `<dir>/`". A role that runs outside the repo
-(`runsOutsideRepo`, the supervisor) gets absolute paths in those lines, because
-its working directory is an empty folder. The verifier needs none: it runs in a
+changing anything under `<dir>/`". A role that does not run
+at a checkout's root (`runsAwayFromRepoRoot`: the supervisor in an empty folder,
+the reflector in its own workspace) gets absolute paths in those lines. The verifier needs none: it runs in a
 checkout of the epic branch.
 
 ### `scripts/lane-context.mjs`: `export const laneInstructionPlan = (projectRoot, scope = null) => {`
