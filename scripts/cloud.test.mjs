@@ -40,7 +40,7 @@ test("`afk cloud` prints one JSON body and nothing else, with the project from t
 test("the marketplace is attached once when the project is the marketplace or --also names it", () => {
   assert.deepEqual(sources(task(ENV, `--repo=${MARKETPLACE_REPO}`)), [url(MARKETPLACE_REPO)]);
   assert.deepEqual(
-    sources(task(ENV, "--repo=acme/shop", `--also=${MARKETPLACE_REPO.toUpperCase()},acme/api,acme/shop`)),
+    sources(task(ENV, "--repo=acme/shop", `--also=${MARKETPLACE_REPO.toUpperCase()},${MARKETPLACE_REPO}.git,acme/api,acme/shop`)),
     [url("acme/shop"), url(MARKETPLACE_REPO), url("acme/api")],
   );
 });
@@ -91,8 +91,14 @@ test("the brief adds the marketplace by its checkout's path and never by its Git
   assert.match(text, /claude plugin marketplace add \/home\/user\/coduo-agents-marketplace/);
   assert.doesNotMatch(text, /marketplace add sahildave/);
   assert.match(text, /cd \/home\/user\/shop /);
-  assert.match(text, /worktreeSetup\.run/);
+  assert.match(text, /every path under `link` and `copy` must exist/);
   assert.doesNotMatch(text, /undefined/);
+});
+
+test("--note reaches the run's brief and stays out of the builders' launch command", () => {
+  const text = brief(task(ENV, "--repo=acme/shop", "--note=The owner released #12."));
+  assert.ok(text.endsWith("## For this run\n\nThe owner released #12."));
+  assert.doesNotMatch(/```bash\n([\s\S]*?)\n```/.exec(text)[1], /released/);
 });
 
 test("a remote url yields owner/name without any credential in it", () => {

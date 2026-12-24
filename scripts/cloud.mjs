@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { isMainModule, parseArgv, run } from "./lib.mjs";
 
 export const MARKETPLACE_REPO = "sahildave/coduo-agents-marketplace";
-export const CLOUD_FLAGS = ["repo", "also", "environment", "base", "instructions", "at"];
+export const CLOUD_FLAGS = ["repo", "also", "environment", "base", "instructions", "note", "at"];
 
 const MARKETPLACE = "coduo-agents";
 const CLOUD_HOME = "/home/user";
@@ -25,8 +25,9 @@ export const cloudRepos = (project, also = []) =>
   [project, MARKETPLACE_REPO, ...also].filter((slug, index, all) => all.findIndex((other) => sameRepo(other, slug)) === index);
 
 const requireSlug = (flag, value) => {
-  if (!/^[\w.-]+\/[\w.-]+$/.test(value)) throw new Error(`--${flag} needs owner/name, and got "${value}".`);
-  return value;
+  const slug = value.replace(/\.git$/, "");
+  if (!/^[\w.-]+\/[\w.-]+$/.test(slug)) throw new Error(`--${flag} needs owner/name, and got "${value}".`);
+  return slug;
 };
 
 const requireValue = (flags, name) => {
@@ -52,7 +53,7 @@ const launchCommand = ({ epic, base, instructions }) => {
   ].join("\n");
 };
 
-export const cloudBrief = ({ epic, project, repos, base, instructions }) => {
+export const cloudBrief = ({ epic, project, repos, base, instructions, note }) => {
   const checkout = checkoutOf(project);
   const marketplaceCheckout = checkoutOf(MARKETPLACE_REPO);
   const projectIsMarketplace = sameRepo(project, MARKETPLACE_REPO);
@@ -71,7 +72,7 @@ ${projectIsMarketplace ? "" : `${MARKETPLACE_REPO} is there to be read: push not
 1. Check that ${marketplaceCheckout} exists. If it is missing, say so first and stop.
 2. Go into the project and check out the base: \`cd ${checkout} && git fetch origin ${base} && git checkout ${base} && git merge --ff-only origin/${base}\`. Run every later command from there.
 3. Read the epic and its tickets: \`gh api repos/${project}/issues/${epic}\` and \`gh api --paginate repos/${project}/issues/${epic}/sub_issues\`. If they name work that must already be on ${base}, check that it is there. If it is not, report what is missing and stop.
-4. Set the project up: run each command under \`worktreeSetup.run\` in \`.afk-setup/config.yaml\`, in order. An empty list means there is nothing to run.
+4. Set the project up. First run its own cloud setup, if it has one: \`scripts/cloud-setup.sh\`, or what the \`SessionStart\` hook in \`.claude/settings.json\` runs. Then look at \`worktreeSetup\` in \`.afk-setup/config.yaml\`: every path under \`link\` and \`copy\` must exist in this checkout, or every builder fails. Create what is missing, for example \`node_modules\` with \`npm ci\` or the lockfile's own package manager. Then run each command under \`run\`, in order. Name in your first message anything you could not create.
 5. Run \`claude plugin marketplace list\`. If \`${MARKETPLACE}\` is not in it, run \`claude plugin marketplace add ${marketplaceCheckout}\`. Add it by that path only: adding it by its GitHub name fails here with a settings conflict.
 6. In the project's committed \`.claude/settings.json\`, find each plugin under \`enabledPlugins\` that is \`true\` and ends in \`@${MARKETPLACE}\`. Install each at user scope with \`claude plugin install <name>@${MARKETPLACE}\`.
 7. If a plugin does not install, name it in your first message and go on. A missing skill is not a reason to stop.
@@ -87,11 +88,11 @@ ${launchCommand({ epic, base, instructions })}
 
 Never use \`afk start\` or \`nohup\`: a detached run dies when this machine pauses.
 ${instructions === undefined ? "" : "Once `.afk/state.json` exists, read the instructions back from it and check that they match.\n"}The run reviews the plan first. If it refuses, report the refusal word for word and stop.
-Then wait. The session wakes when the command ends, so do not poll. If the run stops early or the machine was reclaimed, follow "If something stops" in \`docs/cloud.md\`.
+Then wait. The session wakes when the command ends, so do not poll. If the run stops early or the machine was reclaimed, follow "If something stops" in \`docs/cloud.md\`. To take a run over, add \`--take-over\` to the launch command above and keep its other flags.
 
 ## Tickets that belong to the Mac
 
-- A \`gate: before\` ticket that needs a Mac: the run parks there. Report and stop. The Mac builds it and closes out. At any other \`gate: before\` ticket, report and wait for the owner's word.
+- A \`gate: before\` ticket that needs a Mac: the run parks there. Report and stop. The Mac builds it and closes out. At any other \`gate: before\` ticket, use the owner's answer if this message holds it under "For this run". If it does not, report and wait for the owner's word.
 - The Mac check, a \`gate: after\` ticket: when only it is left, close out with Phase 5, steps 1 to 7, of the \`coduo-afk\` skill. The epic is not closed yet and \`afk close --redo\` refuses that, so step 6 is a rerun of the launch command without \`--accept\`.
 
 If you do not have that skill, close out like this, where \`afk\` is \`node ${RUNNER_DIR}/afk.mjs\`:
@@ -100,7 +101,7 @@ If you do not have that skill, close out like this, where \`afk\` is \`node ${RU
 2. Review the pull request's whole diff for bugs. Fix the confirmed ones and the open findings worth fixing in one pass on the epic branch, test what changed, commit, and review that commit once.
 3. Give every finding a fate. \`afk fate ${epic}\` lists them. Record each with \`afk fate ${epic} <finding-id> --fixed|--dropped|--accepted --reason="<sha, why, or ticket>"\`.
 4. If you committed anything, rerun the launch command without \`--accept\`, so that the review reads the new head. Give a fate to anything new, and make no second fix pass.
-5. Post one comment on the pull request with each finding, its fate, and its sha, reason or ticket.
+5. Post one comment on the pull request with each finding, its fate, and its sha, reason or ticket. End it with \`<!-- coduo-land-pr:reviewed <head sha> -->\`, using the full sha that the last review read.
 
 ## Never
 
@@ -110,10 +111,10 @@ If you do not have that skill, close out like this, where \`afk\` is \`node ${RU
 
 ## Report at the end
 
-Give the pull request, each ticket's state, each finding's fate, the plugins that did not install, and every step you could not do here, so that it can be done from the Mac.`;
+Give the pull request, each ticket's state, each finding's fate, the plugins that did not install, and every step you could not do here, so that it can be done from the Mac.${note === undefined ? "" : `\n\n## For this run\n\n${note}`}`;
 };
 
-export const cloudTask = ({ epic, project, also = [], environment, base = "main", instructions, at, now = new Date() }) => {
+export const cloudTask = ({ epic, project, also = [], environment, base = "main", instructions, note, at, now = new Date() }) => {
   const repos = cloudRepos(project, also);
   const name = `${project.split("/")[1]} AFK epic ${epic}`;
   return {
@@ -134,7 +135,7 @@ export const cloudTask = ({ epic, project, also = [], environment, base = "main"
             session_id: "",
             type: "user",
             parent_tool_use_id: null,
-            message: { role: "user", content: cloudBrief({ epic, project, repos, base, instructions }) },
+            message: { role: "user", content: cloudBrief({ epic, project, repos, base, instructions, note }) },
           },
         }],
       },
@@ -163,6 +164,7 @@ export const cloudTaskFromArgv = (argv, { cwd = process.cwd(), now = new Date() 
     environment: flags.environment,
     base: flags.base,
     instructions: flags.instructions,
+    note: flags.note,
     at: flags.at && startTime(flags.at, now),
     now,
   });

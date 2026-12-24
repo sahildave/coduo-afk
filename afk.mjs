@@ -78,7 +78,7 @@ export const COMMAND_FLAGS = {
   cos: ["mode", "kind", "ttl", "purpose", "notes-file", "auto", "id", "title", "why", "option", "rec", "from", "file", "append", "epic"],
   fate: ["epic", "finding", "accepted", "fixed", "dropped", "reason", "by"],
   land: ["repo", "dry-run"],
-  cloud: ["environment", "repo", "also", "base", "instructions", "at"],
+  cloud: ["environment", "repo", "also", "base", "instructions", "note", "at"],
   hub: ["port", "out", "url", "in", "snapshot"],
   selftest: null,
 };
@@ -706,6 +706,9 @@ export const HELP_SECTIONS = {
                                  --instructions="<text>"
                                        passed to \`afk epic\` in the cloud
                                        exactly as given
+                                 --note="<text>"      for the run itself, not the
+                                       builders: gate answers already given,
+                                       work that must be on the base
                                  --at=<UTC time>      start then, for example
                                        2026-12-25T02:00:00Z. Without it the task
                                        is off and waits to be fired by hand.

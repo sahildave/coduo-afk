@@ -52,15 +52,18 @@ You merge the pull request on github.com.
 
 For a scheduled task, run `afk cloud <n> --environment=env_…` in the project's checkout on your machine.
 It prints the JSON body for the `RemoteTrigger` tool's `create`, with the repositories and a brief that
-covers the steps below. It starts nothing. Add `--at=<UTC time>` to start the run at a set time. By hand:
+covers the steps below. It starts nothing. Add `--at=<UTC time>` to start the run at a set time, and
+`--note="…"` for what only this run needs to know, such as an answer already given for a gate. By hand:
 
 1. Attach two repositories to the session, always: the project, on its base branch, and the plugin
    marketplace `sahildave/coduo-agents-marketplace`. The marketplace is private, so the run can
    read it only when it is attached, and without it the run finds none of the skills.
    - A session with several repositories attached starts in the home folder, with the checkouts side by
      side (`/home/user/<repo>`), and runs no repository's hooks. So the project's own setup (`npm ci`,
-     skills) does not run. Ask Claude to go into the project and run it first: `worktreeSetup.run` in
-     `.afk-setup/config.yaml`, or the project's setup script (`scripts/cloud-setup.sh` in Gitsu).
+     skills) does not run. Ask Claude to go into the project and run it first: the project's setup
+     script if it has one (`scripts/cloud-setup.sh` in Gitsu), then whatever `worktreeSetup` in
+     `.afk-setup/config.yaml` links or copies and the fresh clone lacks (such as `node_modules`), then
+     `worktreeSetup.run`.
      Repositories attached to the environment count too.
    - Ask Claude to install, at user scope, each plugin that the project's `.claude/settings.json` enables
      from `coduo-agents`. If `claude plugin marketplace list` does not show `coduo-agents`, add it by the
@@ -90,6 +93,8 @@ Never use `afk start` here. It detaches the run, and an idle session's machine p
   ```bash
   node <path to coduo-afk>/afk.mjs epic <n> --runtime=direct --take-over
   ```
+
+  - Pass `--base=<branch>` again if the first run had it.
 
   - Use it only when the other machine is gone or its run is stopped. The runner cannot check that, so
     without the flag `afk epic` refuses to start. If both do run, the second to push is refused.
