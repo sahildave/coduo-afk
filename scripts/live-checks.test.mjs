@@ -206,13 +206,16 @@ test("the sibling target is a second lane, not a subdirectory of the first", () 
   assert.notEqual(ids.self, ids.sibling);
   const root = "/repo";
   const previous = process.env.AFK_WORKTREE_ROOT;
+  const previousHome = process.env.HOME;
   delete process.env.AFK_WORKTREE_ROOT;
+  process.env.HOME = "/home/afk-live-checks";
   let self, sibling;
   try {
     self = taskWorktree(root, ids.self);
     sibling = taskWorktree(root, ids.sibling);
   } finally {
     if (previous !== undefined) process.env.AFK_WORKTREE_ROOT = previous;
+    process.env.HOME = previousHome;
   }
   assert.ok(!sibling.startsWith(`${self}/`), `${sibling} nests inside ${self}`);
   assert.ok(!self.startsWith(`${sibling}/`), `${self} nests inside ${sibling}`);

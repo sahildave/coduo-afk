@@ -583,11 +583,17 @@ call:
 
 Never throws for its own reasons; a failed write is logged.
 
+A wrapped run's event also says whether the checkout was `clean` both before and after it. Untracked
+files count as dirty, and the paths under `isBaselineInertPath` do not. It never changes the outcome.
+
 ### `scripts/measure.mjs`: `const lockWaitS = meta.lockWaitS ?? null;`
 
 (#178) Seconds this gate waited for the machine-wide gate lock; null
 when the caller did not say. Only on the gate's own event, never on a
 recheck row, so a sum over events counts each wait once.
+
+`quietWaitS` sits beside it on a wrapped run's event: seconds spent waiting for
+a quiet host, null for a gate that does not wait for one.
 
 ### `scripts/measure.mjs`: `export const builderMeasures = (state) => {`
 
@@ -783,10 +789,10 @@ A different command list on the same tree is not a repeat.
 
 A FILE where the root directory should be: no mkdir under it can succeed.
 
-### `scripts/measure.test.mjs`: `t.after(() => { try { chmodSync(join(afk, "runs"), 0o700); } catch {} });`
+### `scripts/measure.test.mjs`: `mkdirSync(join(afk, "runs", "gate-events.jsonl"), { recursive: true });`
 
-The fixture's own cleanup is registered first and runs first; an empty
-read-only directory still removes, so this restore may find nothing.
+A directory where the event file should be: the write fails for root too,
+which a read-only `runs/` does not.
 
 ### `scripts/measure.test.mjs`: `const archive = join(base, "archive", "epic-9");`
 

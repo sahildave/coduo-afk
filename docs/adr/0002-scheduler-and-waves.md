@@ -1484,7 +1484,7 @@ attempts=1 while builder-2 from before the reset still holds denials.
 ### `scripts/wave-driver.test.mjs`: `const { dir, repo } = makeRepo();`
 
 The baseline skip treats the closeout sweep's paths as inert through its
-OWN predicate (`isBaselineInertPath` in auto.mjs). `branchWorkAheadOf` reads
+OWN predicate (`isBaselineInertPath` in sweep.mjs). `branchWorkAheadOf` reads
 `isStatusFlushPath`, and a wider one would read an evidence-only branch as
 "the runner's own bookkeeping" and resume over, or recreate, somebody's
 screenshots. This holds `isStatusFlushPath` where it was.
@@ -1518,7 +1518,7 @@ something else:
                    checks the wave against; without it review compares tasks
                    to tasks, which is the failure that section exists to stop.
 
-Fail direction (AGENTS.md, "Fail direction"): every guard here fails
+Fail direction (AGENTS.md): every guard here fails
 *closed**. This runs before a branch exists, which is the cheap moment to
 stop bad work, and the cost of a wrong refusal is one edit to a markdown file.
 

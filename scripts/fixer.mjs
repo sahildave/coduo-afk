@@ -4,7 +4,7 @@ import { atomicWrite, baselineCommands, isBookkeeping, pathAllowed, run, shellQu
 import { reportText } from "./agent-stats.mjs";
 import { modelCheck } from "./model-check.mjs";
 import { recordGate } from "./measure.mjs";
-import { withGateLock } from "./gate-lock.mjs";
+import { recordGateWait, withGateLock } from "./gate-lock.mjs";
 import { classifyGateFailure, earnsGateRerun, recordGateRerun } from "./supervisor.mjs";
 import { roleAgent, roleFor, rolePrompt, settingsArg } from "./roles.mjs";
 import { findingId, readFates } from "./fate.mjs";
@@ -778,6 +778,10 @@ export const runCloseoutGate = async ({
       record.fixSha = head;
       try {
         const outcome = await withGateLock({ root, config, epic: id, kind: "fix", say }, async ({ lockWaitS }) => {
+          if (state) {
+            recordGateWait(state, { lockWaitS });
+            saveState(state);
+          }
           const first = await recordGate({ root, kind: "fix", commands, lockWaitS }, () => runChecks({ commands, cwd: root }));
           if (first.ok) return first;
           record.failureReading = readGateFailure(first, changedFiles);
@@ -902,6 +906,7 @@ export const settleCloseoutFix = async ({
   report,
   say = () => {},
   runProof = (command, timeout) => runAsync(command, { cwd: root, timeout }),
+  onGateWait = () => {},
 }) => {
   const id = normalizeId(epicId ?? null);
   const head = headSha(root);
@@ -933,7 +938,8 @@ export const settleCloseoutFix = async ({
     .filter((entry, index, all) => all.findIndex((other) => sameProof(entry, other)) === index);
   const timeout = config.baselineTimeoutMs ?? DEFAULT_BASELINE_TIMEOUT_MS;
   const exitOf = (result) => (result?.timedOut ? CHECK_TIMEOUT_EXIT_CODE : result?.status ?? null);
-  const proofs = await withGateLock({ root, config, epic: id, kind: "proof", say }, async () => {
+  const proofs = await withGateLock({ root, config, epic: id, kind: "proof", say }, async ({ lockWaitS }) => {
+    onGateWait({ lockWaitS });
     const ran = [];
     for (const entry of toRun) {
       let result = await runProof(entry.command, timeout);

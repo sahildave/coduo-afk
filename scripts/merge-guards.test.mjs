@@ -20,7 +20,7 @@ import { loadConfig } from "./lib.mjs";
 import { parseDelegateFlags } from "./epic.mjs";
 import { runAuto } from "./auto.mjs";
 import { freePort } from "./free-port.mjs";
-import { readConfig, writeConfig } from "./test-helpers.mjs";
+import { readConfig, restPull, writeConfig } from "./test-helpers.mjs";
 
 process.env.AFK_WORKTREE_ROOT ??= mkdtempSync(join(tmpdir(), "afk-guards-worktrees-"));
 process.env.AFK_EPIC_ROOT ??= join(process.env.AFK_WORKTREE_ROOT, "epics");
@@ -136,7 +136,8 @@ const fakeGh = (script = []) => {
   gh.calls = calls;
   return gh;
 };
-const prList = [/^gh pr list/, { stdout: JSON.stringify([{ number: 42, state: "OPEN", isDraft: true }]) }];
+const prList = [/^gh api 'repos\/[^']+\/pulls\?/, { stdout: JSON.stringify([restPull({ number: 42 })]) }];
+const readyPrList = [prList[0], { stdout: JSON.stringify([restPull({ number: 42, isDraft: false })]) }];
 const checks = (rows, extra = {}) => [/^gh pr checks/, { stdout: JSON.stringify(rows), ...extra }];
 
 const ctxFor = (fx, extra = {}) => ({
@@ -275,7 +276,7 @@ test("must-fix-one-way fails on a door named by the line or by the fixer's files
 test("ci-green: success passes, a running check waits, a failed one fails, zero checks fail", () => {
   const fx = makeRepo();
   try {
-    const green = guard("ci-green", fx, { gh: fakeGh([prList, checks([{ name: "test", state: "SUCCESS" }, { name: "lint", state: "SKIPPED" }])]) });
+    const green = guard("ci-green", fx, { gh: fakeGh([readyPrList, checks([{ name: "test", state: "SUCCESS" }, { name: "lint", state: "SKIPPED" }])]) });
     assert.equal(green.status, "pass", green.evidence);
     assert.equal(green.evidence, "test: success, lint: skipped");
 
@@ -291,6 +292,193 @@ test("ci-green: success passes, a running check waits, a failed one fails, zero 
     const zero = guard("ci-green", fx, { gh: fakeGh([prList, [/^gh pr checks/, { status: 1, stdout: "", stderr: "no checks reported on the 'feat' branch" }]]) });
     assert.equal(zero.status, "fail");
     assert.match(zero.evidence, /zero checks/);
+  } finally {
+    cleanup(fx);
+  }
+});
+
+test("ci-green: a draft PR whose CI was skipped fails and names `gh pr ready`; a draft whose checks all ran passes", () => {
+  const fx = makeRepo();
+  try {
+    const skipped = guard("ci-green", fx, { gh: fakeGh([prList, checks([{ name: "check / check", state: "SKIPPED" }, { name: "lint", state: "SUCCESS" }])]) });
+    assert.equal(skipped.status, "fail", skipped.evidence);
+    assert.match(skipped.evidence, /PR #42 is a draft and its CI was skipped \(check \/ check\)/);
+    assert.match(skipped.evidence, /`gh pr ready 42`, wait for the checks, then rerun/);
+
+    const ran = guard("ci-green", fx, { gh: fakeGh([prList, checks([{ name: "test", state: "SUCCESS" }])]) });
+    assert.equal(ran.status, "pass", ran.evidence);
+
+    const red = guard("ci-green", fx, { gh: fakeGh([prList, checks([{ name: "test", state: "FAILURE" }, { name: "lint", state: "SKIPPED" }], { status: 1 })]) });
+    assert.equal(red.status, "fail");
+    assert.match(red.evidence, /test: failure/, "a red check stays visible beside a skipped one");
+  } finally {
+    cleanup(fx);
+  }
+});
+
+test("ci-green: a ready PR where no check ran fails; one success beside a skipped check passes", () => {
+  const fx = makeRepo();
+  try {
+    const onReady = (...states) => guard("ci-green", fx, { gh: fakeGh([readyPrList, checks(states.map((state, index) => ({ name: `c${index}`, state })))]) });
+    for (const states of [["SKIPPED"], ["SKIPPED", "NEUTRAL"], ["NEUTRAL"]]) {
+      const none = onReady(...states);
+      assert.equal(none.status, "fail", none.evidence);
+      assert.match(none.evidence, /no check ran on PR #42: c0: /);
+    }
+    assert.equal(onReady("SUCCESS", "SKIPPED").status, "pass");
+    assert.equal(onReady("SKIPPED", "IN_PROGRESS").status, "wait");
+  } finally {
+    cleanup(fx);
+  }
+});
+
+test("ci-green: with `merge.ci: none`, all checks skipped is decided by the green gate at the head, draft or ready", () => {
+  const fx = makeRepo();
+  try {
+    const none = { ...DOORS, launchStatus: "pre-launch", merge: { ci: "none" } };
+    const allSkipped = (list) => guard("ci-green", fx, { config: none, gh: fakeGh([list, checks([{ name: "deploy", state: "SKIPPED" }])]) });
+    for (const list of [prList, readyPrList]) {
+      const noGate = allSkipped(list);
+      assert.equal(noGate.status, "fail");
+      assert.match(noGate.evidence, /no green gate recorded at the head/);
+    }
+    writeCloseout(fx.root, fx.head, { gate: "passed" });
+    for (const list of [prList, readyPrList]) {
+      const viaGate = allSkipped(list);
+      assert.equal(viaGate.status, "pass", viaGate.evidence);
+      assert.match(viaGate.evidence, /no check ran \(deploy: skipped\).*fix gate passed/);
+    }
+  } finally {
+    cleanup(fx);
+  }
+});
+
+test("ci-green: zero checks name `gh pr ready` on a draft PR only", () => {
+  const fx = makeRepo();
+  try {
+    const draft = guard("ci-green", fx, { gh: fakeGh([prList, checks([])]) });
+    assert.equal(draft.status, "fail");
+    assert.match(draft.evidence, /zero checks.*`merge\.ci: none`.*`gh pr ready 42`/);
+
+    const ready = guard("ci-green", fx, { gh: fakeGh([readyPrList, checks([])]) });
+    assert.equal(ready.status, "fail");
+    assert.doesNotMatch(ready.evidence, /gh pr ready/);
+  } finally {
+    cleanup(fx);
+  }
+});
+
+const CI_HEAD = "a".repeat(40);
+const CI_MIDDLE = "b".repeat(40);
+const CI_CODE = "c".repeat(40);
+const checkRun = (name, conclusion, extra = {}) => ({ name, status: "COMPLETED", conclusion, startedAt: "2026-12-23T02:00:00Z", checkSuite: { workflowRun: null }, ...extra });
+const rollup = (nodes, hasNextPage = false) => ({ data: { repository: { object: { statusCheckRollup: nodes.length ? { contexts: { pageInfo: { hasNextPage }, nodes } } : null } } } });
+const ciHistory = ({ head = [], commits, at = {} }) => fakeGh([
+  readyPrList,
+  checks(head),
+  [/^gh api 'repos\/acme\/app\/pulls\/42'/, { stdout: JSON.stringify({ commits: commits.length + 1, head: { sha: CI_HEAD } }) }],
+  ...commits.map(({ sha, files, parents }) => [new RegExp(`/commits/${sha}'`), { stdout: JSON.stringify({ files: files.map((filename) => ({ filename })), parents: parents.map((parent) => ({ sha: parent })) }) }]),
+  ...Object.entries(at).map(([sha, answer]) => [new RegExp(`graphql.*sha=${sha}`), Array.isArray(answer) ? { stdout: JSON.stringify(rollup(answer)) } : answer]),
+]);
+const statusCommit = { sha: CI_HEAD, files: ["docs/progress.md"], parents: [CI_CODE] };
+
+test("ci-green: a head with no checks passes on the green checks before the runner's status commits, naming both commits", () => {
+  const fx = makeRepo();
+  try {
+    const green = [checkRun("check / check", "SUCCESS"), { context: "check", state: "SUCCESS" }];
+    const one = guard("ci-green", fx, { gh: ciHistory({ commits: [statusCommit], at: { [CI_CODE]: green } }) });
+    assert.equal(one.status, "pass", one.evidence);
+    assert.equal(one.evidence, "check / check: success, check: success at cccccccccccc, and only the runner's status files changed from there to the head aaaaaaaaaaaa");
+
+    const two = guard("ci-green", fx, { gh: ciHistory({
+      commits: [{ ...statusCommit, parents: [CI_MIDDLE] }, { sha: CI_MIDDLE, files: [".afk-runs/7/ACTION-REQUIRED.md"], parents: [CI_CODE] }],
+      at: { [CI_MIDDLE]: [], [CI_CODE]: green },
+    }) });
+    assert.equal(two.status, "pass", two.evidence);
+  } finally {
+    cleanup(fx);
+  }
+});
+
+const HABIT_TRACKER_E68FC2D0_CHECKS = [{ __typename: "CheckRun", name: "Proof", status: "COMPLETED", conclusion: "SKIPPED", startedAt: "2026-12-23T10:37:02Z", checkSuite: { workflowRun: null } }];
+const SKIPPED_HEAD = HABIT_TRACKER_E68FC2D0_CHECKS.map(({ name, conclusion }) => ({ name, state: conclusion }));
+
+test("ci-green: status commits with only the skipped Proof check of habit-tracker e68fc2d0 pass on the green check before them", () => {
+  const fx = makeRepo();
+  try {
+    const commits = [{ ...statusCommit, parents: [CI_MIDDLE] }, { sha: CI_MIDDLE, files: ["docs/progress/104.md"], parents: [CI_CODE] }];
+    const resultFor = (earlier) => guard("ci-green", fx, { gh: ciHistory({ head: SKIPPED_HEAD, commits, at: { [CI_MIDDLE]: HABIT_TRACKER_E68FC2D0_CHECKS, [CI_CODE]: earlier } }) });
+    const green = resultFor([checkRun("check", "SUCCESS")]);
+    assert.equal(green.status, "pass", green.evidence);
+    assert.equal(green.evidence, "check: success at cccccccccccc, and only the runner's status files changed from there to the head aaaaaaaaaaaa");
+    assert.equal(resultFor([checkRun("check", "FAILURE")]).status, "fail");
+    assert.equal(resultFor([checkRun("check", null, { status: "IN_PROGRESS" })]).status, "wait");
+  } finally {
+    cleanup(fx);
+  }
+});
+
+test("ci-green: a real change with only a skipped check is refused with the same message as before", () => {
+  const fx = makeRepo();
+  try {
+    const refused = guard("ci-green", fx, { gh: ciHistory({
+      head: SKIPPED_HEAD,
+      commits: [{ ...statusCommit, files: ["docs/progress/104.md", "src/app.js"] }],
+      at: { [CI_CODE]: [checkRun("check", "SUCCESS")] },
+    }) });
+    assert.equal(refused.status, "fail", refused.evidence);
+    assert.equal(refused.evidence, "no check ran on PR #42: Proof: skipped. Wait for one to succeed, then rerun");
+  } finally {
+    cleanup(fx);
+  }
+});
+
+test("ci-green: a head with a real change and no checks fails, on top of or under a status commit", () => {
+  const fx = makeRepo();
+  try {
+    const green = [checkRun("check", "SUCCESS")];
+    const histories = [
+      { commits: [{ ...statusCommit, files: ["docs/progress.md", "src/app.js"] }], at: { [CI_CODE]: green } },
+      { commits: [{ ...statusCommit, parents: [CI_MIDDLE] }, { sha: CI_MIDDLE, files: ["src/app.js"], parents: [CI_CODE] }], at: { [CI_MIDDLE]: [], [CI_CODE]: green } },
+    ];
+    for (const history of histories) {
+      const refused = guard("ci-green", fx, { gh: ciHistory(history) });
+      assert.equal(refused.status, "fail", refused.evidence);
+      assert.match(refused.evidence, /zero checks/);
+    }
+  } finally {
+    cleanup(fx);
+  }
+});
+
+test("ci-green: a red or running check on the head decides, and so does the newest run on the earlier commit", () => {
+  const fx = makeRepo();
+  try {
+    const statusOf = (options) => guard("ci-green", fx, { gh: ciHistory({ commits: [statusCommit], ...options }) }).status;
+    const green = checkRun("check", "SUCCESS");
+    const later = "2026-12-23T03:00:00Z";
+    assert.equal(statusOf({ head: [{ name: "check", state: "FAILURE" }], at: { [CI_CODE]: [green] } }), "fail");
+    assert.equal(statusOf({ head: [{ name: "check", state: "PENDING" }], at: { [CI_CODE]: [green] } }), "wait");
+    assert.equal(statusOf({ at: { [CI_CODE]: [checkRun("check", "FAILURE")] } }), "fail");
+    assert.equal(statusOf({ at: { [CI_CODE]: [green, checkRun("check", "FAILURE", { startedAt: later })] } }), "fail");
+    assert.equal(statusOf({ at: { [CI_CODE]: [checkRun("check", "FAILURE"), { ...green, startedAt: later }] } }), "pass");
+    assert.equal(statusOf({ at: { [CI_CODE]: [green, checkRun("check", null, { status: "QUEUED", startedAt: null })] } }), "wait");
+  } finally {
+    cleanup(fx);
+  }
+});
+
+test("ci-green: earlier checks that cannot all be read are not counted, and the refusal says why", () => {
+  const fx = makeRepo();
+  try {
+    for (const [answer, reason] of [
+      [{ status: 1, stderr: "gh: Bad Gateway (HTTP 502)" }, /zero checks.*could not read the checks of cccccccccccc \(gh: Bad Gateway/],
+      [{ stdout: JSON.stringify(rollup([checkRun("check", "SUCCESS")], true)) }, /zero checks.*more than 100/],
+    ]) {
+      const refused = guard("ci-green", fx, { gh: ciHistory({ commits: [statusCommit], at: { [CI_CODE]: answer } }) });
+      assert.equal(refused.status, "fail", refused.evidence);
+      assert.match(refused.evidence, reason);
+    }
   } finally {
     cleanup(fx);
   }

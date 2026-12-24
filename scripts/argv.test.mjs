@@ -14,7 +14,7 @@ const afkCodex = fileURLToPath(new URL("../afk-codex.mjs", import.meta.url));
 
 const HELP_TEXT_FLAGS = {
   validate: ["repo", "base", "json", "epic-body", "plan-review", "unattended"],
-  epic: ["repo", "base", "runtime", "worktree", "instructions", "task", "accept", "force", "delegate", "delegate-condition", "delegate-evidence", "delegated", "waive-user-facing", "epic-body", "unattended"],
+  epic: ["repo", "base", "runtime", "worktree", "instructions", "task", "accept", "force", "delegate", "delegate-condition", "delegate-evidence", "delegated", "waive-user-facing", "epic-body", "unattended", "take-over"],
   verify: ["repo", "base", "reuse", "json", "markdown", "full"],
   merge: ["repo", "root", "dry-run", "wait"],
   review: ["repo", "base"],

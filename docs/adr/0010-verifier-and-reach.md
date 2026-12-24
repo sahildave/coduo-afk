@@ -410,7 +410,7 @@ was doing its job the whole time and the runner was throwing the answer away.
 as an object, so widening the opener costs nothing: a ```` ```js ```` block simply
 fails JSON.parse and is skipped, which is what it was always meant to do.
 
-### `scripts/verifier.mjs`: `export const lastJsonBlock = (text) => {`
+### `scripts/verifier.mjs`: `export const lastJsonBlock = (text, accepts = () => true) => {`
 
 The last fenced block in the text that parses as a JSON object.
 
@@ -437,6 +437,13 @@ summary and findings".
 A block in the report's shape, even an empty one (#74): the keys a report
 carries, whatever their contents. Looser than `looksLikeReview`, which wants
 content, because a clean review of an epic with no criteria has none.
+
+### `scripts/verifier.mjs`: `const lastReportBlock = (text) => lastJsonBlock(text, reportShaped) ?? lastJsonBlock(text);`
+
+The report in the agent's messages: the last block in the report's shape, so a
+later message with an unrelated JSON object, even `{}`, does not replace it.
+With no such block the last object of any shape is used, as before. The parser
+and the nudge check both read through here, so they agree on what was reported.
 
 ### `scripts/verifier.mjs`: `const wholeJsonObject = (text) => {`
 
@@ -703,6 +710,18 @@ The Reach arithmetic, recomputed here for the same reason as every number
 above it: `verifierDecision` blocks on these two, so a model-supplied
 total would be a model deciding its own verdict.
 
+### `scripts/verifier.mjs`: `export const findingsOnlyInProse = (text, report) => {`
+
+(coduo-afk#109) What the review says in prose and leaves out of its JSON. A
+prose line restates a reported finding when at least half of its longer words
+are in that finding and, if it names a file, the finding names the same file.
+The same rule broken in a second file is therefore a second finding.
+
+It is a word match and it errs toward listing: a section label or a "no
+violation" line can appear. A person dismisses that in a second, and nobody can
+dismiss a finding they never saw. For the same reason the lines are listed and
+counted only. They never become structured findings and never reach the fixer.
+
 ### `scripts/verifier.mjs`: `export const parseVerifierOutput = ({`
 
 The whole of "prose in, report out". Pure, total, and never throws.
@@ -722,7 +741,8 @@ miss would cost the human the only artifact that ran.
 ### `scripts/verifier.mjs`: `file = "",`
 
 What the agent wrote to the scratch path the runner handed it, when it
-wrote anything. The file is the channel; `text` is the fallback behind it.
+wrote anything. The messages (`text`) are the normal channel (#90). A file is
+optional, and is read first when it holds a JSON object.
 
 ### `scripts/verifier.mjs`: `problems.push(`
 
@@ -732,19 +752,22 @@ caller halt. This module halts nothing because it owns no loop.
 
 ### `scripts/verifier.mjs`: `const fileBlock = lastJsonBlock(file) ?? wholeJsonObject(file);`
 
-The file first, the harvested prose second. A stale timer can wake an agent
-after it answers and overwrite its final message; it cannot overwrite a file
-the agent already closed. But a missing file must never cost a review that
-ran — losing one to a transport is worse than reading one out of prose — so
-this falls back rather than failing, and says which channel it used.
+The messages are the normal channel (#90): the built-in prompt asks for no
+file, because the shell check refuses a heredoc that holds JSON. A file at the
+scratch path is still read first when one is there, for a project prompt that
+asks for one. A stale timer that wakes the agent after it answers does not
+lose the report: every message is read and the last report-shaped block wins,
+so only a later block in the report's own shape could displace it.
 The scratch file is a dedicated machine channel, so a whole-file JSON
 object is unambiguous. The transcript stays fenced-only because its prose
 may quote arbitrary JSON that is not the final report.
 
 ### `scripts/verifier.mjs`: `const reportChannel = meta.reportPath ? (fileBlock ? "file" : "transcript") : null;`
 
-Which channel the report came from is recorded either way, but only the
-fallback is a `problem`: `problems` renders as ⚠️ in the markdown and is
+Which channel the report came from is recorded either way, but only a file
+that is present and unusable is a `problem` (#90). A missing file is the normal
+path: `file` is null then, and "" for a file that is empty or cannot be read.
+`problems` renders as ⚠️ in the markdown and is
 copied wholesale into `verifierDecision`'s `blocking` on any non-ok run, so
 filing the healthy path there put a warning on every clean review and a
 spurious blocker on every failed one.
@@ -797,7 +820,7 @@ the tree it read and for no other.
 ### `scripts/verifier.mjs`: `reportChannel,`
 
 "file" — the agent wrote the scratch path the runner handed it;
-"transcript" — nothing usable was there and the prose was harvested;
+"transcript" — the agent's messages, the normal path;
 null — no scratch path was in play (the pure parse tests).
 
 ### `scripts/verifier.mjs`: `outstanding: meta.outstanding ?? [],`
@@ -824,10 +847,14 @@ builds for epic close — decides what that word is worth. Making this return a
 transition is exactly the design docs/epic-schema.md rejects, so the type is
 the guard rail.
 
-  inconclusive     no usable report; the review did not happen
+  inconclusive     no usable report, or `/code-review` is listed in `skipped`:
+                   the review did not run
   must-fix         blockers, or an explicit must-fix list
   criteria-unmet   the review is clean but stated criteria are not met
-  clean            no blockers, no must-fix, no unmet criterion
+  clean            `/code-review` ran; no blockers, no must-fix, no unmet criterion
+
+A skipped `/code-review` ranks below `must-fix` and `criteria-unmet`: a problem
+found by hand is still a problem.
 
 `clean` never means "close the epic". `unknown` criteria are surfaced in
 `notes` rather than folded into the recommendation, because "nobody checked"
@@ -954,7 +981,8 @@ blocker that had been deleted hours earlier. Omit it and nothing changes.
 
 ### `scripts/verifier.mjs`: `export const verifierScratchReportPath = (epicId) =>`
 
-Where the verifier agent is asked to write its fenced report.
+Where the runner looks for a report file. The built-in prompt does not ask for
+one (#90); a project's own prompt can, through the mark below.
 
 Not under `.afk/`: the agent runs in a disposable detached checkout and the
 project's own tree is outside every `allowWrite` entry its sandbox enforces
@@ -972,7 +1000,8 @@ chmods the directory to 0700 and removes it when the review is parsed.
 
 ### `scripts/verifier.mjs`: `export const VERIFIER_REPORT_PATH_MARK = "@@AFK_REPORT_PATH@@";`
 
-The mark `prompts/verifier.md` carries for that path. Not a `{{...}}`
+The mark a project's own `.afk-setup/prompts/verifier.md` can carry for that
+path; the built-in prompt no longer does (#90). Not a `{{...}}`
 template mark: the value set for this role's marks is assembled in
 scripts/roles.mjs `verifierPrompt`, and `render` blanks any mark that set
 does not name — so a `{{reportPath}}` would be erased before this module
@@ -1019,11 +1048,9 @@ the whole point of that refactor.
 The filesystem boundary this role's Codex command needs, and the scratch
 directory it must be able to write.
 
-`prompts/verifier.md` tells the agent that the report path is writable and to
-write it with a heredoc; nothing enforced that under Codex, where the role
-renders to `--sandbox read-only` and can write nothing at all — so every
-`afk-codex` closeout lost the file channel and fell back to harvesting the
-final prose, which AGENTS.md records as the failure that reads as clean.
+A project's own prompt may still ask for the report file, and under Codex the
+role renders to `--sandbox read-only` and can write nothing at all. The built-in
+prompt asks for no file (#90).
 
 Two parts, and the second is what makes the first safe:
 
@@ -1172,13 +1199,12 @@ The nudge's own bound. The first session already did the review; the nudge
 only has to re-run what it was waiting on and write the report, so it gets
 ten minutes — or the role's own timeout, if that is shorter.
 
-### `scripts/verifier.mjs`: `export const verifierNudge = (reportPath, { waiting = true } = {}) =>`
+### `scripts/verifier.mjs`: `export const verifierNudge = ({ waiting = true } = {}) =>`
 
 The nudge text, by cause. `waiting`: the session promised to come back to a
-background command. Otherwise it finished and no report arrived by either
-channel (#74: its heredoc to the report path was refused, and its final
-message carried no block), so it asks for the block in the final message,
-the channel no shell check can refuse.
+background command. Otherwise it finished and no report arrived (#74). Both
+ask for the block in the final message, the channel no shell check can refuse,
+and neither asks for a file (#90).
 
 ### `scripts/verifier.mjs`: `export const runVerifier = async ({`
 
@@ -1263,7 +1289,7 @@ Kept for the nudge, if one is needed, and removed below if not.
 
 ### `scripts/verifier.mjs`: `reportPath,`
 
-The path prompts/verifier.md tells the agent to write. Under Codex it
+The path a project's own prompt may tell the agent to write. Under Codex it
 is only writable because the spawn grants it.
 
 ### `scripts/verifier.mjs`: `let nudge = null;`
@@ -1279,7 +1305,7 @@ way — a review is never lost for want of a nudge.
 A report already in hand, by either channel, is never nudged: the wait is
 then chatter after the answer, and a nudge would buy a second session.
 
-### `scripts/verifier.mjs`: `return [lastJsonBlock(scratch) ?? wholeJsonObject(scratch), lastJsonBlock(reportText(raw))].some(counts);`
+### `scripts/verifier.mjs`: `return [lastJsonBlock(scratch) ?? wholeJsonObject(scratch), lastReportBlock(reportText(raw))].some(counts);`
 
 A REVIEW, not any fenced JSON: a quoted verification.json parses too.
 
@@ -1308,7 +1334,7 @@ the whole report `auth_failed`. Its transcript stays on disk.
 
 The default spawn keeps its checkout for a nudge that did not happen.
 
-### `scripts/verifier.mjs`: `let fileText = "";`
+### `scripts/verifier.mjs`: `let fileText = null;`
 
 Copied back under `.afk/` before the scratch copy goes, so the artifact a
 human reads is the one the agent actually handed over.
@@ -1623,15 +1649,15 @@ An unknown commit or no repo at all. An unanswerable question is not evidence of
 
 ### `scripts/verifier.test.mjs`: `const scratchPath = (root) => join(root, "scratch-report.md");`
 
---------------------------------------------------------------------------- The report as a FILE, with the harvested prose as the fallback ---------------------------------------------------------------------------
+--------------------------------------------------------------------------- The report in the messages, with an optional FILE read first ---------------------------------------------------------------------------
 
-docs/failure-modes.md R1 again, one layer lower. "a report followed by post-answer chatter is still the report" above fixed the harvest by reading the whole transcript instead of the final message. It did not change the fact that the verdict travels as prose: anything that can wake an agent after it answers can still overwrite the answer, and an empty report reads as clean.
+docs/failure-modes.md R1 again, one layer lower. "a report followed by post-answer chatter is still the report" above fixed the harvest by reading the whole transcript instead of the final message. It did not change the fact that the verdict travels as prose: anything that could wake an agent after it answered could still overwrite the answer, and an empty report reads as clean.
 
-So the runner now hands the agent a writable scratch path and asks for the fenced block to be written there as well. The file is the channel; the prose is the fallback, because losing a review to a missing file would be worse than reading one out of prose. Which channel actually carried it is recorded in `problems`, so a fallback is visible rather than silent.
+So the runner handed the agent a writable scratch path and asked for the fenced block to be written there as well. The shell check refused that heredoc on most closeouts, so since #90 the messages are the channel and the built-in prompt asks for no file. The last report-shaped block in them wins, so a later unrelated JSON block does not overwrite the answer. A file is still read first if one is present, and is a `problem` only when it is present and unusable.
 
 ### `scripts/verifier.test.mjs`: `const root = workspace();`
 
-The fail-open guarantee, and the reason this test was written before the prompt asked for a file at all: with nothing at the scratch path, the review still has to come back.
+The normal path since #90: with nothing at the scratch path, the review comes back and nothing is a problem.
 
 ### `scripts/verifier.test.mjs`: `writeFileSync(scratch, agentText(fileBlock, "written by the agent\n"));`
 
@@ -1645,9 +1671,9 @@ And the prose the human reads is still the transcript, not the file.
 
 Live Codex smoke #45 wrote the dedicated scratch report as a plain JSON object. The content was valid, but the parser only searched for fenced blocks and silently fell back to the transcript.
 
-### `scripts/verifier.test.mjs`: `assert.equal(named(fallback).length, 1, JSON.stringify(fallback.problems));`
+### `scripts/verifier.test.mjs`: `assert.deepEqual(fromMessages.problems, [], "a healthy review has nothing to warn about");`
 
-The fallback is a degradation and says so. The healthy path is NOT a problem: `problems` renders as ⚠️ and becomes `verifierDecision`'s `blocking` list on a non-ok run, so a line filed there for the channel that worked warned on every clean review and blocked on every failed one.
+Neither healthy channel is a problem: `problems` renders as ⚠️ and becomes `verifierDecision`'s `blocking` list on a non-ok run, so a line filed there for the channel that worked warned on every clean review and blocked on every failed one.
 
 ### `scripts/verifier.test.mjs`: `test("the derived scratch report path is unique per run", () => {`
 
@@ -1655,7 +1681,7 @@ The scratch path is where the verdict comes from, so it must not be a fixed loca
 
 ### `scripts/verifier.test.mjs`: `test("a Codex verifier can write the report path its prompt names", () => {`
 
-prompts/verifier.md tells the agent that the scratch report path is writable and to write it with a heredoc. Under Codex nothing enforced that: the role renders to `--sandbox read-only`, the heredoc fails, and the review silently degrades to harvesting the final prose — the outcome AGENTS.md records as "an empty report reads as clean". These pin the enforcement.
+A project's own prompt may ask for the report file. Under Codex the role renders to `--sandbox read-only`, so that write fails unless the spawn grants it. These pin the grant.
 
 ### `scripts/verifier.test.mjs`: `assert.equal(plan.agent.sandbox, "workspace-write");`
 

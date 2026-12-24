@@ -1,6 +1,8 @@
 import { existsSync } from "node:fs";
 import { configPath, currentRepo, isMainModule, loadConfig, run, shellQuote } from "./lib.mjs";
 import { pickMergeMethod, renderGuardLine } from "./merge.mjs";
+import { checkStates, ciBeforeStatusCommits, mergeChecksGuard, noCheckRan } from "./merge-checks.mjs";
+import { checkMainAfterMerge, startMainCheck } from "./main-check.mjs";
 import { landReviewGuard } from "./pr.mjs";
 
 const PASS_STATES = new Set(["SUCCESS", "SKIPPED", "NEUTRAL"]);
@@ -21,15 +23,18 @@ const ciGreen = ({ gh, repo, number, config }) => {
     if (/no checks reported/i.test(`${result.stderr ?? ""}${result.stdout ?? ""}`)) checks = [];
     else return check(name, "fail", `gh could not list the checks on PR #${number}: ${String(result.stderr ?? "").trim() || "no output"}`);
   }
-  if (!checks.length) {
-    return config?.merge?.ci === "none"
-      ? check(name, "pass", "zero checks, `merge.ci: none` in .afk-setup/config.yaml")
-      : check(name, "fail", `PR #${number} has zero checks, so nothing says it is green (set \`merge.ci: none\` if this project has no CI)`);
+  const ciNone = config?.merge?.ci === "none";
+  const earlier = ciNone || !noCheckRan(checkStates(checks)) ? null : ciBeforeStatusCommits({ repo, number, headChecks: checks, gh });
+  if (earlier) checks = earlier.checks;
+  const listed = `${checks.map((row) => `${row.name}: ${String(row.state).toLowerCase()}`).join(", ")}${earlier?.where ?? ""}`;
+  const states = checkStates(checks);
+  if (ciNone && noCheckRan(states)) {
+    return check(name, "pass", `${checks.length ? `no check ran (${listed})` : "zero checks"}, \`merge.ci: none\` in .afk-setup/config.yaml`);
   }
-  const listed = checks.map((row) => `${row.name}: ${String(row.state).toLowerCase()}`).join(", ");
-  const states = checks.map((row) => String(row.state ?? "").toUpperCase());
+  if (!checks.length) return check(name, "fail", `PR #${number} has zero checks, so nothing says it is green (set \`merge.ci: none\` if this project has no CI)${earlier.unread}`);
   if (states.some((state) => !PASS_STATES.has(state) && !WAIT_STATES.has(state))) return check(name, "fail", listed);
   if (states.some((state) => WAIT_STATES.has(state))) return check(name, "wait", listed);
+  if (noCheckRan(states)) return check(name, "fail", `no check ran on PR #${number}: ${listed}. Wait for one to succeed, then rerun${earlier.unread}`);
   return check(name, "pass", listed);
 };
 
@@ -66,7 +71,7 @@ const ownerApproval = (pr, owner, { delegated = false } = {}) => {
   return check(name, "pass", `${loginOf(last.entry)} ${last.how}${last.entry.submittedAt ?? last.entry.createdAt ? ` at ${last.entry.submittedAt ?? last.entry.createdAt}` : ""}`);
 };
 
-export const cli = (args = process.argv.slice(2), { root = process.cwd(), gh = run } = {}) => {
+export const cli = (args = process.argv.slice(2), { root = process.cwd(), gh = run, startCheck = startMainCheck } = {}) => {
   const say = (line) => console.log(line);
   const flag = (name) => {
     const at = args.findIndex((arg) => arg === `--${name}` || arg.startsWith(`--${name}=`));
@@ -112,7 +117,15 @@ export const cli = (args = process.argv.slice(2), { root = process.cwd(), gh = r
   if (pr.isDraft) { say(`LAND: #${number} is a draft; mark it ready first.`); return 1; }
 
   const owner = repo.split("/")[0];
-  const checks = [ciGreen({ gh: exec, repo, number, config }), notABasePush(pr), ownerApproval(pr, owner, { delegated }), landReviewGuard(pr)];
+  const review = landReviewGuard(pr);
+  const ci = ciGreen({ gh: exec, repo, number, config });
+  const checks = [
+    ci,
+    notABasePush(pr),
+    ownerApproval(pr, owner, { delegated }),
+    review,
+    mergeChecksGuard({ repo, number, head: pr.headRefOid, gh, review, ci }),
+  ];
   for (const result of checks) say(`  ${renderGuardLine(result)}`);
   if (checks.some((result) => result.status !== "pass")) {
     say(`LAND: not merged; ${checks.filter((result) => result.status !== "pass").map((result) => result.name).join(", ")} did not pass.`);
@@ -132,6 +145,9 @@ export const cli = (args = process.argv.slice(2), { root = process.cwd(), gh = r
     return 1;
   }
   say(`LAND: merged #${number} into ${pr.baseRefName} (${method}, head ${String(pr.headRefOid).slice(0, 12)}).`);
+  checkMainAfterMerge({
+    root, repo, branch: pr.baseRefName, config, exec: gh, start: startCheck, say: (line) => say(`LAND: ${line}`),
+  });
   if (delegated) {
     const note = [
       "<!-- afk:land-delegated -->",

@@ -81,14 +81,15 @@ oneWayDoors:
 
 # When an epic closes, the runner removes that epic's own `.afk-runs/<id>/` and
 # `.agents/evidence/<id>/` in one final commit, after the closeout review has
-# read them. Nothing reads them after that. `false` keeps them on the branch.
+# read them. The Orchestrator publishes the images on the PR's Artifacts tab from
+# the commit before it. `false` keeps them on the branch.
 # sweepRunArtefacts: true
 
 agent:
   timeoutMs: 5400000
   # Lanes run direct by default. herdr is opt-in, for attended runs.
   # runtime: herdr
-  # model: claude-opus-5-5
+  # model: claude-opus-5-6
   # reasoningEffort: medium
   # Retries AFTER the first builder attempt; 1 is the default and the behaviour
   # every epic has always had. Attempt 2 and later carry the prior attempts'
@@ -105,7 +106,7 @@ agent:
 # This repo is scripts-only, so it gets the baseline and nothing else.
 roles:
   # No role pins a model or effort here: every role takes its default from
-  # scripts/roles.mjs (claude-opus-5-5 at medium, reflector on claude-sonnet-5
+  # scripts/roles.mjs (claude-opus-5-6 at medium, reflector on claude-sonnet-5
   # at high). To move one, set `model` / `reasoningEffort` under that role.
 
   # --- architect: plans, before any code --------------------------------------
@@ -115,7 +116,7 @@ roles:
 
   # --- builders: write code ---------------------------------------------------
   implementer:
-    always: [coduo-implement, karpathy-guidelines]
+    always: [coduo-implement]
     # offer: []
     # notes: ""
   integrator:

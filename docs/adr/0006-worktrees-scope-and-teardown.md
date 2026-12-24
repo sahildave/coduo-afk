@@ -233,6 +233,13 @@ And deliberately NARROWER than `isBookkeeping`, which also admits
 `.afk-setup/config.yaml` — a config edit changes HOW the gates run, so a
 commit carrying one is not a commit that changed nothing a reviewer read.
 
+### `scripts/lib.mjs`: `export const isStatusFlushCommit = (files, inert = isStatusFlushPath) => files.length > 0 && files.every(inert);`
+
+The rule for one commit, given its paths. `onlyStatusFlushSince` applies it to
+a local `git log`, and scripts/merge-checks.mjs to commits read from GitHub, so
+the two cannot disagree. An empty list is not a status commit: a merge lists
+none.
+
 ### `scripts/lib.mjs`: `export const onlyStatusFlushSince = (root, recorded, head, inert = isStatusFlushPath, exec = run) => {`
 
 Does `head` still hold what `recorded` held, for anyone who does not read the
@@ -296,12 +303,12 @@ parent, so a new file through a symlinked directory is still caught.
 
 ### `scripts/sweep.mjs`: `import { run, shellQuote } from "./lib.mjs";`
 
-scripts/sweep.mjs — remove an epic's own run artefacts once nothing reads them.
+scripts/sweep.mjs — remove an epic's own run artefacts at close.
 
 After the Futari v2 wave merged, Lumina's `main` carried 318 run-artefact
 files (about 20 MB): `.afk-runs/<id>/*.json` for 44 lanes and
-`.agents/evidence/<id>/` with 135 PNGs. Half the repo by file count, nothing
-reads any of it once the epic is closed. Since #106 the runner commits no
+`.agents/evidence/<id>/` with 135 PNGs. Half the repo by file count, and
+nothing reads any of it from `main`. Since #106 the runner commits no
 verification record there at all — a lane's rides its commit as a git note
 (`readLaneVerification`) — so what this sweeps is `ACTION-REQUIRED.md`, the
 evidence directory, and whatever epics from before #106 left tracked.
@@ -321,11 +328,11 @@ Two ordering constraints, both load-bearing:
     `ACTION-REQUIRED.md` and evidence are its own to sweep at its own close.
 
 `.agents/evidence/` is not written by the runner; it is the coduo-implement
-skill's output. That skill hotlinks evidence by commit sha
-(`raw.githubusercontent.com/<owner>/<repo>/<sha>/.agents/evidence/<id>/…`),
-so a sha-keyed URL keeps resolving after the path leaves the tree and the
-sweep breaks no PR-body image. Branch-keyed URLs already 404 once the merged
-branch is deleted, so there is nothing to preserve there either.
+skill's output. Since 2026-12-22 the images reach the reader as PR artifacts:
+the Orchestrator reads them from the commit before the sweep and uploads them
+(`docs/closeout.md`, "What is still yours"), so the sweep breaks nothing on the
+PR. PRs from before that date hotlink evidence by commit sha, and a sha-keyed
+URL keeps resolving after the path leaves the tree.
 
 ### `scripts/sweep.mjs`: `export const ARTEFACT_PREFIXES = [".afk-runs/", ".agents/evidence/"];`
 
@@ -922,7 +929,7 @@ only for a parent strictly inside the epics base. A checkout anywhere else —
 the main checkout, a hand-made worktree, another epic's — gets null. Fail
 direction: closed. A missed cleanup costs disk; a wrong one costs a checkout.
 
-`main` is the clone's main checkout (`mainCheckout` in runtime-herdr.mjs). In
+`main` is the clone's main checkout (`mainCheckout` in lib.mjs). In
 the flat layout the checkout IS the parent, and that is what is returned.
 
 ### `scripts/worktree.mjs`: `export const createEpicWorktree = ({ root, branch, epicId, setup }) => {`
@@ -1044,7 +1051,7 @@ live there, and it returns nothing. Never throws.
 
 @returns {string[]} the folders removed
 
-### `scripts/worktree.mjs`: `export const createRoleCwd = ({ root, key, ref = null, setup = null, onError = null }) => {`
+### `scripts/worktree.mjs`: `export const createRoleCwd = ({ root, key, cwd = roleCwd(root, key), ref = null, setup = null, onError = null }) => {`
 
 Create the cwd a read-only role runs in, and return its path.
 

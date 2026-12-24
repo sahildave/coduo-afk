@@ -13,7 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { fixture, readConfig, writeConfig } from "./test-helpers.mjs";
+import { fixture, ghRepoRoute, readConfig, writeConfig } from "./test-helpers.mjs";
 import {
   acceptedGateIds,
   ensureEpicClose,
@@ -34,6 +34,7 @@ import {
   salvageLines,
 } from "./auto.mjs";
 import { freePort } from "./free-port.mjs";
+import { recordGateWait } from "./gate-lock.mjs";
 
 process.setMaxListeners(60);
 
@@ -79,6 +80,17 @@ test("the closeout outcome line carries the verifier recommendation", () => {
   state.epicClose.verifier = { recommendation: "must-fix" };
   const markdown = renderCloseout(dagOf(task("204")), state, null);
   assert.match(markdown, /Outcome: `completed_with_findings`\*\* — .*recommends `must-fix`/);
+});
+
+test("the closeout totals the gate waits, and says nothing under a minute", () => {
+  const waited = (...waits) => {
+    const state = closedState();
+    for (const wait of waits) recordGateWait(state, wait);
+    return renderCloseout(dagOf(task("204")), state, null);
+  };
+  assert.match(waited({ lockWaitS: 100 }, { lockWaitS: 200 }), /^Gate waits: lock 300s over 2 gates, quiet host 0s$/m);
+  assert.match(waited({ lockWaitS: 40, quietWaitS: 20 }, { lockWaitS: 0, quietWaitS: 0 }), /^Gate waits: lock 40s over 1 gate, quiet host 20s$/m);
+  assert.equal(waited({ lockWaitS: 40, quietWaitS: 19 }), waited(), "59s of waiting leaves the closeout as it was");
 });
 
 test("a passed `gate: after` task holds the epic at awaiting_acceptance", () => {
@@ -950,6 +962,53 @@ test("the supervisor observes the epic ending and its commands are printed, not 
   assert.match(log, /proposes `afk status` — dag dag\.json \(advisory; not run\)/);
 });
 
+const epicEndedOn = async (tasks, lifecycles) => {
+  const { repo, dag } = makeRepo(tasks, lifecycles);
+  const calls = [];
+  await close({
+    repo,
+    dag,
+    supervisor: fakeSupervisor(calls),
+    notify: () => {},
+    verify: async () => report(),
+    commentOnEpic: () => ({ status: 0 }),
+  });
+  return calls.filter(([event]) => event === "onEpicEnded").map(([, context]) => context);
+};
+
+test("an epic stopped on a ready gate: before task tells onEpicEnded it waits on a human (#111)", async () => {
+  const [context, ...rest] = await epicEndedOn(
+    [task("204"), task("205", { humanGated: true, dependsOn: ["204"] })],
+    { 204: "passed", 205: "pending" },
+  );
+  assert.equal(rest.length, 0);
+  assert.deepEqual(context.tally.gated, ["205"]);
+  assert.deepEqual(context.tally.pending, ["205"]);
+  assert.match(context.tally.reason, /waiting on human gate\(s\) 205/);
+});
+
+test("a real halt with a non-gated task left unrun reaches onEpicEnded unchanged (#111)", async () => {
+  const [context, ...rest] = await epicEndedOn(
+    [task("204"), task("205", { dependsOn: ["204"] })],
+    { 204: "failed", 205: "pending" },
+  );
+  assert.equal(rest.length, 0);
+  assert.equal(context.tally.status, "incomplete");
+  assert.equal(context.tally.reason, "task(s) 204, 205 did not pass");
+  assert.deepEqual(context.tally.failed, ["204", "205"]);
+  assert.deepEqual(context.tally.gated, []);
+});
+
+test("a ready gate with non-gated work behind it names the gate first (#111)", async () => {
+  const [context] = await epicEndedOn(
+    [task("204"), task("205", { humanGated: true, dependsOn: ["204"] }), task("206", { dependsOn: ["205"] })],
+    { 204: "passed", 205: "pending", 206: "pending" },
+  );
+  assert.equal(context.tally.status, "in_progress");
+  assert.deepEqual(context.tally.gated, ["205"]);
+  assert.equal(context.tally.reason, "waiting on human gate(s) 205; task(s) 206 have not run yet");
+});
+
 test("AFK_SUPERVISOR=off consults nothing at all", async () => {
   const { repo, dag } = makeRepo([task("204")], { 204: "passed" });
   const calls = [];
@@ -1653,7 +1712,7 @@ test("runAuto with redoClose refuses a lane in flight and changes nothing", asyn
 
 const reflectorBin = (() => {
   const bin = mkdtempSync(join(tmpdir(), "afk-close-reflect-bin-"));
-  writeFileSync(join(bin, "gh"), '#!/bin/sh\ncase "$1 $2" in\n  "repo view") echo "owner/close" ;;\n  *) exit 1 ;;\nesac\n', { mode: 0o755 });
+  writeFileSync(join(bin, "gh"), `#!/bin/sh\ncase "$1 $2" in\n${ghRepoRoute("owner/close")}\n  *) exit 1 ;;\nesac\n`, { mode: 0o755 });
   writeFileSync(join(bin, "claude"), [
     "#!/usr/bin/env node",
     "const fs = require('node:fs');",

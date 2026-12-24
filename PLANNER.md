@@ -413,7 +413,8 @@ commit (`refs/notes/afk-verification/<id>`), and the integration record stays un
 so a file-based gate (`prettier --check`, `eslint`) over the repo root meets nothing the runner wrote,
 and no `.prettierignore` entry is needed. At close, the runner removes the epic's own `.afk-runs/<id>/`
 (a lane's `ACTION-REQUIRED.md`, if any) and `.agents/evidence/<id>/` in a final commit, after the
-closeout review has read them.
+closeout review has read them. The Orchestrator publishes the images on the PR's Artifacts tab from the
+commit before that one.
 
 ---
 
@@ -687,7 +688,8 @@ Optional keys, used only when the plan needs them:
   task's change set (1.4).
 - `sweepRunArtefacts` — `false` keeps the epic's `.afk-runs/<id>/` and `.agents/evidence/<id>/` on
   the branch after close. The default sweeps them in one final commit once the closeout review has
-  read them; nothing reads them after that, and a Lumina epic left 20 MB of them on `main`.
+  read them, and a Lumina epic left 20 MB of them on `main`. Leave it on: the images go to the PR's
+  Artifacts tab from the commit before the sweep.
 - `agent` — `{command, model, reasoningEffort, bypassPermissions, permissionMode, allowedTools,
   timeoutMs, runtime}`; see 1.3 and 1.9. `claude` is the only supported `command`.
 - `requiredEnv` — secrets the preflight refuses to start without, by name. This exists because a dead

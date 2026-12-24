@@ -2,6 +2,88 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **The closeout verifier's report is its final message, not a file (2026-12-24).**
+  The built-in prompt asked for the report in a scratch file as well, and the shell check refused that write on most runs. It now asks for the fenced `json` block only, and `problems` no longer says "nothing usable at …" when there is no file. A report file is still read if one is present, and one that cannot be used is still a problem. The prompt also tells the verifier to run one plain command per call. If your project overrides `prompts/verifier.md`, remove its report-file step; `@@AFK_REPORT_PATH@@` still works. No config change.
+
+- **Rules for lanes live in the role prompts, not in each project (2026-12-24).**
+  `afk stack` no longer writes the reflector note into a project's config: the prompt and the sandbox already hold it. The builder prompt now says what the runner really does with `package.json`, and lets a task change `Package.swift` or `project.yml` for its own target. The integrator reads the merged form of files both sides changed, and the verifier runs long commands in the foreground. `docs/README.md` names the one home for each kind of rule.
+
+- **The closeout totals the time spent waiting for the gate lock and a quiet host (2026-12-24).**
+  At 60 seconds or more it prints one line, `Gate waits: lock <N>s over <K> gates, quiet host <N>s`. The totals are in `state.gateWaits` and a relaunch adds to them. The baseline's row in `.afk/runs/gate-events.jsonl` now has `quietWaitS` beside `lockWaitS`. No config change.
+
+- **Findings a closeout review states only in its prose are listed (2026-12-24).**
+  They used to be dropped when the review also wrote its JSON report. `report.json` now has `unparsedFindings`, the count, and `proseFindings`, up to 25 of them, and the closeout and PR body list them under "Stated in prose, not in the report". The match is by file and wording, so a few listed lines may not be real findings. The fix pass is not given them. No config change.
+
+- **`afk cloud <epic>` prints the cloud task for an epic (2026-12-24).**
+  The output is the JSON body for the `RemoteTrigger` tool's `create`; the verb calls no API and starts nothing. The task always attaches the project's repository and `sahildave/coduo-agents-marketplace`, because a run that could not read the marketplace found no skills and stopped. Flags: `--environment=env_…` (required), `--repo`, `--also`, `--base`, `--instructions`, `--note` and `--at`. `docs/cloud.md` now says to attach both repositories and to run the project's setup by hand; it used to say to attach only the project. No config change.
+
+- **Checks run at the same time when their core costs fit (2026-12-23).**
+  Checks started through `coduo-gate` share the machine's cores minus 2, where before one ran at a time. A full check or an Xcode or Gradle release build costs 8 cores, a website build or test 3, and any other command costs everything and runs alone. An epic's baseline, integration and closeout gates still run alone. Waiters go in order of arrival. `~/.afk-claude/gate.lock` still exists while anything runs; the full list is in the new folder `~/.afk-claude/gate.lock.d/`. A run that started before this version still works beside it, but it has no place in the order of arrival. `gateLock: false` still turns the lock off. No config change.
+
+- **`~/.afk-claude/usage.jsonl` records what each check used (2026-12-23).** One line per check run through a `coduo-gate` version that supports it: cost given, duration, mean and peak cores, peak memory. Secrets in the command are masked. Nothing reads the file. No config change.
+
+- **A runner status commit no longer voids a green `mergeChecks` status or green CI (2026-12-23).**
+  Accepting a gate commits the progress table, and `merge-checks` then asked for a new paid run on the new head. A green status on an earlier commit of the PR now counts when every commit after it changes only the runner's status files, by the rule the closeout review and gate already use. The pass line names both commits. If that earlier run is still going, the check waits for it. Any other file, a merge, a commit whose files cannot all be read, or a red status still needs a new run, and a red status on the head is never overridden. A closeout sweep that deletes `.agents/evidence/` files still needs one, because that rule does not cover them. `ci-green` in `afk merge` and `afk land` follows the same rule when no check ran on the head (none listed, or all skipped or neutral): the nearest earlier commit on which a check ran decides, and the pass line names both commits. A red, running or successful check on the head still decides alone. With `merge.ci: none` nothing changes. `afk merge`, `afk land` and the coduo-gate hook share the `merge-checks` part. No config change.
+
+- **A failed lane check no longer costs the ticket's finished work (2026-12-23).**
+  - A lane check that fails on the environment (a held port, a refused connection, a timeout in a test the lane did not touch) is rerun once on the same tree. If it passes, the lane passes, and its `verification.json` lists both runs under `checkReruns`. A check killed at `checkTimeoutMs` is not rerun.
+  - When an attempt fails, is rate limited or is killed at its deadline, its work is saved as an unverified commit under `refs/afk/attempts/epic-<epic>/task-<id>/attempt-<n>-dispatch-<m>-<sha>`, and the log prints the ref. It carries no verification note and is never part of what a lane commits, so nothing integrates it. If the save fails, the lane is left `infra_failed` with its worktree untouched.
+  - A retry after a failed check starts from that work, on the attempt's own base commit, with the failing check in its prompt. Every other retry still starts from a clean tree, and so does a ticket after `afk reset`. So does the retry of an attempt whose protected edit (`package.json` dependencies, a lockfile, `AGENTS.md`) was reverted: starting from its tree would hide the revert.
+  - With `pr: each`, each saved attempt is also pushed to origin, under the same ref and never on a branch. The push skips the project's pre-push hook. A failed push is logged and the run goes on. With `pr: once` or `off` the refs stay in the local clone.
+  - `afk epic <n> --take-over` fetches the epic's saved attempts. A ticket it has to build starts from its newest attempt that failed a check, and must pass all its own checks. This also works when the machine died before the epic branch was ever pushed. Work from an attempt that was rate limited or killed at its deadline is fetched but not started from.
+  - `afk merge` deletes the epic's saved attempts here and on origin. `afk finish` does the same for the tickets that passed, so it now asks origin, and keeps those of tickets that did not. A failed delete is logged.
+  - No config change.
+  - If your project overrides `prompts/implementer.md`, remove its sentence that earlier worktrees were discarded: the runner now says which case applies.
+
+- **`afk epic <n> --take-over` continues an epic whose machine is gone (2026-12-22).**
+  In a clone with no saved run state, it fetches the epic's branch from origin, keeps each ticket that the progress table shows as finished and the runner's own commits confirm, and builds the rest. It prints both lists. Without the flag `afk epic` still refuses, because it cannot tell whether another machine is running the epic; the refusal now names the flag. A `gate: after` task must be accepted again. Gate delegations, the `--waive-user-facing` reason, `--instructions` and each ticket's checks, logs and cost are not on the branch and are lost. `afk start` takes the flag too. No config change.
+
+- **`ci-green` fails on a draft PR whose CI was skipped (2026-12-22).**
+  Some projects' CI skips drafts and reports the check as skipped, which counted as green, so `afk merge` could merge a PR whose CI never ran. On a draft, any skipped check now fails the guardrail; the message says to run `gh pr ready <n>`, wait for the checks, then rerun. A draft with zero checks names the same command. This holds for a delegated gate too: it stays parked until the PR is ready and its checks pass, then `afk epic <n> --accept=<id> --delegated` or a rerun of the epic releases it. A ready PR with a skipped check passes as before if another check succeeded.
+
+- **`ci-green` needs one check that succeeded, in `afk merge` and `afk land` (2026-12-22).**
+  Right after `gh pr ready`, GitHub still lists the old skipped check, and a rerun in that gap passed. If every listed check is skipped or neutral, the guardrail now fails and says that no check ran. With `merge.ci: none` that counts as zero checks: `afk merge` needs a green gate at the head, `afk land` passes. No config change.
+
+- **With `pr: each`, the push after an integrated ticket skips the project's pre-push hook (2026-12-22).**
+  The push sends the commit that passed, never a later merge that is still being checked. Integration has already run the project's checks on that tree, and a Mac-only hook refused the push in a Linux cloud session, which left finished tickets on a machine that can be reclaimed. The pushes at launch and closeout, and `afk finish --push`, still run the hook. No config change.
+
+- **A lane keeps the plugin that provides a skill its role lists by bare name (2026-12-22).**
+  A role that lists `tdd` got it only from a loose skill store. Where the skill comes from an installed plugin, as in a Claude Code cloud session, the lane's settings switched that plugin off and the agent ran on with `Unknown skill: tdd`. A bare name in `always`, `offer` or a role's required skills now keeps every enabled plugin that has a skill of that name, unless a loose skill has it. A plugin installed only for another project does not count. Settings do not change on a host where every listed name is a loose skill. `afk stack lint` and `afk stack detect` resolve bare names the same way. They also now find skills synced from claude.ai and skills a plugin lists in its `plugin.json`, such as the nested ones in `mattpocock-skills`.
+
+- **Preflight warns about skills an agent will not find (2026-12-22).** One line names each `always` or required skill that no loose store or enabled plugin provides, with its roles. It never blocks a run. No config change.
+
+- **With `INFISICAL_WRAPPED=1` set, a check that goes through `npm run infisical` needs no Infisical login (2026-12-22).**
+  A project's wrapper script can already run its command bare when that variable is set, but the runner still refused with "Infisical login expired", so such a project could not run in a Claude Code cloud session. The preflight probe, the probe before each baseline and integration gate, `afk preflight --baseline` and `afk validate --unattended` now skip those checks. A check that calls `infisical run` directly still needs a login. No config change; without the variable nothing changes. Setup is in `docs/cloud.md`.
+
+- **Usage reports price Opus 5.6, Sonnet 5.6 and Fable 5.2 (2026-12-22).** Opus 5.6 used to be priced as Opus 5, a quarter too high.
+- **Claude agents default to Opus 5.6 (2026-12-22).** It replaces Opus 5.5 as the default for the builder, the reviewers, the critical tier and the retry after another provider fails, at the same price and effort. The reflector stays on Sonnet 5. A repo that names a model in its config keeps that model.
+
+- **A closeout review whose `/code-review` did not run recommends `inconclusive`, never `clean` (2026-12-22).**
+  Epic #120's verifier called `/code-review cloud-mode`. In a cloud session, without the personal skill, Claude Code's built-in `/code-review` read that as the branch to review and found nothing. The verifier now passes the range `<base>...HEAD`, retries once with shas when the skill reports no diff or no base on a branch that has one, and then reviews by hand and lists `/code-review` in `skipped`. A report that lists it is `inconclusive`, so the closeout posts no coduo-land-pr review marker. No config change.
+
+- **An epic skips its baseline when its starting commit already passed, and `main` is checked after a merge (2026-12-21).**
+  A full baseline on a default-branch commit is now recorded there as the commit status `afk/baseline/<platform>-<arch>`, so every checkout and machine of that type sees it. An epic skips its baseline when the newest status is green, for the same command list and under 7 days old; anything else, a GitHub error included, runs it. The preflight probes and the Infisical check still run. After `afk land` or `afk merge` merges into the default branch, that branch is checked in the background, or recorded green at once when the epic's own gate already passed the same files. A red check sends a desktop notification. Repos that list commit statuses will see the new one on default-branch commits, never on a PR head. `afk preflight --baseline --base=origin/<branch>` reads `.afk-setup/config.yaml` from the fetched commit, not from the checkout. No config change.
+
+- **A baseline or fix-gate command that runs past its timeout fails the gate, even if it then exits 0 (2026-12-21).**
+  A command that caught the timeout's SIGTERM and exited 0 used to pass.
+
+- **`afk epic` talks to GitHub through REST only, so it runs in a Claude Code cloud session (2026-12-21).**
+  The cloud session's proxy refuses GraphQL, which `gh pr`, `gh issue` and `gh repo view` all use. The epic, its sub-issues, the draft PR and every closeout comment now go through `gh api` REST calls on every machine; no config change. All sub-issues are read, where the old query stopped at 50. `afk merge`, `afk land` and the checks behind a delegated gate still use GraphQL. Setup is in `docs/cloud.md`, with `scripts/cloud-setup.sh` for the environment.
+
+- **The GitHub preflight reads the repo instead of running `gh auth status` (2026-12-21).** It now also blocks when `gh` is signed in but cannot read this repo.
+
+- **`afk epic` refuses when the epic's branch is on origin but not on this machine (2026-12-21).** It used to cut a new branch from the base, rebuild finished tickets, and have its push rejected. If the run's saved state is here, or no run ever started, fetch the branch with the printed command and rerun. If the state is elsewhere, continue there; if it is lost, delete the remote branch to start over. It also refuses when origin cannot be asked. A repo with no `origin`, or with `pr: off`, starts as before. An invalid `pr:` value is now refused before the branch is created.
+
+- **A run that gets a dead run's pid after a reboot recovers it (2026-12-21).** The old lock no longer reads as a live orchestrator, and interrupted lanes are reconciled whenever a saved state was loaded.
+
+- **`karpathy-guidelines` left the implementer and fixer skill baseline (2026-12-21).** `coduo-implement` now carries it for the implementer, and the fixer drops it. `afk stack detect` no longer proposes it; a repo that already lists it in `.afk-setup/config.yaml` keeps it until that line is edited.
+
+- **An epic stopped on a `gate: before` task tells `onEpicEnded` it waits on a person (2026-12-19).**
+  The run logged the ready gate and called `onGateReached`, then called `onEpicEnded` with a reason of "task(s) <id> have not run yet", so the supervisor answered `halted` and woke a human with "No reason was recorded". The epic-ended `tally` now has `gated`, the ready human-gated ids, and its `reason` reads `waiting on human gate(s) <ids>` when the run stopped on them without a halt. A halt or a failed task reaches `onEpicEnded` unchanged. No config change.
+
+- **`mergeChecks` in `.afk-setup/config.yaml`: `afk land` and `afk merge` refuse a PR whose listed commit statuses are not green (2026-12-16).**
+  coduo-gate 0.4.0 held a Bash `gh pr merge` to a list of commit statuses, and both verbs merged from Node without reading it. The list now lives in this new optional key, and one script, `scripts/merge-checks.mjs`, enforces it for all three (coduo-gate 0.5.0 imports it). Each named check takes `statuses`, and optionally `describes`, `paths` and `run`; `loadConfig` refuses any other key. The key is read from the default branch on GitHub, applies only to PRs into that branch, and needs the statuses on the PR's exact head, with the default branch's changes to the listed `paths` merged in. Both verbs print a `merge-checks` line after `land-pr-review`. A pending status is a WAIT, and so is a missing one while `ci-green` is WAIT: a run that posts its status only at the end may still be going. `afk merge --wait` polls through both. Once CI has finished, a missing status with a `run` command is a FAIL that prints the command, and neither verb starts it. An out of date branch or a partial run is a FAIL even while CI runs. Anything unreadable refuses. New optional key; a repo without it merges as before.
+
 - **A role gets only the nested AGENTS.md / CLAUDE.md files of its own task's paths once they pass 8,000 bytes (2026-12-11).**
   Every role was handed every tracked nested instruction file; coduo-swiftui-factory's came to 62,060 bytes per role. Root files are still always inline, and a repo whose nested files total 8,000 bytes or less sees no change. Above that, a nested file is inline only when its folder is an ancestor or a descendant of the task's scope, and every other one becomes a pointer line naming its path, size and folder. The implementer's scope is the issue's `## Allowed paths`; the integrator, verifier and fixer add the changed files; the supervisor, plan reviewer and reflector get pointers only. A task with no `## Allowed paths` section gets pointers for every nested file, so add the section to tickets in a repo with large nested files. Each role start logs `ROLES: <role> instructions inlined: …; pointed to: …` on stderr. No config change.
 
@@ -22,6 +104,14 @@
 
 - **`afk preflight --cos --epic=<n>` fails when a logged grant for #<n> names a migration, staging push or deploy that no standing autoMode line covers (2026-12-06).**
   The classifier refuses a grant quoted in a launch line, which parked gitback #745 for 7 hours; preflight now prints the autoMode line the owner pastes into the epic repo's `.claude/settings.local.json` or `~/.claude/settings.json`. It fails closed on grant wording (a negated grant still counts, "redeploy" counts as a deploy, and push and staging count anywhere in one sentence, split only at `;`, `!`, `?`, a newline or a dot followed by a space), prints one line when `--epic` has no issue number instead of skipping silently, and covers a kind only with a line carrying the printed `[afk-grant:<kind>]` tag.
+
+- **A builder whose own summary says "rate limited" is no longer thrown away as quota-exhausted (2026-12-06).**
+  The stream parser scanned every `result` event for limit wording, including a
+  successful one, so a builder that wrote "capped -> rate limited" in its
+  verification note was marked 429. An `allowed_warning` rate_limit_event in the
+  same stream then supplied a reset time, and the runner logged "quota exhausted
+  until 7 Dec" on a clean exit, four attempts in a row (gitback-kits #1, task 3).
+  Limit wording now counts only on an error or non-success result.
 
 - **The implementer no longer offers `vercel:nextjs` or `vercel:shadcn` (2026-12-05).**
   The vercel plugin dropped both skills in 0.56.0 and now points agents at

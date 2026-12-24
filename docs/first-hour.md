@@ -173,9 +173,13 @@ parser the epic's `afk:` block uses, so the runner stays dependency-free.
     user-facing change passes when every changed user-facing path is a baseline
     whose pixels moved by 1% or less (8-bit RGB or RGBA, not interlaced; a new,
     deleted or resized baseline counts as above 1%).
-  - `ci`: `required` (the default) or `none`. With `none`, a PR with zero
-    checks passes `ci-green` only when the Runner recorded a green gate (fix
-    gate or baseline) at the head.
+  - `ci`: `required` (the default) or `none`. With `required`,
+    `ci-green` needs at least one check that succeeded, on the head or, if
+    no check ran on the head and only runner status commits came after it, on an
+    earlier commit of the PR. With `none`, a PR with
+    zero checks, or only skipped or neutral ones, passes `afk merge` only when the
+    Runner recorded a green gate (fix gate or baseline) at the head; `afk land`
+    passes it without a recorded gate.
   - `healthProbe`: a shell command; exit 0 means healthy. A launched project
     must declare it.
   - `author`: `{ name, email }`. When set, `afk merge` merges the PR itself
@@ -203,6 +207,41 @@ parser the epic's `afk:` block uses, so the runner stays dependency-free.
   ```yaml
   land:
     ownerApproval: delegated
+  ```
+- **`mergeChecks`** (optional) lists the commit statuses a PR into the default
+  branch needs before it merges. `afk land`, `afk merge` and the coduo-gate hook
+  on `gh pr merge` all run the same check (`scripts/merge-checks.mjs`), and all
+  read this key from the default branch on GitHub, so a PR cannot loosen its own
+  rule. It is a mapping by name, and file order is the order of checking: list
+  cheap checks first, because only the first unmet one is reported. Each check
+  takes four keys; any other is a validation error:
+  - `statuses` (required): commit status names that must be green on the PR's
+    head commit, or on an earlier commit of the PR when every commit since
+    changes only the runner's status files (`docs/progress/`, `.afk-runs/`,
+    `.afk/`).
+  - `describes`: text each green status's description must contain, so a partial
+    run does not count as a full one.
+  - `paths`: the check applies only to a PR that changes one of these. A path
+    ending in `/` is a directory, any other is one exact file; globs are not
+    read. If the default branch gained commits on these paths, the PR must merge
+    it in before the run counts. Without `paths`, the check applies to every PR.
+  - `run`: the command that starts the run, shown in the refusal with `<branch>`
+    filled in. Nothing here runs it.
+
+  While the PR's CI is still running, `afk land` and `afk merge` report a missing
+  status as `WAIT`, because the run that sets it may still be going.
+  `afk merge --wait` polls until it ends. An out of date branch or a partial run
+  is a `FAIL` either way.
+
+  ```yaml
+  mergeChecks:
+    unit:
+      statuses: [unit]
+    smoke:
+      statuses: [smoke/free, smoke/plus]
+      describes: "--all"
+      paths: [app/, package.json]
+      run: depot ci dispatch --repo acme/app --workflow smoke.yml --ref <branch>
   ```
 - **`preflight`** (optional) declares the host checks only this project knows
   about. Each runs before any lane is spawned, and also on demand with

@@ -14,7 +14,7 @@ import { holdGateLock, readConfig, writeConfig } from "./test-helpers.mjs";
 import { closeoutGatePath, runCloseoutGate } from "./fixer.mjs";
 import * as lib from "./lib.mjs";
 import * as auto from "./auto.mjs";
-import { sweepRunArtefacts } from "./sweep.mjs";
+import { isBaselineInertPath, sweepRunArtefacts } from "./sweep.mjs";
 import { freePort } from "./free-port.mjs";
 
 test("a baseline command is killed at its configured timeout and named", async () => {
@@ -423,10 +423,10 @@ test("onlyStatusFlushSince keeps its own path list unless the caller widens it (
     const base = fx.head();
     const swept = commitFile(fx, ".agents/evidence/204/01.png", "png");
     assert.equal(onlyStatusFlushSince(fx.repo, base, swept), false, "the default predicate is unchanged");
-    assert.equal(onlyStatusFlushSince(fx.repo, base, swept, auto.isBaselineInertPath), true, "the baseline's predicate admits the sweep");
+    assert.equal(onlyStatusFlushSince(fx.repo, base, swept, isBaselineInertPath), true, "the baseline's predicate admits the sweep");
     assert.equal(lib.isStatusFlushPath(".agents/evidence/204/01.png"), false);
-    assert.equal(auto.isBaselineInertPath("src/app.js"), false);
-    assert.equal(auto.isBaselineInertPath("docs/progress/203.md"), true);
+    assert.equal(isBaselineInertPath("src/app.js"), false);
+    assert.equal(isBaselineInertPath("docs/progress/203.md"), true);
   } finally {
     fx.cleanup();
   }
@@ -525,6 +525,8 @@ test("a relaunch's baseline waits for another epic's gate lock (#223)", async ()
   let holder = null;
   try {
     await relaunchThatRuns(fx);
+    const statePath = join(fx.repo, ".afk", "state.json");
+    writeFileSync(statePath, JSON.stringify({ ...fx.state(), gateWaits: { lockWaitS: 200, quietWaitS: 30, gates: 2 } }));
     holder = holdGateLock(join(lockDir, "gate.lock"), { holder: { project: "atlas", epic: "1184", kind: "integration" } });
     await holder.held;
     const logPath = join(fx.repo, ".afk", "agent-auto.log");
@@ -542,7 +544,9 @@ test("a relaunch's baseline waits for another epic's gate lock (#223)", async ()
     assert.equal(fx.runs(), 2, "the relaunch ran its baseline");
     assert.match(fx.log().slice(before), /baseline gate waiting for the gate lock held by atlas #1184 \(integration, pid \d+/);
     const events = readFileSync(join(fx.repo, ".afk", "runs", "gate-events.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
-    assert.ok(events.filter((event) => event.kind === "baseline").at(-1).lockWaitS >= 1, "the relaunch's event carries the wait");
+    const waited = events.filter((event) => event.kind === "baseline").at(-1).lockWaitS;
+    assert.ok(waited >= 1, "the relaunch's event carries the wait");
+    assert.deepEqual(fx.state().gateWaits, { lockWaitS: 200 + waited, quietWaitS: 30, gates: 3 }, "the relaunch adds to the saved totals");
   } finally {
     await holder?.stop();
     if (previous === undefined) delete process.env.AFK_GATE_LOCK_DIR;
@@ -554,7 +558,10 @@ test("a relaunch's baseline waits for another epic's gate lock (#223)", async ()
 
 test("a relaunch's baseline waits for load under the threshold before it starts (#223)", async () => {
   const fx = baselineRepo();
+  const lockDir = mkdtempSync(join(tmpdir(), "afk-gate-lock-quiet-"));
   const previous = process.env.AFK_QUIET_HOST_LOAD;
+  const previousLockDir = process.env.AFK_GATE_LOCK_DIR;
+  process.env.AFK_GATE_LOCK_DIR = lockDir;
   try {
     await relaunchThatRuns(fx);
     process.env.AFK_QUIET_HOST_LOAD = "20";
@@ -565,15 +572,22 @@ test("a relaunch's baseline waits for load under the threshold before it starts 
       if (reads === 3) runsWhileBusy = fx.runs();
       return reads <= 3 ? 24 : 4;
     };
-    assert.equal(await start(fx.repo, readConfig(fx.repo), { hostLoad, quietPollMs: 10 }), 0);
+    assert.equal(await start(fx.repo, readConfig(fx.repo), { hostLoad, quietPollMs: 400 }), 0);
     assert.equal(runsWhileBusy, 1, "the baseline started while the host was busy");
     assert.equal(fx.runs(), 2);
     assert.match(fx.log(), /baseline gate waiting for a quiet host: load 24\.0, threshold 20/);
     assert.match(fx.log(), /baseline gate: the host is quiet \(load 4\.0\) after \d+s/);
+    const events = readFileSync(join(fx.repo, ".afk", "runs", "gate-events.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    const { quietWaitS } = events.filter((event) => event.kind === "baseline").at(-1);
+    assert.ok(quietWaitS >= 1, `the measure row did not carry the quiet-host wait: ${quietWaitS}`);
+    assert.deepEqual(fx.state().gateWaits, { lockWaitS: 0, quietWaitS, gates: 1 });
   } finally {
     if (previous === undefined) delete process.env.AFK_QUIET_HOST_LOAD;
     else process.env.AFK_QUIET_HOST_LOAD = previous;
+    if (previousLockDir === undefined) delete process.env.AFK_GATE_LOCK_DIR;
+    else process.env.AFK_GATE_LOCK_DIR = previousLockDir;
     fx.cleanup();
+    rmSync(lockDir, { recursive: true, force: true });
   }
 });
 

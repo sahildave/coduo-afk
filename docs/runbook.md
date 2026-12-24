@@ -59,7 +59,7 @@ afk epic <n>            # or: afk auto --dag=<path>
 ```
 
 The reset returns the task to `pending` and the restart rebuilds it in a clean
-worktree. Nothing in the lane's tree is preserved by this, so look at
+worktree. The lane's work is first saved under `refs/afk/attempts/` (section 2), so look there or at
 `~/.afk-claude/worktrees/<sanitised-project-path>/<id>/<repo>` first if you think there
 is work worth keeping.
 
@@ -96,6 +96,18 @@ runner and start the lane over:
 afk reset <id>
 afk epic <n>
 ```
+
+The runner saves the work of an attempt that failed, was rate limited or hit its deadline before
+it resets the worktree, and `afk reset` does not delete it. With `pr: each` it is on origin too. `afk finish`
+deletes it once the ticket has passed. Find it and look at it:
+
+```bash
+git for-each-ref refs/afk/attempts
+git show --stat <ref>
+```
+
+To finish a ticket from it, stop the runner, run `git reset --hard <ref>` in the lane's worktree, then
+`afk salvage <id> --lesson=...`, which runs the checks. The commit is unverified: never merge it directly.
 
 Beware the second-order damage this failure causes: a lane killed mid-edit can
 leave a half-wired change that the suite catches but a diff read does not. Run
@@ -306,6 +318,31 @@ green, `test:db` was red on `main` as well, and the epic launched five times.
 gate lock, and `--cos` runs from no particular checkout. Run `--baseline` in
 each epic's checkout before its launch.
 
+**The result is shared.** When the full list runs on a commit of the default branch, here or at an
+epic's start, the result goes on that commit as the status `afk/baseline/<platform>-<arch>`. An
+epic that starts from a commit whose newest such status is green, for the same command list and
+under 7 days old, skips its baseline:
+
+```
+AUTO: baseline check skipped — these 5 command(s) passed at 3f2a9c1e04b7 on 2026-12-21T09:12:03Z on a darwin-arm64 machine.
+```
+
+To see it: `gh api repos/<owner>/<repo>/commits/main/statuses`. To force a new run, run
+`afk preflight --baseline --base=origin/main`. If it goes red, the older green stops counting.
+
+**After a merge.** `afk land` and `afk merge` check the default branch and print one of two lines:
+
+- `main at <sha> has the files this epic's fix gate passed`: recorded green, nothing runs. A gate that
+  ran with uncommitted files in the checkout does not count.
+- `checking main in the background (pid <pid>); log: <path>`: the full list runs on `origin/main`.
+  If it is red you get a desktop notification, and the log has the failing command. If several
+  merges queue up, one run tests the newest commit.
+
+With `--base=origin/<branch>`, the commands, timeout and every other setting come from
+`.afk-setup/config.yaml` in the fetched commit, so the checkout does not have to be pulled first.
+
+A merge made on github.com starts no check. The next epic runs the baseline and records it.
+
 ---
 
 ## 4d. A task routed to Codex ran on Claude, or a Codex lane misbehaves in Herdr
@@ -316,7 +353,7 @@ Every other role stays on Claude. `afk status` prints one routing row per task:
 
 ```
 builder routing (preferred → actual · reason):
-  #401: codex/gpt-5.6-luna → claude/claude-opus-5-5 · Codex reported its usage limit exhausted; retried on Claude Opus
+  #401: codex/gpt-5.6-luna → claude/claude-opus-5-6 · Codex reported its usage limit exhausted; retried on Claude Opus
 ```
 
 The reason says why a Codex task ran on Claude Opus:
@@ -358,7 +395,7 @@ At launch the runner asks Jev about each ticket and writes a tier into
 ```
 builder routing (preferred → actual · reason):
   #501: routine tier → codex/gpt-6.1-sol · routine: codex has the most quota (70%) · tier routine · pattern_named 0.90, concrete_criteria 0.85, scope 0 (confidence 0.88) · jev jev-1.14.2
-  #502: critical tier → claude/claude-opus-5-5 · critical: sensitive 0.91, scope 1 (confidence 0.80) · tier critical · …
+  #502: critical tier → claude/claude-opus-5-6 · critical: sensitive 0.91, scope 1 (confidence 0.80) · tier critical · …
 ```
 
 - **`tier router skipped: no TYPESAFE_API_KEY …`** (once, at the top): the run
@@ -381,7 +418,7 @@ routing:
       - codex/gpt-6.1-sol@medium
 ```
 
-Every agent the runner starts gets `AFK_CRITICAL_MODEL`, the model of the critical tier's first `claude/` entry (`claude-opus-5-5` when it has none), so a repo script that calls `claude -p` itself can default to `${AFK_CRITICAL_MODEL:-opus}`.
+Every agent the runner starts gets `AFK_CRITICAL_MODEL`, the model of the critical tier's first `claude/` entry (`claude-opus-5-6` when it has none), so a repo script that calls `claude -p` itself can default to `${AFK_CRITICAL_MODEL:-opus}`.
 
 To recalibrate the thresholds (`TIER_THRESHOLDS` in scripts/tier-router.mjs)
 against tickets with known outcomes, on a machine with the key and `gh`:
@@ -651,8 +688,15 @@ afk epic <n>            # same flags as before
 
 **What it means.** A full gate in this epic (the baseline, an integration's
 post-merge checks, or the closeout fix gate) is parked behind another epic's
-full gate on this machine (#178). One full gate runs at a time across every
-epic and repo, through the lock file `~/.afk-claude/gate.lock`. Lane checks do
+full gate, or behind a check that an agent started through `coduo-gate`, on this
+machine (#178). An epic's full gate always runs alone. Checks from `coduo-gate`
+run at the same time while their core costs fit the machine's cores minus 2 (13
+on a 15-core Mac): a full check (`scripts/check`, `git push`) or an Xcode or
+Gradle release build costs 8, a website build or test (`npm test`, `npm run build`)
+costs 3, and an unknown command costs everything, so it runs alone. The table is
+`COSTS` in `scripts/gate-lock.mjs`. Waiters go in order of arrival. The holders
+and waiters are the files in `~/.afk-claude/gate.lock.d/`; `~/.afk-claude/gate.lock`
+names one of the holders while anything runs. Lane checks do
 not take the lock, so lanes keep running. The log says the same thing, once on
 entry and then every 30 seconds:
 
@@ -671,10 +715,11 @@ and so is one whose pid now belongs to a process that started later (pid reuse
 after a crash): the lock records the holder's start time.
 
 - If the holder is alive but should not be (a run you meant to stop), stop that
-  run. Do not delete `gate.lock` under a live holder: its gate is still running.
+  run. Do not delete `gate.lock` or `gate.lock.d` under a live holder: its gate is still running.
 - If the lock file names a pid that is now a different, unrelated process and
   the wait does not end (a lock written before the start time was recorded, or
-  `ps` unavailable), delete `~/.afk-claude/gate.lock`.
+  `ps` unavailable), delete `~/.afk-claude/gate.lock` and that pid's file in
+  `~/.afk-claude/gate.lock.d/`.
 - If this machine does not need gates serialized, set `gateLock: false` in each
   project's `.afk-setup/config.yaml`. The default is on.
 
@@ -687,6 +732,13 @@ AUTO: baseline gate waiting for a quiet host: load 24.0, threshold 20. Set `quie
 
 It gives up after 30 minutes and runs anyway. Set `quietHostLoad: <n>` to move
 the threshold, or `false` to turn the wait off.
+
+`~/.afk-claude/usage.jsonl` has one line for each check that ran through a
+`coduo-gate` new enough to write it: the cost it was given, how long it ran, and the
+mean and peak cores and peak memory it used. Nothing reads it; use it to correct
+`COSTS`. The cores are a lower bound, because `ps` misses processes that start and
+end between two samples. `elsewhere` holds machine-wide totals for simulators,
+Xcode's build service and Gradle daemons, which may serve other work too.
 
 Lane starts are also capped across every epic on the machine. Each live lane
 writes a file in `~/.afk-claude/lanes/`; a runner starts no lane past
@@ -756,7 +808,9 @@ the epic worktree.
    `PASS|FAIL|WAIT <name>: <evidence>` line per guardrail and the merge
    command, and writes nothing.
 2. Read the lines. A `FAIL` names what to fix. A `WAIT` is usually a CI check
-   that is still running.
+   that is still running. If `merge-checks` fails with a command to run, start
+   that run yourself: `afk merge` never starts it. Once the run shows in
+   `gh pr checks`, `afk merge <epic> --wait` waits for it.
 3. Run `afk merge <epic> --root=<run root>`. If any guardrail is not `PASS`,
    it posts one comment on the PR and exits 1. It does not post the same
    comment twice. If all pass, it merges, runs the health probe and lands the
@@ -767,7 +821,8 @@ the epic worktree.
 
 **To merge while you are away**, launch it detached. It polls every five
 minutes while only `WAIT` guardrails stand, for 8 hours by default. A `FAIL`
-stops it at once:
+stops it at once. If the PR is a draft and its CI skips drafts, first run
+`gh pr ready <n>` and wait until `gh pr checks <n>` lists the new checks:
 
 ```sh
 nohup afk merge <epic> --root=<run root> --wait > ~/.afk-claude/merge-<epic>.log 2>&1 &

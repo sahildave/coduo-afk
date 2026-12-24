@@ -6,7 +6,7 @@ import {
   renameSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describeAnswers } from "./tier-router.mjs";
 import { spawn, spawnSync } from "node:child_process";
@@ -20,7 +20,7 @@ export const runnerRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 export const RUNNER_VERSION = "2.0.0";
 
 export const currentRepo = (root) => {
-  const result = run("gh repo view --json nameWithOwner -q .nameWithOwner", { cwd: root });
+  const result = run("gh api 'repos/{owner}/{repo}' --jq .full_name", { cwd: root });
   if (result.status !== 0) return null;
   return result.stdout.trim() || null;
 };
@@ -167,7 +167,17 @@ export const looksLikeAuthDeath = (text) =>
 export const configPath = (projectRoot = root) =>
   resolve(projectRoot, ".afk-setup/config.yaml");
 export const loadConfig = (projectRoot = root) => {
-  const text = readFileSync(configPath(projectRoot), "utf8");
+  return parseConfig(readFileSync(configPath(projectRoot), "utf8"));
+};
+
+const CONFIG_MAX_BYTES = 16 * 1024 * 1024;
+export const loadConfigAt = (projectRoot, sha) => {
+  const shown = run(`git show ${shellQuote(`${sha}:./.afk-setup/config.yaml`)}`, { cwd: projectRoot, maxBuffer: CONFIG_MAX_BYTES });
+  if (shown.error) throw shown.error;
+  return shown.status === 0 ? parseConfig(shown.stdout) : null;
+};
+
+const parseConfig = (text) => {
   const blank = text.split("\n").every((line) => {
     const body = line.trim();
     return body === "" || body.startsWith("#");
@@ -175,6 +185,7 @@ export const loadConfig = (projectRoot = root) => {
   const config = blank ? {} : parseYamlSubset(text) ?? {};
   validateMergeConfig(config);
   validateLandConfig(config);
+  validateMergeChecksConfig(config);
   return config;
 };
 
@@ -187,6 +198,39 @@ export const validateLandConfig = (config) => {
   }
   if (land.ownerApproval !== undefined && !["required", "delegated"].includes(land.ownerApproval)) {
     throw new Error(`${where}: \`land.ownerApproval\` must be \`required\` or \`delegated\`, got ${JSON.stringify(land.ownerApproval)}.`);
+  }
+};
+
+export const MERGE_CHECK_KEYS = ["statuses", "describes", "paths", "run"];
+const isText = (value) => typeof value === "string" && value.trim() !== "";
+const isTextList = (value) => Array.isArray(value) && value.length > 0 && value.every(isText);
+export const validateMergeChecksConfig = (config) => {
+  if (!Object.hasOwn(config ?? {}, "mergeChecks")) return;
+  const checks = config.mergeChecks;
+  const where = ".afk-setup/config.yaml";
+  if (checks === null || typeof checks !== "object" || Array.isArray(checks)) {
+    throw new Error(`${where}: \`mergeChecks:\` must be a mapping of check names.`);
+  }
+  for (const [name, check] of Object.entries(checks)) {
+    const key = `mergeChecks.${name}`;
+    if (check === null || typeof check !== "object" || Array.isArray(check)) {
+      throw new Error(`${where}: \`${key}\` must be a mapping of ${MERGE_CHECK_KEYS.join(", ")}.`);
+    }
+    const unknown = Object.keys(check).filter((field) => !MERGE_CHECK_KEYS.includes(field));
+    if (unknown.length) {
+      throw new Error(`${where}: unknown key(s) under \`${key}:\`: ${unknown.join(", ")} (allowed: ${MERGE_CHECK_KEYS.join(", ")}).`);
+    }
+    if (!isTextList(check.statuses)) {
+      throw new Error(`${where}: \`${key}.statuses\` must be a list of commit status names, got ${JSON.stringify(check.statuses)}.`);
+    }
+    if (check.paths !== undefined && !isTextList(check.paths)) {
+      throw new Error(`${where}: \`${key}.paths\` must be a list of paths, got ${JSON.stringify(check.paths)}.`);
+    }
+    for (const field of ["describes", "run"]) {
+      if (check[field] !== undefined && !isText(check[field])) {
+        throw new Error(`${where}: \`${key}.${field}\` must be text, got ${JSON.stringify(check[field])}.`);
+      }
+    }
   }
 };
 
@@ -507,7 +551,7 @@ export const writeProgress = (root, dag, state = {}) => {
 
 const DEFAULT_AGENT = {
   command: "claude",
-  model: "claude-opus-5-5",
+  model: "claude-opus-5-6",
   reasoningEffort: "medium",
   bypassPermissions: true,
   timeoutMs: 900000,
@@ -804,6 +848,8 @@ export const isStatusFlushPath = (f) =>
   f.startsWith("runs/") ||
   f.startsWith(".afk/");
 
+export const isStatusFlushCommit = (files, inert = isStatusFlushPath) => files.length > 0 && files.every(inert);
+
 export const onlyStatusFlushSince = (root, recorded, head, inert = isStatusFlushPath, exec = run) => {
   if (!recorded || !head) return false;
   if (recorded === head) return true;
@@ -814,7 +860,7 @@ export const onlyStatusFlushSince = (root, recorded, head, inert = isStatusFlush
   if (listed.status !== 0) return false;
   const commits = listed.stdout.split("@commit").slice(1)
     .map((chunk) => chunk.split("\n").map((line) => line.trim()).filter(Boolean));
-  return commits.length > 0 && commits.every((files) => files.length > 0 && files.every(inert));
+  return commits.length > 0 && commits.every((files) => isStatusFlushCommit(files, inert));
 };
 
 export const reviewIsCurrentAt = (root, verifier, head, exec = run) => Boolean(verifier && !verifier.skipped
@@ -967,3 +1013,10 @@ export const renderTaskGraph = (dag, state = {}) => {
 };
 
 export const baselineCommands = (config) => config?.baselineChecks ?? config?.defaultChecks ?? [];
+
+export const mainCheckout = (root) => {
+  const result = run("git rev-parse --git-common-dir", { cwd: root });
+  if (result.status !== 0) return root;
+  const common = resolve(root, result.stdout.trim());
+  return basename(common) === ".git" ? dirname(common) : root;
+};

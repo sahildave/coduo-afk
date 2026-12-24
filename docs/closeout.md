@@ -58,11 +58,23 @@ has no next wave. quillnote wave-34 (2026-09-04) shipped `18cdd44` as the tip
 with the wave's five gates recorded two commits below it. After the fixer, the
 chain only re-runs when HEAD actually moved.
 
+## Gate waits
+
+When the epic's gates waited 60 seconds or more in all, the closeout says so
+under the outcome: `Gate waits: lock 3357s over 3 gates, quiet host 775s`. The
+total covers baseline, integration, fix and proof gates, across relaunches, and
+lives in `state.gateWaits`.
+
 ## When the review comes back as prose
 
-The verifier is asked for a fenced `json` block, written to a scratch file and
-repeated as the last thing in its final message. When neither arrives the report
-is `unparseable`, and three things keep the review from being lost (#142):
+The verifier is asked for a fenced `json` block as the last thing in its final
+message. That block is the report, and `reportChannel` is `transcript`. The runner
+reads every message and takes the last block. It is asked for no file, because the
+shell check refuses a heredoc that holds JSON (#90). If a file is at the run's
+scratch path anyway, for example because a project's own prompt asks for one, the
+runner reads it first; a file it cannot use is named in `problems`, a missing one is
+not. When no report arrives the report is `unparseable`, and three things keep the
+review from being lost (#142):
 
 - **One nudge first.** If a session exits cleanly and no review has arrived by
   either channel (a fenced block that carries no summary, findings or criteria,
@@ -70,11 +82,10 @@ is `unparseable`, and three things keep the review from being lost (#142):
   same session once with `--resume`, in the checkout the first session left.
   The wording follows the cause. A transcript whose last message is a wait on a
   command ("Still running. I'll check again when it finishes.", "Let me wait
-  for the build to finish") is told to finish in the foreground and write the
-  report. One that just stopped with prose (#74: its heredoc to the scratch
-  path was refused and its final message had no block) is told not to redo the
+  for the build to finish") is told to finish in the foreground and give the
+  report. One that just stopped with prose (#74) is told not to redo the
   review but to put its verdicts in the fenced block as the last thing in its
-  final message, and not to fight a refused write. A finished review that
+  final message, and to write no file. A finished review that
   mentions waiting ("waiting on a human sign-off", "nothing is still running")
   gets the second wording. The nudge gets ten minutes, or the
   role's timeout if that is shorter, and never a second try. If it exits
@@ -109,6 +120,14 @@ The fixer runs on an `unparseable` review too, over the recovered findings, the
 `unwired` entries and the unread seams. It still does not run on `agent_failed`
 or `auth_failed`. The closeout's Verifier row then says the findings came from
 the prose, rather than that nothing was reviewed.
+
+## When a finding is only in the prose
+
+A review can write its JSON report and still leave a finding in the prose around
+it. Those lines are found by the rules above, matched by file and wording
+against the findings, must-fix items and unwired exports, and the ones left over
+are counted as `unparsedFindings`. The closeout lists up to 25 of them under
+"Stated in prose, not in the report". The fix pass is not given them.
 
 ## What the fix pass leaves out
 
@@ -239,11 +258,19 @@ other half.
 
 ## What is still yours
 
-The closeout ends with a branch, a PR, two comments and a closed epic. Three
+The closeout ends with a branch, a PR, two comments and a closed epic. Four
 things are deliberately left undone:
 
+- **The lanes' screenshots.** A lane saves them to `.agents/evidence/<id>/`
+  because lanes do not publish, and the close sweep takes that folder off the
+  branch. The Orchestrator reads the files from the commit
+  before the sweep and publishes them in the PR's Artifacts tab with
+  `gh pr-artifact`. The commands are in `coduo-implement`'s
+  `references/evidence.md`. The runner publishes nothing itself.
+
 - **`afk finish`.** The end-of-run checklist: it reads the closeout review off
-  disk (it never spawns one, so it is free and offline), warns about lanes that
+  disk (it never spawns one, so it is free), deletes the saved attempts of the tickets that
+  passed, here and on origin, warns about lanes that
   did not pass, names untracked files sitting in retained lane worktrees, and
   prints the merge command.
 - **The merge.** `afk finish` prints it; you run it. The merge is the last human

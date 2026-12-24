@@ -12,7 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { writeConfig } from "./test-helpers.mjs";
+import { GH_NO_PULLS_ROUTE, ghIssueRoutes, isPrCreate, isPrEdit, restPull, writeConfig } from "./test-helpers.mjs";
 import {
   ensureDraftPr,
   findEpicPr,
@@ -23,6 +23,8 @@ import {
 } from "./pr.mjs";
 import { parseVerifierOutput } from "./verifier.mjs";
 import { prMode, PR_OFF, PR_ONCE, PR_EACH } from "./pr.mjs";
+import { run } from "./lib.mjs";
+import { epicWorktree } from "./worktree.mjs";
 import { freePort } from "./free-port.mjs";
 
 const SPAWNED_CHILD_PORT = String(await freePort());
@@ -129,7 +131,11 @@ const fakeExec = (answers = []) => {
 const ok = (stdout = "") => ({ status: 0, stdout, stderr: "" });
 const fail = (stderr) => ({ status: 1, stdout: "", stderr });
 
-const NO_PR = [/gh pr list/, ok("[]")];
+const LIST_PRS = /gh api 'repos\/owner\/afk\/pulls\?/;
+const CREATE_PR = /gh api -X POST 'repos\/owner\/afk\/pulls' /;
+const editsPr = (number) => new RegExp(`gh api -X PATCH 'repos/owner/afk/pulls/${number}' `);
+const bodyFileOf = (command) => readFileSync(/-F 'body=@([^']+)'/.exec(command)[1], "utf8");
+const NO_PR = [LIST_PRS, ok("[]")];
 const AHEAD = [/git rev-list --count/, ok("3\n")];
 const HAS_REMOTE_BRANCH = [/git rev-parse --verify/, ok("abc\n")];
 
@@ -155,13 +161,13 @@ test("with no PR and commits on the branch, it opens a draft PR", () => {
     NO_PR,
     AHEAD,
     HAS_REMOTE_BRANCH,
-    [/gh pr create/, ok("https://github.com/owner/afk/pull/42\n")],
+    [CREATE_PR, ok(JSON.stringify(restPull({ number: 42 })))],
   ]);
   assert.equal(outcome.action, "created");
   assert.equal(outcome.number, 42);
   assert.deepEqual(outcome.warnings, []);
-  assert.ok(exec.saw(/gh pr create .*--draft/), "draft, never a ready PR");
-  assert.ok(exec.saw(/--base 'main' --head 'feat\/255-keymap'/));
+  assert.ok(exec.saw(/pulls' -F draft=true /), "draft, never a ready PR");
+  assert.ok(exec.saw(/-f 'base=main' -f 'head=feat\/255-keymap' -f 'title=/));
   assert.ok(exec.saw(/git push -u origin 'feat\/255-keymap'/), "pushed anyway");
 });
 
@@ -172,10 +178,10 @@ test("the body handed to gh is the rendered view, passed as a file", () => {
     AHEAD,
     HAS_REMOTE_BRANCH,
     [
-      /gh pr create/,
+      CREATE_PR,
       (command) => {
-        written = readFileSync(/--body-file '([^']+)'/.exec(command)[1], "utf8");
-        return ok("https://github.com/owner/afk/pull/42\n");
+        written = bodyFileOf(command);
+        return ok(JSON.stringify(restPull({ number: 42 })));
       },
     ],
   ]);
@@ -184,35 +190,34 @@ test("the body handed to gh is the rendered view, passed as a file", () => {
 
 test("an existing open PR is re-rendered, never duplicated", () => {
   const { outcome, exec } = ensure([
-    [/gh pr list/, ok(JSON.stringify([{ number: 42, state: "OPEN", isDraft: true }]))],
+    [LIST_PRS, ok(JSON.stringify([restPull({ number: 42 })]))],
   ]);
   assert.equal(outcome.action, "updated");
   assert.equal(outcome.number, 42);
-  assert.ok(exec.saw(/gh pr edit 42 /), "restart updates the same PR");
-  assert.ok(!exec.saw(/gh pr create/), "and opens no second one");
+  assert.ok(exec.saw(editsPr(42)), "restart updates the same PR");
+  assert.ok(!exec.saw(CREATE_PR), "and opens no second one");
   assert.ok(!exec.saw(/git push/), "and pushes nothing");
 });
 
 test("'does it exist' is asked of GitHub, so no PR number is ever persisted", () => {
   const first = ensure([
-    [/gh pr list/, ok(JSON.stringify([{ number: 42, state: "OPEN", isDraft: true }]))],
+    [LIST_PRS, ok(JSON.stringify([restPull({ number: 42 })]))],
   ]);
   const second = ensure(
-    [[/gh pr list/, ok(JSON.stringify([{ number: 42, state: "OPEN", isDraft: true }]))]],
+    [[LIST_PRS, ok(JSON.stringify([restPull({ number: 42 })]))]],
     { state: {} },
   );
   assert.equal(first.outcome.number, 42);
   assert.equal(second.outcome.number, 42);
-  assert.ok(second.exec.saw(/gh pr edit 42 /));
+  assert.ok(second.exec.saw(editsPr(42)));
 });
 
-test("never asks GitHub for a PR body — the flow is one-directional", () => {
-  const exec = fakeExec([[/gh pr list/, ok("[]")]]);
+test("never hands a PR body back — the flow is one-directional", () => {
+  const exec = fakeExec([NO_PR]);
   findEpicPr({ repo: "owner/afk", branch: "feat/255-keymap", exec });
-  assert.match(exec.calls[0], /--json number,state,isDraft\b/);
-  assert.doesNotMatch(exec.calls[0], /body/);
-  const source = readFileSync(fileURLToPath(new URL("./pr.mjs", import.meta.url)), "utf8");
-  assert.doesNotMatch(source, /gh pr view/);
+  assert.equal(exec.calls.length, 1);
+  const withBody = fakeExec([[LIST_PRS, ok(JSON.stringify([{ ...restPull({ number: 42 }), body: "typed by a human" }]))]]);
+  assert.deepEqual(findEpicPr({ repo: "owner/afk", branch: "feat/255-keymap", exec: withBody }), { number: 42, state: "OPEN", isDraft: true });
 });
 
 test("a freshly branched epic with no commits is a note, not a warning", () => {
@@ -222,7 +227,7 @@ test("a freshly branched epic with no commits is a note, not a warning", () => {
   assert.match(outcome.notes[0], /no commits on `feat\/255-keymap` yet/);
   assert.match(outcome.notes[0], /at the latest when the epic closes/);
   assert.doesNotMatch(outcome.notes[0], /next `afk epic` run/);
-  assert.ok(!exec.saw(/gh pr create/));
+  assert.ok(!exec.saw(CREATE_PR));
   assert.ok(!exec.saw(/git push/), "nothing is pushed for a PR that cannot exist");
 });
 
@@ -231,16 +236,82 @@ test("a branch missing from the remote is pushed before the PR is opened", () =>
     NO_PR,
     AHEAD,
     [/git rev-parse --verify/, fail("")],
-    [/gh pr create/, ok("https://github.com/owner/afk/pull/7\n")],
+    [CREATE_PR, ok(JSON.stringify(restPull({ number: 7 })))],
   ]);
   assert.equal(outcome.action, "created");
   assert.ok(exec.saw(/git push -u origin 'feat\/255-keymap'/));
   assert.match(outcome.notes[0], /pushed `feat\/255-keymap` to origin/);
 });
 
+test("a refusing pre-push hook stops the epic push unless the caller names the commit that passed; only that commit is sent", () => {
+  const dir = mkdtempSync(join(tmpdir(), "afk-pr-hook-"));
+  try {
+    const origin = join(dir, "origin.git");
+    const root = join(dir, "work");
+    const git = (...args) => {
+      const result = spawnSync("git", args, { cwd: root, encoding: "utf8" });
+      assert.equal(result.status, 0, `git ${args.join(" ")}: ${result.stderr}`);
+      return result.stdout.trim();
+    };
+    mkdirSync(root);
+    spawnSync("git", ["init", "-q", "--bare", "-b", "main", origin]);
+    git("init", "-q", "-b", "main");
+    git("config", "user.email", "runner@example.test");
+    git("config", "user.name", "Runner Test");
+    git("remote", "add", "origin", origin);
+    git("commit", "-q", "--allow-empty", "-m", "base");
+    git("checkout", "-q", "-b", DAG.branch);
+    git("commit", "-q", "--allow-empty", "-m", "ticket");
+    const hooks = join(dir, "hooks");
+    mkdirSync(hooks);
+    writeFileSync(join(hooks, "pre-push"), "#!/bin/sh\necho 'this hook needs a Mac' >&2\nexit 1\n", { mode: 0o755 });
+    git("config", "core.hooksPath", hooks);
+    assert.match(spawnSync("git", ["push", "origin", DAG.branch], { cwd: root, encoding: "utf8" }).stderr, /needs a Mac/);
+
+    const gh = fakeExec([NO_PR, [CREATE_PR, ok(JSON.stringify(restPull({ number: 7 })))]]);
+    const exec = (command, options) => (command.startsWith("gh ") ? gh(command) : run(command, options));
+    const refused = ensure([], { root, exec }).outcome;
+    assert.equal(refused.failure?.step, "push");
+    assert.match(refused.failure.message, /needs a Mac/);
+    assert.equal(git("ls-remote", "origin"), "");
+
+    const onOrigin = () => git("ls-remote", "origin", `refs/heads/${DAG.branch}`).split("\t")[0];
+    const passedCommit = git("rev-parse", "HEAD");
+    git("commit", "-q", "--allow-empty", "-m", "next ticket, not checked yet");
+    const { outcome } = ensure([], { root, exec, passedCommit });
+    assert.deepEqual(outcome.warnings, []);
+    assert.equal(outcome.action, "created");
+    assert.equal(onOrigin(), passedCommit);
+    assert.equal(git("rev-parse", "--abbrev-ref", `${DAG.branch}@{upstream}`), `origin/${DAG.branch}`);
+
+    const newerCommit = git("rev-parse", "HEAD");
+    assert.equal(ensure([], { root, exec, passedCommit: newerCommit }).outcome.failure, undefined);
+    assert.equal(onOrigin(), newerCommit);
+    git("config", "--unset", `branch.${DAG.branch}.merge`);
+    git("config", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main");
+    git("update-ref", "-d", `refs/remotes/origin/${DAG.branch}`);
+    assert.deepEqual(ensure([], { root, exec, passedCommit: newerCommit }).outcome.warnings, []);
+    assert.equal(git("config", `branch.${DAG.branch}.merge`), `refs/heads/${DAG.branch}`);
+    git("config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*");
+    git("fetch", "-q", "origin");
+    const late = ensure([], { root, exec, passedCommit }).outcome;
+    assert.equal(late.failure, undefined);
+    assert.deepEqual(late.warnings, []);
+    assert.match(late.notes[0], /already contains/);
+    assert.equal(onOrigin(), newerCommit);
+
+    git("reset", "-q", "--hard", "HEAD~2");
+    git("commit", "-q", "--allow-empty", "-m", "diverged");
+    const diverged = ensure([], { root, exec, passedCommit: git("rev-parse", "HEAD") }).outcome;
+    assert.equal(diverged.failure?.step, "push");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("an unauthenticated gh warns and names the fix; the run is not failed", () => {
   const { outcome } = ensure([
-    [/gh pr list/, fail("gh: To get started with GitHub CLI, please run: gh auth login")],
+    [LIST_PRS, fail("gh: To get started with GitHub CLI, please run: gh auth login")],
   ]);
   assert.equal(outcome.action, "failed");
   assert.match(outcome.warnings[0], /gh auth login/);
@@ -255,15 +326,15 @@ test("a repo with no origin remote warns with the git command that fixes it", ()
   ]);
   assert.equal(outcome.action, "skipped");
   assert.match(outcome.warnings[0], /git remote add origin/);
-  assert.ok(!exec.saw(/gh pr create/));
+  assert.ok(!exec.saw(CREATE_PR));
 });
 
-test("a failing gh pr create warns; the caller still runs the epic", () => {
+test("a failing PR create warns; the caller still runs the epic", () => {
   const { outcome } = ensure([
     NO_PR,
     AHEAD,
     HAS_REMOTE_BRANCH,
-    [/gh pr create/, fail("HTTP 503")],
+    [CREATE_PR, fail("HTTP 503")],
   ]);
   assert.equal(outcome.action, "failed");
   assert.match(outcome.warnings[0], /HTTP 503/);
@@ -286,12 +357,12 @@ test("an exec that throws — gh absent from PATH — is contained, not propagat
 
 test("a closed or merged PR is reported, not silently reopened", () => {
   const { outcome, exec } = ensure([
-    [/gh pr list/, ok(JSON.stringify([{ number: 9, state: "MERGED", isDraft: false }]))],
+    [LIST_PRS, ok(JSON.stringify([restPull({ number: 9, state: "MERGED", isDraft: false })]))],
   ]);
   assert.equal(outcome.action, "skipped");
   assert.match(outcome.warnings[0], /PR #9 .* is merged; not reopening/);
-  assert.ok(!exec.saw(/gh pr create/));
-  assert.ok(!exec.saw(/gh pr edit/));
+  assert.ok(!exec.saw(CREATE_PR));
+  assert.ok(!exec.saw(/-X PATCH/));
 });
 
 test("renderPrOutcome prints something for every outcome that has news", () => {
@@ -313,22 +384,12 @@ const EPIC_BODY = [
   "```",
 ].join("\n");
 
-const GH_PAYLOAD = JSON.stringify({
-  data: {
-    repository: {
-      issue: {
-        number: 255,
-        title: "Keymap",
-        state: "OPEN",
-        body: EPIC_BODY,
-        subIssues: {
-          totalCount: 1,
-          nodes: [{ number: 256, title: "Parser", state: "OPEN", body: "spec\n\n## Acceptance criteria\n\n- The parser reads the block\n" }],
-        },
-      },
-    },
-  },
-});
+const EPIC_ISSUE = {
+  number: 255,
+  title: "Keymap",
+  body: EPIC_BODY,
+  children: [{ number: 256, title: "Parser", body: "spec\n\n## Acceptance criteria\n\n- The parser reads the block\n" }],
+};
 
 const fixture = () => {
   const dir = mkdtempSync(join(tmpdir(), "afk-pr-"));
@@ -336,19 +397,17 @@ const fixture = () => {
   const remote = join(dir, "remote.git");
   const bin = join(dir, "bin");
   const log = join(dir, "gh.log");
-  const payload = join(dir, "epic.json");
   spawnSync("git", ["init", "--bare", "-b", "main", remote]);
   spawnSync("mkdir", ["-p", bin, repo]);
-  writeFileSync(payload, GH_PAYLOAD);
   writeFileSync(
     join(bin, "gh"),
     [
       "#!/bin/sh",
       `printf '%s\\n' "$*" >> ${JSON.stringify(log)}`,
       'case "$1 $2" in',
-      `  "api graphql") cat ${JSON.stringify(payload)} ;;`,
-      '  "pr list") echo "[]" ;;',
-      '  "pr create") echo "https://github.com/x/y/pull/42" ;;',
+      ...ghIssueRoutes(dir, EPIC_ISSUE),
+      GH_NO_PULLS_ROUTE,
+      `  "api -X") echo '{"number":42}' ;;`,
       "esac",
       "exit 0",
     ].join("\n"),
@@ -382,7 +441,7 @@ const fixture = () => {
   return { dir, repo, bin, log, git };
 };
 
-const afk = (fx, args) =>
+const afk = (fx, args, env = {}) =>
   spawnSync(
     process.execPath,
     [fileURLToPath(new URL("./epic.mjs", import.meta.url)), ...args],
@@ -394,6 +453,9 @@ const afk = (fx, args) =>
         ...process.env,
         PATH: `${fx.bin}:${process.env.PATH}`,
         PORT: SPAWNED_CHILD_PORT,
+        AFK_GATE_LOCK_DIR: join(fx.dir, "gate-lock"),
+        AFK_QUIET_HOST_LOAD: "off",
+        ...env,
       },
     },
   );
@@ -413,11 +475,11 @@ test("`afk validate` opens no PR, and creates nothing at all", () => {
   assert.ok(calls.length > 0, "validate did call gh — this fake is really in use");
   for (const call of calls) {
     assert.ok(
-      call.startsWith("api graphql") || call.startsWith("repo view"),
+      /^api repos\/owner\/afk\/issues\/255(\/sub_issues\?per_page=100&page=1)?$/.test(call),
       `validate made a non-read-only gh call: ${call}`,
     );
   }
-  assert.ok(!calls.some((call) => /^pr /.test(call)), "no pull-request call at all");
+  assert.ok(!calls.some((call) => /\/pulls/.test(call)), "no pull-request call at all");
 
   assert.equal(fx.git("branch", "--list").stdout, before, "no branch was created");
   assert.equal(existsSync(join(fx.repo, ".afk")), false, "no .afk/ was created");
@@ -444,10 +506,10 @@ test("`afk epic` opens the draft PR once the branch has a commit, then runs", ()
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
   assert.match(result.stdout, /EPIC: opened draft PR #42\./);
 
-  const created = ghCalls(fx).find((call) => call.startsWith("pr create"));
-  assert.ok(created, "the hook reached gh pr create");
-  assert.match(created, /--draft/);
-  assert.match(created, /--base main --head feat\/255-keymap/);
+  const created = ghCalls(fx).find(isPrCreate);
+  assert.ok(created, "the hook reached GitHub");
+  assert.match(created, /draft=true/);
+  assert.match(created, /base=main -f head=feat\/255-keymap/);
 
   assert.ok(
     result.stdout.indexOf("opened draft PR") < result.stdout.indexOf("AUTO:"),
@@ -469,8 +531,8 @@ test("default config (pr: once) skips the start push, the run still starts", () 
   const result = afk(fx, ["epic", "255", "--repo=owner/afk", "--runtime=direct"]);
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
   assert.doesNotMatch(result.stdout, /opened draft PR/);
-  assert.ok(!ghCalls(fx).some((call) => call.startsWith("pr create")), "no PR created at start");
-  assert.ok(!ghCalls(fx).some((call) => call.startsWith("pr edit")), "no PR edited at start");
+  assert.ok(!ghCalls(fx).some(isPrCreate), "no PR created at start");
+  assert.ok(!ghCalls(fx).some(isPrEdit), "no PR edited at start");
   assert.match(result.stdout, /AUTO: continuous scheduler started/);
   rmSync(fx.dir, { recursive: true, force: true });
 });
@@ -506,7 +568,134 @@ test("`afk epic --task=` naming a task the epic does not have creates nothing", 
   assert.match(result.stderr, /--task=999 is not a task in epic #255 \(256\)/);
   assert.equal(fx.git("branch", "--list").stdout, before, "no branch");
   assert.equal(existsSync(join(fx.repo, ".afk")), false, "no .afk/");
-  assert.ok(!ghCalls(fx).some((call) => /^pr /.test(call)), "no pull-request call");
+  assert.ok(!ghCalls(fx).some((call) => /\/pulls/.test(call)), "no pull-request call");
+  rmSync(fx.dir, { recursive: true, force: true });
+});
+
+const pushedFromElsewhere = (fx) => {
+  fx.git("branch", "feat/255-keymap");
+  assert.equal(fx.git("push", "-q", "origin", "feat/255-keymap").status, 0);
+  fx.git("branch", "-D", "feat/255-keymap");
+};
+
+const assertNothingCreated = (fx) => {
+  assert.equal(fx.git("branch", "--list").stdout, "* main\n", "no branch");
+  assert.equal(existsSync(join(fx.repo, ".afk")), false, "no .afk/, so no plan review was paid for");
+  assert.ok(!ghCalls(fx).some((call) => /\/pulls/.test(call)), "no pull-request call");
+};
+
+const EPIC_RUN = ["epic", "255", "--repo=owner/afk", "--runtime=direct"];
+const FETCH_EPIC_BRANCH = "git fetch origin 'feat/255-keymap:feat/255-keymap'";
+const epicWorktreeUnder = (epicRoot, repo, epicId) => {
+  const previous = process.env.AFK_EPIC_ROOT;
+  process.env.AFK_EPIC_ROOT = epicRoot;
+  try {
+    return epicWorktree(repo, epicId);
+  } finally {
+    if (previous === undefined) delete process.env.AFK_EPIC_ROOT;
+    else process.env.AFK_EPIC_ROOT = previous;
+  }
+};
+const saveRunState = (root, epicId) => {
+  mkdirSync(join(root, ".afk"), { recursive: true });
+  writeFileSync(join(root, ".afk", "state.json"), JSON.stringify({ epic: { id: epicId, title: "Keymap" }, tasks: {} }));
+};
+const runPrintedFetch = (fx, stderr) => {
+  const printed = stderr.match(/`(git fetch origin [^`]+)`/)?.[1];
+  assert.equal(printed, FETCH_EPIC_BRANCH, stderr);
+  const fetched = spawnSync("sh", ["-c", printed], { cwd: fx.repo, encoding: "utf8" });
+  assert.equal(fetched.status, 0, fetched.stderr);
+};
+
+test("`afk epic` with no saved state gives each case its own way out, and the printed fetch lets the rerun start", () => {
+  const fx = fixture();
+  const clone = join(fx.dir, "clone");
+  fx.git("push", "-q", "origin", "main");
+  const inClone = (...args) => assert.equal(spawnSync("git", args, { cwd: clone }).status, 0, args.join(" "));
+  assert.equal(spawnSync("git", ["clone", "-q", join(fx.dir, "remote.git"), clone]).status, 0);
+  inClone("checkout", "-q", "-b", "feat/255-keymap");
+  inClone("-c", "user.name=Other", "-c", "user.email=other@example.test", "commit", "-q", "--allow-empty", "-m", "prep");
+  inClone("push", "-q", "origin", "feat/255-keymap");
+
+  const refused = afk(fx, EPIC_RUN);
+  assert.equal(refused.status, 1, `${refused.stdout}\n${refused.stderr}`);
+  assert.match(refused.stderr, /`feat\/255-keymap` is on origin but not in this clone, and neither this checkout nor the epic's own worktree has saved run state for epic #255/);
+  assert.match(refused.stderr, /No run ever started: run `git fetch origin [^`]+`, then rerun\./);
+  assert.match(refused.stderr, /The run is in another clone or on another machine: continue it there\. Fetching the branch here would rebuild its finished tickets\./);
+  assert.match(refused.stderr, /The run's state is lost: .*`git push origin --delete 'feat\/255-keymap'`.*closes its pull request and discards its commits/);
+  assertNothingCreated(fx);
+
+  runPrintedFetch(fx, refused.stderr);
+  const rerun = afk(fx, EPIC_RUN);
+  assert.match(rerun.stdout, /AUTO: continuous scheduler started/, `${rerun.stdout}\n${rerun.stderr}`);
+  assert.equal(fx.git("log", "-1", "--format=%s", "feat/255-keymap").stdout.trim(), "prep", "the pushed commit is kept");
+  rmSync(fx.dir, { recursive: true, force: true });
+});
+
+test("`afk epic --accept` with the run's state here says only to fetch the branch, and the rerun gets past the check", () => {
+  const fx = fixture();
+  pushedFromElsewhere(fx);
+  saveRunState(fx.repo, "255");
+  const accept = [...EPIC_RUN, "--accept=256"];
+  const refused = afk(fx, accept);
+  assert.equal(refused.status, 1, `${refused.stdout}\n${refused.stderr}`);
+  assert.match(refused.stderr, /not in this clone\. Its saved run state is here, so get the branch first: run `git fetch origin [^`]+`, then rerun\./);
+  assert.doesNotMatch(refused.stderr, /--delete|rebuild/);
+
+  runPrintedFetch(fx, refused.stderr);
+  const rerun = afk(fx, accept);
+  assert.doesNotMatch(rerun.stderr, /is on origin but not/);
+  assert.match(`${rerun.stdout}${rerun.stderr}`, /AUTO: /);
+  rmSync(fx.dir, { recursive: true, force: true });
+});
+
+test("`afk epic` finds the state of a run in the epic's own worktree, and ignores another epic's", () => {
+  const fx = fixture();
+  pushedFromElsewhere(fx);
+  const env = { AFK_EPIC_ROOT: join(fx.dir, "epics") };
+  saveRunState(fx.repo, "999");
+  assert.match(afk(fx, EPIC_RUN, env).stderr, /neither this checkout nor .* has saved run state for epic #255/);
+
+  const worktree = epicWorktreeUnder(env.AFK_EPIC_ROOT, fx.repo, "255");
+  assert.equal(fx.git("worktree", "add", "-q", "--detach", worktree).status, 0);
+  saveRunState(worktree, "255");
+  const refused = afk(fx, EPIC_RUN, env);
+  assert.match(refused.stderr, /Its saved run state is here, .*, then rerun with `--worktree`\./);
+  assert.doesNotMatch(refused.stderr, /--delete/);
+
+  runPrintedFetch(fx, refused.stderr);
+  const checkout = refused.stderr.match(/`(git -C [^`]+)`/)?.[1];
+  assert.equal(spawnSync("sh", ["-c", checkout], { cwd: fx.repo }).status, 0, checkout);
+  const rerun = afk(fx, [...EPIC_RUN, "--worktree"], env);
+  assert.match(rerun.stdout, /reusing the epic worktree/, rerun.stderr);
+  rmSync(fx.dir, { recursive: true, force: true });
+});
+
+test("`afk epic` with `pr: off` never asks origin about the branch", () => {
+  const fx = fixture();
+  writeConfig(fx.repo, { maxParallel: 1, defaultChecks: ["true"], pr: "off" });
+  fx.git("commit", "-qam", "pr off");
+  fx.git("remote", "set-url", "origin", join(fx.dir, "gone.git"));
+  const result = afk(fx, EPIC_RUN);
+  assert.match(result.stdout, /AUTO: continuous scheduler started/, `${result.stdout}\n${result.stderr}`);
+  rmSync(fx.dir, { recursive: true, force: true });
+});
+
+test("`afk epic` refuses when origin cannot say whether the branch is there", () => {
+  const fx = fixture();
+  fx.git("remote", "set-url", "origin", join(fx.dir, "gone.git"));
+  const result = afk(fx, ["epic", "255", "--repo=owner/afk", "--runtime=direct"]);
+  assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`);
+  assert.match(result.stderr, /cannot tell whether `feat\/255-keymap` is already on origin: .*gone\.git/);
+  assertNothingCreated(fx);
+  rmSync(fx.dir, { recursive: true, force: true });
+});
+
+test("`afk epic` still starts in a repo with no origin", () => {
+  const fx = fixture();
+  fx.git("remote", "remove", "origin");
+  const result = afk(fx, ["epic", "255", "--repo=owner/afk", "--runtime=direct"]);
+  assert.match(result.stdout, /AUTO: continuous scheduler started/, `${result.stdout}\n${result.stderr}`);
   rmSync(fx.dir, { recursive: true, force: true });
 });
 
@@ -572,10 +761,10 @@ test("ensureDraftPr picks the report up off disk, so no caller has to know the p
         AHEAD,
         HAS_REMOTE_BRANCH,
         [
-          /gh pr create/,
+          CREATE_PR,
           (command) => {
-            written = readFileSync(/--body-file '([^']+)'/.exec(command)[1], "utf8");
-            return ok("https://github.com/owner/afk/pull/42\n");
+            written = bodyFileOf(command);
+            return ok(JSON.stringify(restPull({ number: 42 })));
           },
         ],
       ],

@@ -530,6 +530,10 @@ The `land:` block: what `afk land` (scripts/land.mjs) reads. One key.
 
 @throws {Error} naming the key and what was wrong with it
 
+### `scripts/lib.mjs`: `export const validateMergeChecksConfig = (config) => {`
+
+The `mergeChecks:` block, read by scripts/merge-checks.mjs. A mapping by name, because `parseYamlSubset` refuses a mapping inside a block list. An unknown key in a check is an error: a misspelt `path:` would make the check apply to every PR.
+
 ### `scripts/lib.mjs`: `export const MERGE_CONFIG_KEYS = ["userFacing", "screenshotBaselines", "ci", "healthProbe", "author", "coAuthors"];`
 
 The `merge:` block (#188): what the merge guardrails in

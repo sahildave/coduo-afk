@@ -3,10 +3,10 @@ import { describeAnswers } from "./tier-router.mjs";
 
 export const QUOTA_TIMEOUT_MS = 20_000;
 
-export const CLAUDE_FALLBACK_MODEL = "claude-opus-5-5";
+export const CLAUDE_FALLBACK_MODEL = "claude-opus-5-6";
 
 export const DEFAULT_TIERS = {
-  critical: [{ backend: "claude", model: "claude-opus-5-5", reasoningEffort: null }],
+  critical: [{ backend: "claude", model: "claude-opus-5-6", reasoningEffort: null }],
   routine: [
     { backend: "claude", model: "claude-sonnet-5-5", reasoningEffort: null },
     { backend: "codex", model: "gpt-6.1-sol", reasoningEffort: "medium" },

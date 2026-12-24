@@ -154,9 +154,9 @@ failed lanes and miss the 14 devices for pruned worktrees the issue counted.
 
 scripts/land.mjs — `afk land <pr>` (#228).
 
-Merges a NON-epic pull request after four checks of its own, so one narrow, checked verb (with one allow line naming it) replaces a `gh pr merge` the auto-mode classifier refuses:
+Merges a NON-epic pull request after five checks of its own, so one narrow, checked verb (with one allow line naming it) replaces a `gh pr merge` the auto-mode classifier refuses:
 
-ci-green         every check on the PR concluded success, skipped or neutral; zero checks pass only with `merge.ci: none` in config not-a-base-push  the PR's head is not its own base branch owner-approval   the repository owner approved the PR, or commented an explicit approval with no agent's mark, and no review since takes it back. With `land: { ownerApproval: delegated }` in .afk-setup/config.yaml the owner delegated non-epic merges: the approval is not required (an owner request for changes still fails it), and after the merge the PR gets a comment recording the delegation. land-pr-review   a comment carries `<!-- coduo-land-pr:reviewed <sha> -->` whose sha is a 7-40 hex prefix of the PR's current head, the same marker coduo-gate's require-review hook demands of a Bash `gh pr merge`. Delegation does not waive it: it replaces the owner's approval, not the review.
+ci-green         every check on the PR concluded success, skipped or neutral, and at least one success, on the head or before the runner's status commits (`ciBeforeStatusCommits`); no check that ran passes only with `merge.ci: none` in config not-a-base-push  the PR's head is not its own base branch owner-approval   the repository owner approved the PR, or commented an explicit approval with no agent's mark, and no review since takes it back. With `land: { ownerApproval: delegated }` in .afk-setup/config.yaml the owner delegated non-epic merges: the approval is not required (an owner request for changes still fails it), and after the merge the PR gets a comment recording the delegation. land-pr-review   a comment carries `<!-- coduo-land-pr:reviewed <sha> -->` whose sha is a 7-40 hex prefix of the PR's current head, the same marker coduo-gate's require-review hook demands of a Bash `gh pr merge`. Delegation does not waive it: it replaces the owner's approval, not the review. merge-checks   the commit statuses `mergeChecks` lists, see `scripts/merge-checks.mjs` below.
 
 An epic PR (it carries `prMarker`) is refused: `afk merge` owns those, with the full guardrails. `--dry-run` prints the checks and the merge it would run, and changes nothing. The merge itself is `gh pr merge --match-head-commit` at the head the checks read, so a push after the checks fails the merge.
 
@@ -174,9 +174,10 @@ What counts as the owner saying "merge it" in a comment: a line that starts with
 
 `gh pr checks` exits non-zero while a check is pending or failed, with the JSON still on stdout; with none at all it says so on stderr.
 
-### `scripts/land.mjs`: `if (!checks.length) {`
+### `scripts/land.mjs`: `if (config?.merge?.ci === "none" && noCheckRan(states)) {`
 
-Zero checks pass only under `merge.ci: none`, the same key `afk merge` reads.
+Zero checks pass only under `merge.ci: none`, the same key `afk merge` reads. All checks skipped or neutral
+counts the same (2026-12-22), through `noCheckRan` in `scripts/merge-checks.mjs`.
 
 ### `scripts/land.mjs`: `const ownerApproval = (pr, owner, { delegated = false } = {}) => {`
 
@@ -372,7 +373,17 @@ Fail closed: a config that does not load could hide a misspelt delegation or a m
 
 ### `scripts/merge-guards.mjs`: `const ciGreen = (c) => {`
 
-> 5. Every check on the PR concluded success, skipped or neutral.
+> 5. Every check on the PR concluded success, skipped or neutral, and at least one success.
+
+A skipped check on a draft PR is a fail (2026-12-22). gitback's Depot workflows skip drafts and report
+`check / check: completed/skipped` (seen on `28cd5ae7`), and `afk merge` runs `gh pr ready` only after the
+guards pass, so CI that never ran read as green. The worse error is merging on CI that never ran, so any
+skipped check on a draft fails, even one that is always skipped. The way out is `gh pr ready <n>`, which
+the message names. On a ready PR a skipped check passes beside a success: gitback always has a skipped
+"Mintlify Deployment". If every check is skipped or neutral, no check ran and the guard fails: after
+`gh pr ready` the old skipped run stays listed until the new one registers. With `merge.ci: none` that case
+is read as zero checks, in draft or not, so the recorded green gate at the head decides. The guard
+never marks the PR ready itself: `--dry-run` writes nothing.
 
 ### `scripts/merge-guards.mjs`: `if (!Array.isArray(checks)) {`
 
@@ -563,11 +574,47 @@ review, and the fixer's report still answering the first review.
 
 Without the re-review mark, a stale fixer still answers nothing.
 
+### `scripts/merge-checks.mjs`: `export const evaluateMergeChecks = ({ repo, number, head, gh = run, ciRunning = false }) => {`
+
+The one implementation of `mergeChecks`. `afk land` and `afk merge` run it as the `merge-checks` guard, and coduo-gate's `gh pr merge` hook imports it from this checkout, so the three cannot disagree. Renaming the file or this export breaks that hook.
+
+The config is read from the default branch on GitHub, never from the PR or the local checkout, so a PR cannot loosen its own rule. A config.yaml with no top-level `mergeChecks` is not parsed at all: an unrelated fault in another repo's config must not start refusing its merges.
+
+Fail direction: closed. An answer that cannot be read refuses, because a wrong merge reaches users and a wrong refusal costs one retry.
+
+A check that only needs time (pending, or missing with no `run` command) is a WAIT, like pending CI, so `afk merge --wait` polls it. Anything a person must act on, including a missing status that has a `run` command once CI has finished, is a FAIL. Neither verb starts the run.
+
+### `scripts/merge-checks.mjs`: `const runBeforeStatusCommits = ({ head, prCommits, commitAt, runAt }) => {`
+
+Accepting a gate adds a commit that changes only the progress table, and a paid run on the commit before it still describes the same code. When every status a check needs that is not green is missing from the head, this walks back one commit at a time and stops at the first commit that is not a runner status commit. The rule for one commit is `isStatusFlushCommit` in scripts/lib.mjs, the same one the closeout review and gate reuse apply.
+
+It asks GitHub, not git, because the coduo-gate hook and `afk land` may run with no clone that has the PR's commits. It reads each commit rather than one comparison, so a change that a later commit undoes, and a merge, are both seen. `prCommits` keeps it inside the PR.
+
+Fail direction: toward a new run. A merge, a commit with no files or with 300 (GitHub's first page), and an unreadable answer all end the walk with nothing counted. The nearest commit with any red, pending or partial status ends it too, so an older green never hides a newer red. A pending one is a WAIT: that run will count, so naming the command would pay for a second.
+
+`runAt` says what one commit has that ends the walk, or null to go on. `merge-checks` and `ci-green` each pass their own, so the walk and its limits exist once.
+
+### `scripts/merge-checks.mjs`: `export const ciBeforeStatusCommits = ({ repo, number, headChecks, gh = run }) => {`
+
+The `ci-green` side of the same rule, for `afk merge` and `afk land` (2026-12-23). habit-tracker starts its check by dispatch, so the commit `afk accept` adds has no checks, and `ci-green` asked for a second paid run on code that had not changed. Its status commits can also carry one skipped `Proof` check (`e68fc2d0`), so a commit on which no check ran (`noCheckRan`: none, or all skipped or neutral) counts as having none, on the head and on each status commit passed on the way. A red, running or successful check on the head decides alone.
+
+The nearest earlier commit on which a check ran decides, and the caller judges its checks as it judges the head's. `gh pr checks` reads only the head, so this reads the commit's rollup and keeps the newest run per name, workflow and event, as `gh` does. A run with no start time counts as the newest, so a queued rerun is not hidden by an older green one.
+
+Fail direction: closed. A failed call, an unknown commit or more than 100 checks counts nothing, and the refusal says why.
+
+### `scripts/merge-checks.mjs`: `export const mergeChecksGuard = ({ review, ci, ...pr }) => {`
+
+`ci` is the verb's own `ci-green` result. While it is a WAIT, a missing or failed status is a WAIT too, so `afk merge --wait` polls until CI ends. Kosho's smoke posts its statuses only when each half ends, about 21 minutes after the start, and never posts pending, so its check run is the only sign that it is going. Before this, `afk merge --wait` started after a smoke dispatch refused at once. An out of date branch, a partial run and an unreadable answer stay a FAIL, because waiting cannot fix them. The coduo-gate hook calls `evaluateMergeChecks` without `ciRunning`, so its answers do not depend on CI.
+
+A failed status that `gh pr checks` lists makes `ci-green` a FAIL, not a WAIT, so a rerun over a red status still refuses until the new status replaces it.
+
+Until the head is reviewed the guard is a WAIT that names no next step. The run it would name can cost money, and a fix from the review makes it void. A repo with no `mergeChecks` passes either way.
+
 ### `scripts/merge.mjs`: `import { randomUUID } from "node:crypto";`
 
 `afk merge <epic>` — merge one epic's PR when every guardrail passes (#189).
 
-The verb evaluates every guardrail in scripts/merge-guards.mjs (#188), plus three of its own (`epic-closed`, `pr-head`, `land-pr-review`), prints each as `PASS|FAIL|WAIT <name>: <evidence>`, and merges only when all pass: `gh pr ready` for a draft, then `gh pr merge <n> --<method> --match-head-commit <sha>`. After the merge it runs the project's health probe and, when the probe is green, lands the PR the `coduo-land-pr` way: closes the issues, deletes the remote branch, prunes the lanes and removes a clean epic worktree.
+The verb evaluates every guardrail in scripts/merge-guards.mjs (#188), plus four of its own (`epic-closed`, `pr-head`, `land-pr-review`, `merge-checks`), prints each as `PASS|FAIL|WAIT <name>: <evidence>`, and merges only when all pass: `gh pr ready` for a draft, then `gh pr merge <n> --<method> --match-head-commit <sha>`. After the merge it runs the project's health probe and, when the probe is green, lands the PR the `coduo-land-pr` way: closes the issues, deletes the remote branch, prunes the lanes and removes a clean epic worktree.
 
 Fail direction: CLOSED. Any `fail` or `wait` is a refusal, posted once on the PR. There is no flag that skips a guardrail: no --force, no --admin, no --skip-*. One PR per call, one merge per machine at a time (`merge.lock` in the Runner's home), and nothing here ever reverts: a red probe prints the revert for a human.
 
@@ -858,6 +905,9 @@ This is the create-or-update discriminator, and it deliberately holds no local
 memory: GitHub owns the mapping branch → PR number, so a restart, a wiped
 `.afk/`, or a PR opened by hand all resolve the same way.
 
+REST has no MERGED state: a merged pull request is `closed` with a `merged_at`. `state` stays
+OPEN, CLOSED or MERGED because `afk merge` and `afk land`'s guards read it too.
+
 @returns {{number: number, state: string, isDraft: boolean}|null}
 
 ### `scripts/pr.mjs`: `export const ensureDraftPr = ({`
@@ -902,12 +952,22 @@ order: nothing to push when it is zero, and GitHub refuses a PR whose head
 is identical to its base — which is exactly the state of a freshly
 branched epic, and is a note rather than an error.
 
-### `scripts/pr.mjs`: `` const pushed = git(`git push -u origin ${shellQuote(branch)}`); ``
+### `scripts/pr.mjs`: `const pushed = git(passedCommit`
 
 Unconditional, not "only if the remote branch is missing". The old
 condition pushed once at creation and never again, which is precisely
 how a PR ends up describing six commits its diff does not contain. A
 `git push` with nothing to send is a no-op.
+
+`passedCommit` (2026-12-22): only the push after an integrated ticket (`pr: each`) passes it, because
+integration has just run the project's checks on that tree. The push sends that commit, not the branch name,
+and skips the hook. The push is queued, and the next ticket's merge can land on the branch before it runs; a
+push by name would send that merge unchecked, and if its checks then failed, the local branch would be reset
+behind origin and later pushes refused. `git push -u` sets no upstream when its source is a commit, so the
+upstream is written to the config `-u` writes; `git branch --set-upstream-to` would fail in a single-branch clone. A commit origin's branch already contains is delivered, not a refused push. In a Linux cloud session a Mac-only hook refused
+that push, and finished tickets stayed on a machine that can be reclaimed. Every other caller runs the hook:
+the closeout tip can be red, a launch can hold an interrupted integration, and `afk finish --push` can carry
+hand-made commits.
 
 ### `scripts/pr.mjs`: `const verifier =`
 

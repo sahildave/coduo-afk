@@ -263,8 +263,9 @@ test("the post-merge gate waits for another epic's gate lock, and its bound star
     holder = holdGateLock(join(lockDir, "gate.lock"), { ms: 1_200 });
     await holder.held;
     const lines = [];
+    const waits = [];
     const result = await runIntegration({
-      root, config, epic: "183", say: (line) => lines.push(line),
+      root, config, epic: "183", say: (line) => lines.push(line), onGateWait: (wait) => waits.push(wait),
       task: { ...TASK, checks: ["sleep 0.5"] }, branch: "task/300", baseSha: null, attempt: 1, taskVerification: {},
     });
     assert.equal(result.outcome, "passed", result.failureReason);
@@ -272,6 +273,7 @@ test("the post-merge gate waits for another epic's gate lock, and its bound star
     const event = JSON.parse(readFileSync(join(root, ".afk", "runs", "gate-events.jsonl"), "utf8").trim().split("\n").at(-1));
     assert.equal(event.kind, "integration");
     assert.ok(event.lockWaitS >= 1, `the gate event did not carry the wait: ${JSON.stringify(event)}`);
+    assert.deepEqual(waits, [{ lockWaitS: event.lockWaitS }], "the caller is told the wait once, so it can total it");
   } finally {
     await holder?.stop();
     if (previous === undefined) delete process.env.AFK_GATE_LOCK_DIR;

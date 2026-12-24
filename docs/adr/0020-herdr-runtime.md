@@ -613,7 +613,7 @@ not say which run it belongs to.
 Parallel lanes adopt concurrently; serialize read-modify-write on the
 registry file so one lane's save cannot clobber another's.
 
-### `scripts/runtime-herdr.mjs`: `export const mainCheckout = (root) => {`
+### `scripts/lib.mjs`: `export const mainCheckout = (root) => {`
 
 The repo's MAIN checkout, which is `root` unless `root` is a linked worktree.
 
@@ -935,9 +935,8 @@ or a split auth-error line would parse as two fragments and be missed.
 ### `scripts/runtime-herdr.mjs`: `const pointerPrompt = (promptPath, phases) =>`
 
 The phase walk a lane follows comes from the role (`role.phases`). The agent
-mirrors it twice: as the checklist its prompt file directs (the implementer's
-is a scratch file, the other roles' a visible plan in the pane), and via
-report.mjs (deterministic state for AFK and the herdr sidebar). The scheduler
+mirrors it via report.mjs (deterministic state for AFK and the herdr sidebar),
+and the implementer also in the checklist file its prompt directs. The scheduler
 never parses the checklist — report.mjs is the only signal.
 
 ### `scripts/runtime-herdr.mjs`: `export const laneAgentStartArgs = (input) => buildHerdrAgentStartArgs(input);`

@@ -203,9 +203,6 @@ const path = require('node:path');
 const cp = require('node:child_process');
 const argv = process.argv.slice(2);
 const flag = (name) => { const i = argv.indexOf(name); return i === -1 ? null : argv[i + 1]; };
-// Codex takes its workspace from --cd and nothing else; Claude takes it from
-// the shell it was spawned in. So the fake refuses a Codex invocation that
-// names no directory, and that refusal is what gives --cd teeth.
 const codex = argv.includes('--sandbox');
 const dir = codex ? flag('--cd') : process.cwd();
 fs.writeFileSync(process.env.AFK_FAKE_ARGV, JSON.stringify(argv));
@@ -221,13 +218,9 @@ process.stdin.on('end', () => {
     return full;
   });
   if (process.env.AFK_FAKE_TOUCH_PROTECTED) {
-    // What the herdr lane teardown used to do: remove the whole .claude/
-    // directory, taking the project's own tracked settings.json with it.
     fs.rmSync(path.resolve(dir, '.claude'), { recursive: true, force: true });
   }
   if (process.env.AFK_FAKE_BROKER_PATH) {
-    // What the permission broker does while the agent runs: append its rulings
-    // to broker.jsonl in the attempt's run directory.
     fs.appendFileSync(process.env.AFK_FAKE_BROKER_PATH, process.env.AFK_FAKE_BROKER_LINES);
   }
   if (process.env.AFK_FAKE_COMMIT) {
@@ -241,7 +234,11 @@ process.stdin.on('end', () => {
     emit({ type: 'turn.failed', error: { status: 429, message: "You've hit your usage limit. Try again at Oct 2." } });
   else if (process.env.AFK_FAKE_RATE_LIMIT === '429')
     emit({ type: 'turn.failed', error: { status: 429, message: 'Too Many Requests, retry in 2s' } });
-  else if (process.env.AFK_FAKE_RATE_LIMIT)
+  else if (process.env.AFK_FAKE_RATE_LIMIT === 'allowed_warning') {
+    emit({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed_warning', resetsAt: 1796605200, rateLimitType: 'seven_day', utilization: 0.84 } });
+    emit({ type: 'result', subtype: 'success', is_error: false, total_cost_usd: 2.17,
+      result: '## Done\\n- failures.ts maps each error kind to one line: capped -> rate limited' });
+  } else if (process.env.AFK_FAKE_RATE_LIMIT)
     emit({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', rate_limit_type: 'session' } });
   emit({ type: 'item.completed', item: { id: 'm1', type: 'agent_message', text: 'done' } });
   emit({ type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } });
@@ -426,7 +423,7 @@ test("the same lane under Claude records claude, and asks for no Codex flag", as
     assert.equal(built.outcome, "ready_to_integrate", JSON.stringify(built.verification?.checks));
     assert.deepEqual(built.verification.producedFiles, ["source.txt"]);
     assert.deepEqual(built.verification.agent,
-      { backend: "claude", model: "claude-opus-5-5", reasoningEffort: "low" });
+      { backend: "claude", model: "claude-opus-5-6", reasoningEffort: "low" });
     const args = argv();
     assert.equal(args.includes("--add-dir"), false);
     assert.equal(args.includes("--sandbox"), false);
@@ -497,7 +494,7 @@ test("a fake mixed Herdr run launches the Codex-assigned task as a Codex agent i
     const config = { ...CODEX_CONFIG, agent: { ...CODEX_CONFIG.agent, runtime: "herdr" } };
     const state = { builderRouting: { assignments: {
       204: { preferredBackend: "codex", model: "gpt-5.6-luna", reasoningEffort: "max", reason: "bounded edit" },
-      205: { preferredBackend: "claude", model: "claude-opus-5-5", reasoningEffort: null, reason: "default" },
+      205: { preferredBackend: "claude", model: "claude-opus-5-6", reasoningEffort: null, reason: "default" },
     } } };
     const launches = [];
     const runHerdr = async ({ role, worktree, agent, promptPath }) => {
@@ -526,7 +523,7 @@ test("a fake mixed Herdr run launches the Codex-assigned task as a Codex agent i
     assert.equal(codexLaunch.args[codexLaunch.args.indexOf("--cd") + 1], lane.worktree, "the Codex agent runs in its own lane");
     assert.equal(claudeLaunch.worktree, secondLane.worktree);
     assert.equal(claudeLaunch.args[claudeLaunch.args.indexOf("--kind") + 1], "claude");
-    assert.equal(claudeLaunch.args[claudeLaunch.args.indexOf("--model") + 1], "claude-opus-5-5");
+    assert.equal(claudeLaunch.args[claudeLaunch.args.indexOf("--model") + 1], "claude-opus-5-6");
     assert.deepEqual(built["204"].verification.agent, { backend: "codex", model: "gpt-5.6-luna", reasoningEffort: "max" });
     assert.equal(built["205"].verification.agent.backend, "claude");
     for (const role of ["plan-reviewer", "integrator", "verifier", "fixer"])
@@ -580,6 +577,24 @@ test("a Codex builder that escaped its lane fails even when it is also rate-limi
     assert.equal(built.verification.rateLimited, true, "fixture precondition: the limit was seen");
     assert.equal(built.outcome, "failed", "the escape outranks the limit");
     assert.equal(built.verification.wroteOutsideLane.length, 1);
+  } finally {
+    restore();
+  }
+});
+
+test("a successful Claude run with an allowed_warning rate_limit_event is not rate limited", async () => {
+  const { repo, base, lane, restore } = codexLane();
+  try {
+    process.env.AFK_BACKEND = "claude";
+    process.env.AFK_FAKE_RATE_LIMIT = "allowed_warning";
+    writeFileSync(join(dirname(process.env.AFK_FAKE_ARGV), "claude"), FAKE_CODEX);
+    chmodSync(join(dirname(process.env.AFK_FAKE_ARGV), "claude"), 0o755);
+    const built = await runBuilder({
+      root: repo, config: CODEX_CONFIG, task: CODEX_TASK,
+      worktree: lane.worktree, branch: lane.branch, baseSha: base, attempt: 1,
+    });
+    assert.equal(built.verification.rateLimited, false);
+    assert.equal(built.outcome, "ready_to_integrate", JSON.stringify(built.verification?.checks));
   } finally {
     restore();
   }

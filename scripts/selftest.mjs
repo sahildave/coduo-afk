@@ -236,7 +236,7 @@ test("the three path classifiers all follow the per-epic progress file", () => {
 test("agent config falls back to defaults and merges config overrides", () => {
   const bare = agentConfig({});
   assert.equal(bare.command, "claude");
-  assert.equal(bare.model, "claude-opus-5-5");
+  assert.equal(bare.model, "claude-opus-5-6");
   assert.equal(bare.reasoningEffort, "medium");
   assert.equal(bare.bypassPermissions, true);
   assert.ok(bare.timeoutMs > 0);
@@ -272,7 +272,7 @@ test("the default invocation runs Claude Code with medium effort", () => {
   assert.match(full, /'claude' -p --output-format stream-json --verbose/);
   assert.match(full, /--dangerously-skip-permissions/);
   assert.match(full, /--effort 'medium'/);
-  assert.match(full, /--model 'claude-opus-5-5'/);
+  assert.match(full, /--model 'claude-opus-5-6'/);
   assert.match(full, /< 'runs\/204\/prompt\.md' > 'runs\/204\/stream\.jsonl' 2>&1/);
 
   const gated = buildAgentCommand(
@@ -532,8 +532,8 @@ test("every role is a record, and the two that exist inherit the project agent",
   assert.equal(integrator.timeoutMs, null);
   assert.equal(roleAgent(integrator, config).model, "claude-sonnet-5");
   assert.equal(roleAgent(integrator, config).timeoutMs, 123_000);
-  assert.equal(roleFor("implementer").model, "claude-opus-5-5");
-  assert.equal(roleAgent(roleFor("implementer"), config).model, "claude-opus-5-5");
+  assert.equal(roleFor("implementer").model, "claude-opus-5-6");
+  assert.equal(roleAgent(roleFor("implementer"), config).model, "claude-opus-5-6");
   assert.equal(roleFor("reflector").model, "claude-sonnet-5");
   assert.equal(roleFor("reflector").reasoningEffort, "high");
   assert.equal(roleAgent(roleFor("reflector"), config).reasoningEffort, "high");
@@ -2195,8 +2195,6 @@ process.stdin.on('end', () => {
     if (merged.status !== 0) { process.stderr.write(merged.stderr); process.exit(merged.status || 1); }
   } else {
     fs.writeFileSync('source.txt', 'built\\n');
-    // What the herdr lane teardown used to do: remove the whole .claude/
-    // directory, taking the project's tracked settings.json with it.
     fs.rmSync('.claude', { recursive: true, force: true });
     fs.mkdirSync('runs/204', { recursive: true });
     fs.writeFileSync('runs/204/report.md', '# Report\\n\\nBuilt source.txt.\\n');

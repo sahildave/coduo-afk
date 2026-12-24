@@ -26,8 +26,6 @@ fs.appendFileSync(${JSON.stringify(log)}, argv.join(' ') + '\\n');
 const pair = argv[0] + ' ' + argv[1];
 const out = (o) => process.stdout.write(JSON.stringify(o));
 
-// The lane's report lands only when it is actually prompted — that is the whole
-// point of the handshake, so the fake models it rather than writing it at start.
 const busy = ${JSON.stringify(busyPanes)};
 const liveBusy = ${JSON.stringify(liveBusy)};
 const unknownBusy = ${JSON.stringify(unknownBusy)};
@@ -36,8 +34,6 @@ const startedPath = ${JSON.stringify(join(dir, "agent-started"))};
 const startedPanePath = ${JSON.stringify(join(dir, "agent-pane"))};
 const stoppedPath = ${JSON.stringify(join(dir, "agent-stopped"))};
 const keyCountPath = ${JSON.stringify(join(dir, "agent-keys"))};
-// Every open hands back a pane herdr has never handed back before, so a test
-// can tell "started in a fresh pane" from "retried into the same one".
 const next = (kind) => {
   const seq = ${JSON.stringify(join(dir, "seq"))} + '-' + kind;
   const n = (Number(fs.existsSync(seq) ? fs.readFileSync(seq, 'utf8').trim() : 0) || 0) + 1;
@@ -47,15 +43,10 @@ const next = (kind) => {
 
 if (pair === 'agent prompt') {
   const prompts = next('prompt');
-  // The report lands in whichever cwd the role runs in: the worktree for a
-  // lane, the project root for the integrator.
   if (prompts === ${JSON.stringify(reportOnPrompt)}) for (const at of [${JSON.stringify(join(worktree, ".afk-report.json"))}, ${JSON.stringify(join(dir, ".afk-report.json"))}])
     fs.writeFileSync(at, JSON.stringify({ status: ${JSON.stringify(reportStatus)}, updatedAt: new Date().toISOString() }));
   out({ result: { type: 'ok' } });
 } else if (pair === 'worktree open') {
-  // A lane that will not answer: the fake blocks here so a test can prove the
-  // rebuild does not wait on it. The pid goes on disk so the test can reap this
-  // process once it has its answer, rather than the suite waiting out the sleep.
   const slow = ${JSON.stringify(slowOpenMs)};
   if (slow) {
     fs.writeFileSync(${JSON.stringify(join(dir, "slow.pid"))}, String(process.pid));
@@ -73,7 +64,6 @@ if (pair === 'agent prompt') {
     process.exit(1);
   }
   fs.writeFileSync(startedPath, '1');
-  // What claude would read on launch: the folders trusted at this moment.
   let trusted = [];
   try {
     const config = JSON.parse(fs.readFileSync(require('node:path').join(process.env.CLAUDE_CONFIG_DIR, '.claude.json'), 'utf8'));

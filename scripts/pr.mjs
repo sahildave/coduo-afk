@@ -5,6 +5,7 @@ import { atomicWrite, details, lifecycleOf, renderProgress, renderTaskGraphSecti
 import { readVerifierReport, renderVerifierMarkdown } from "./verifier.mjs";
 import { modelSwitchLine } from "./model-check.mjs";
 import { renderMidRunDefects } from "./defects.mjs";
+import { ghFailure, restGet } from "./gh-rest.mjs";
 
 export const PR_OFF = "off";
 export const PR_ONCE = "once";
@@ -189,18 +190,13 @@ export const readRunState = (root) => {
   }
 };
 
+const prState = ({ state, merged_at }) => (merged_at ? "MERGED" : state.toUpperCase());
+
 export const findEpicPr = ({ repo, branch, exec = run, cwd }) => {
-  const result = exec(
-    `gh pr list --repo ${shellQuote(repo)} --head ${shellQuote(branch)} --state all --limit 1 --json number,state,isDraft`,
-    cwd ? { cwd } : {},
-  );
-  if (result.status !== 0) {
-    throw new Error(
-      `gh could not list pull requests for ${repo}: ${(result.stderr || result.stdout || "").trim()}`,
-    );
-  }
-  const rows = JSON.parse(result.stdout || "[]");
-  return rows.length > 0 ? rows[0] : null;
+  const [owner] = String(repo).split("/");
+  const newest = `state=all&head=${owner}:${encodeURIComponent(branch)}&per_page=1`;
+  const [pull] = restGet({ path: `repos/${repo}/pulls?${newest}`, what: `list pull requests for ${repo}`, exec, cwd });
+  return pull ? { number: pull.number, state: prState(pull), isDraft: pull.draft } : null;
 };
 
 const withBodyFile = (body, fn) => {
@@ -224,6 +220,7 @@ export const ensureDraftPr = ({
   verifierReport = undefined,
   renderedAt = new Date().toISOString(),
   exec = run,
+  passedCommit = null,
 }) => {
   const warnings = [];
   const notes = [];
@@ -243,7 +240,7 @@ export const ensureDraftPr = ({
     }
 
     const ahead = git(
-      `git rev-list --count ${shellQuote(baseBranch)}..${shellQuote(branch)}`,
+      `git rev-list --count ${shellQuote(baseBranch)}..${shellQuote(passedCommit ?? branch)}`,
     );
     if (ahead.status !== 0) {
       warnings.push(
@@ -259,14 +256,24 @@ export const ensureDraftPr = ({
         );
         return done("skipped");
       }
-      const pushed = git(`git push -u origin ${shellQuote(branch)}`);
-      if (pushed.status !== 0) {
+      const pushed = git(passedCommit
+        ? `git push --no-verify origin ${shellQuote(`${passedCommit}:refs/heads/${branch}`)}`
+        : `git push -u origin ${shellQuote(branch)}`);
+      const originAlreadyHasIt = pushed.status !== 0 && passedCommit
+        && git(`git merge-base --is-ancestor ${shellQuote(passedCommit)} ${shellQuote(`refs/remotes/origin/${branch}`)}`).status === 0;
+      if (pushed.status !== 0 && !originAlreadyHasIt) {
         warnings.push(
           `could not push \`${branch}\` to origin: ${(pushed.stderr || "").trim()}. The PR body was NOT rendered — it would describe commits the remote does not have. The run continues locally.`,
         );
         return done("failed", null, { step: "push", message: (pushed.stderr || "").trim() });
       }
-      notes.push(`pushed \`${branch}\` to origin.`);
+      if (passedCommit) {
+        const tracked = git(`git config ${shellQuote(`branch.${branch}.remote`)} origin && git config ${shellQuote(`branch.${branch}.merge`)} ${shellQuote(`refs/heads/${branch}`)}`);
+        if (tracked.status !== 0) warnings.push(`could not set the upstream of \`${branch}\`: ${(tracked.stderr || "").trim()}.`);
+      }
+      notes.push(originAlreadyHasIt
+        ? `origin's \`${branch}\` already contains ${passedCommit.slice(0, 8)}; nothing to push.`
+        : `pushed \`${branch}\` to origin.`);
     }
 
     const verifier =
@@ -294,15 +301,15 @@ export const ensureDraftPr = ({
       }
       const edited = withBodyFile(body, (path) =>
         exec(
-          `gh pr edit ${existing.number} --repo ${shellQuote(repo)} --title ${shellQuote(title)} --body-file ${shellQuote(path)}`,
+          `gh api -X PATCH ${shellQuote(`repos/${repo}/pulls/${existing.number}`)} -f ${shellQuote(`title=${title}`)} -F ${shellQuote(`body=@${path}`)}`,
           { cwd: root },
         ),
       );
       if (edited.status !== 0) {
         warnings.push(
-          `could not refresh PR #${existing.number}: ${(edited.stderr || edited.stdout || "").trim()}. The run continues; the PR body is stale.`,
+          `could not refresh PR #${existing.number}: ${ghFailure(edited)}. The run continues; the PR body is stale.`,
         );
-        return done("failed", existing.number, { step: "edit", message: (edited.stderr || edited.stdout || "").trim() });
+        return done("failed", existing.number, { step: "edit", message: ghFailure(edited) });
       }
       return done("updated", existing.number);
     }
@@ -316,20 +323,17 @@ export const ensureDraftPr = ({
 
     const created = withBodyFile(body, (path) =>
       exec(
-        `gh pr create --repo ${shellQuote(repo)} --draft --base ${shellQuote(baseBranch)} --head ${shellQuote(branch)} --title ${shellQuote(title)} --body-file ${shellQuote(path)}`,
+        `gh api -X POST ${shellQuote(`repos/${repo}/pulls`)} -F draft=true -f ${shellQuote(`base=${baseBranch}`)} -f ${shellQuote(`head=${branch}`)} -f ${shellQuote(`title=${title}`)} -F ${shellQuote(`body=@${path}`)}`,
         { cwd: root },
       ),
     );
     if (created.status !== 0) {
       warnings.push(
-        `could not open the draft PR: ${(created.stderr || created.stdout || "").trim()}. If this is an auth problem, \`gh auth login\`. The run continues.`,
+        `could not open the draft PR: ${ghFailure(created)}. If this is an auth problem, \`gh auth login\`. The run continues.`,
       );
-      return done("failed", null, { step: "create", message: (created.stderr || created.stdout || "").trim() });
+      return done("failed", null, { step: "create", message: ghFailure(created) });
     }
-    const number = Number(
-      /\/pull\/(\d+)/.exec(created.stdout || "")?.[1] ?? NaN,
-    );
-    return done("created", Number.isInteger(number) ? number : null);
+    return done("created", JSON.parse(created.stdout).number);
   } catch (error) {
     warnings.push(
       `the epic's draft PR could not be reconciled: ${error.message}. If \`gh\` is unauthenticated or offline, \`gh auth login\`. The run continues; nothing reads the PR body.`,

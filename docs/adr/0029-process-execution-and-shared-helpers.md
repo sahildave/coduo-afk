@@ -263,3 +263,9 @@ everything did. The reader who wants the clean epic's shape is one click away.
 An edge to a task outside this DAG would draw a phantom node with no
 status, which reads as a task that never ran rather than one that is not
 part of this epic. Cross-epic edges belong in the ticket, not here.
+
+### `scripts/gh-rest.mjs`: `export const restList = ({ path, what, exec = run, cwd }) => {`
+
+Pages are asked for by number rather than with `gh api --paginate`, whose next link points at
+`/repositories/<id>/...`, a path a cloud session's proxy was never seen to allow. Fails CLOSED:
+one unreadable page is an error, never a shorter list.

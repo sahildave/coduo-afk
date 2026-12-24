@@ -392,24 +392,31 @@ costs no tokens and no GitHub round-trip.
 
 ### `scripts/gate-lock.mjs`: `import {`
 
-scripts/gate-lock.mjs — one full gate at a time across every epic on the machine (#178).
+scripts/gate-lock.mjs — full gates on one machine run together only when their core costs fit (#178, and the core budget of 2026-12-23).
 
 A baseline, an integration's post-merge checks and a closeout fix gate are
 each a whole-machine load spike, and two epics ran them at the same time by
 construction: harbour #489's e2e went red at host load 12 and passed 248/248
-on a quiet host. This is a lock, not a scheduler — it reads no load and asks
-no model. Lane checks (`defaultChecks` inside a lane) never take it.
+on a quiet host. One at a time fixed that and left a 15-core Mac 70% idle
+while four jobs waited; no limit took the load to 480. So each check has a
+fixed cost in cores, and it enters while the costs of the running ones plus
+its own fit the budget. It reads no load and learns nothing: the usage log
+below is for a person who wants to correct the table. Lane checks
+(`defaultChecks` inside a lane) never take a place.
 
-The lock is one file, `~/.afk-claude/gate.lock`, holding the holder's pid,
-project, epic, gate kind and start time. It is created with `link(2)` from a
-fully written temp file, so it either exists complete or not at all. A holder
-whose pid is dead (crashed, SIGKILLed), or whose pid now belongs to a process
-that started later (a reused pid), is taken over by the next waiter.
+Each holder and each waiter has one file, a ticket, in `~/.afk-claude/gate.lock.d/`,
+named by arrival time. A holder's ticket has `since`; a waiter's has null.
+`~/.afk-claude/gate.lock` itself stays, because clients from before the budget
+and other repos' scripts look only at it. It is always the record of one live
+holder, created with `link(2)` and replaced with `rename(2)`, so it is never
+absent while a place is held.
 
-Fail direction: OPEN. A gate that cannot take the lock for a reason other
-than another live holder (an unwritable home, say) runs anyway, which is the
-pre-#178 behaviour: an overlapping gate is slow, a gate that never runs stops
-the epic.
+A holder whose pid is dead (crashed, SIGKILLed), or whose pid now belongs to a
+process that started later (a reused pid), does not count.
+
+Fail direction: OPEN. A gate that cannot take a place for a reason other than
+the holders and waiters before it (an unwritable home, say) runs anyway: an
+overlapping gate is slow, a gate that never runs stops the epic.
 
 ### `scripts/gate-lock.mjs`: `export const GATE_HEARTBEAT_MS = 30_000;`
 
@@ -455,55 +462,105 @@ same process: the wait goes on, as before.
 
 Create the lock file atomically, or return false if one is already there.
 
+### `scripts/gate-lock.mjs`: `export const gateBudget = (cores = cpus().length) => Math.max(1, cores - CORES_LEFT_FREE);`
+
+The cores that checks may share: 13 on the 15-core Mac. Two stay free for the
+agent sessions.
+
+### `scripts/gate-lock.mjs`: `export const costOf = (command, budget = gateBudget()) => {`
+
+Fail direction: too high. A cost that is too high makes a job wait; one that
+is too low puts two heavy jobs together and tests hit their time limits. So
+each step of the command must match the table from its first word, steps cost
+their maximum because they run one after another, and an unknown step, a
+background `&`, a subshell or a substitution costs the whole budget. A `git
+push` counts as a full check: agents gate a push because its pre-push hook
+runs one.
+
+An epic's own gates hold the whole budget, because tests in them have time
+limits: `withGateLock` passes no command, and no command costs everything.
+
+`git add`, `git commit`, `git fetch` and `git status` add nothing to a line
+that also pushes; the push's cost covers a heavy pre-commit hook. A line with
+only such steps still runs alone.
+
 ### `scripts/gate-lock.mjs`: `const BREAKER_STALE_MS = 10_000;`
 
 A breaker is held for one read and one unlink. One older than this was left
 by a process that died holding it. Removing a stale breaker is a stat then
 an rm, so this bound assumes no pause of 10 s between the two.
 
-### `scripts/gate-lock.mjs`: `export const takeOver = (path, dead, between = () => {}) => {`
+### `scripts/gate-lock.mjs`: `const withBreaker = (path, section) => {`
 
-Remove a lock whose holder is dead. Only the process holding the breaker
-(`<lock>.break`, created exclusively) may remove the lock, and it removes it
-only while it still carries the dead holder's token. Nothing else ever
-removes a lock but its own holder, so between that read and the unlink the
-file cannot be replaced: a live lock that replaced the dead one is never
-moved or deleted, whoever else is creating or taking over at the time.
-`between` is a test seam, run between the read and the unlink. Returns
-whether this call held the breaker; false means another taker holds it.
+Run `section` while holding the breaker (`<lock>.break`, created exclusively).
+Every decision about a place is made inside it, so two starts at the same
+moment cannot both take the last one. Returns false, without running
+`section`, when another process holds it. `section` never runs `ps`, which can
+take seconds on a loaded machine: `learn` does that before.
+
+### `scripts/gate-lock.mjs`: `export const takeOver = (path, dead, between = () => {}) => withBreaker(path, () => {`
+
+Remove a lock whose holder is dead, only while it still carries the dead
+holder's token. Used by `merge.mjs` and `cos/store.mjs` for their own locks,
+and by gate-lock clients from before the budget. A holder removes only its own
+lock without the breaker, so between the read and the unlink the file cannot
+be replaced. `between` is a test seam, run between the read and the unlink.
+
+### `scripts/gate-lock.mjs`: `const WAITER_SILENT_MS = 30_000;`
+
+A waiter rewrites its ticket at every poll. One that is alive but has not
+polled for this long (suspended, or its event loop is blocked) keeps its
+ticket and stops holding up the waiters behind it.
+
+### `scripts/gate-lock.mjs`: `const oldClient = Boolean(front) && front.cost == null && live(front);`
+
+A client from before the budget writes only `gate.lock`, with no cost. It
+counts as the whole budget. A `gate.lock` that has a cost and no ticket is
+left over from a release that could not finish, and does not count.
+
+### `scripts/gate-lock.mjs`: `const claimFront = (path, front, record) => {`
+
+Make `gate.lock` name `record`, called only inside the breaker and only when
+it names no live holder. A dead record is replaced by rename: nobody else may
+remove it, so it is still the dead one. An absent file is created by link,
+which fails if an old client linked its own first; the caller then retries.
 
 ### `scripts/gate-lock.mjs`: `export const acquireGateLock = async ({`
 
-Wait for the gate lock, then take it. Resolves to `{ release, waitedMs }`.
+Wait for a place, then take it. Resolves to `{ release, waitedMs }`.
 
-`onWait(holder)` is called once on entry when the lock is held and then every
-`heartbeatMs`, with the current holder. A holder with this process's own pid
-is not waited on: the orchestrator never nests two gates, so that would be a
-deadlock, and running is the open direction.
+Waiters go in strict order of arrival: a small job that would fit still waits
+behind an earlier big one, or a stream of small jobs would starve it. A client
+from before the budget has no ticket, so it has no place in that order.
 
-### `scripts/gate-lock.mjs`: `let checkedToken = null;`
+`onWait(holder, holders)` is called once on entry when there is no place and
+then every `heartbeatMs`. When nothing runs and only an earlier waiter is
+ahead, it gets that waiter. A holder with this process's own pid is not waited
+on: the orchestrator never nests two gates, so that would be a deadlock, and
+running is the open direction.
 
-A holder's start time never changes, so each holder is read by `ps` once.
+### `scripts/gate-lock.mjs`: `const nameALiveHolder = setInterval(() => {`
 
-### `scripts/gate-lock.mjs`: `const retry = async (dead) => { if (!takeOver(path, dead)) await sleep(Math.min(pollMs, TAKEOVER_YIELD_MS)); };`
+When the holder that `gate.lock` names is SIGKILLed, another holder puts its
+own name there at its next poll. For up to that second an old client can take
+the lock beside the checks that still run; a new client cannot, because it
+reads the tickets.
 
-A takeover blocked by another's breaker yields before retrying, or the
-waiter spins (and runs `ps` every pass) until that breaker is freed.
+### `scripts/gate-lock.mjs`: `await sleep(outcome.retry ? Math.min(pollMs, TAKEOVER_YIELD_MS) : pollMs);`
 
-### `scripts/gate-lock.mjs`: `if (!current) { await retry({}); continue; }`
+A decision blocked by another's breaker yields before retrying, or the waiter
+spins until that breaker is freed.
 
-Gone (released between our link and our read) or unreadable. `link`
-only ever publishes a complete file, so unreadable means corrupt.
+### `scripts/gate-lock.mjs`: `process.once('exit', release);`
 
-### `scripts/gate-lock.mjs`: `const onExit = () => release();`
+A normal exit or an uncaught throw still releases. A SIGKILL cannot run this;
+the next waiter's pid check covers that.
 
-A normal exit or an uncaught throw still releases. A SIGKILL cannot run
-this; the next waiter's pid check covers that.
+### `scripts/gate-lock.mjs`: `if (Date.now() >= deadline) { abandon(); return; }`
 
-### `scripts/gate-lock.mjs`: `if (readGateHolder(path)?.token === token) {`
-
-Only ever our own lock: a holder that was taken over (we were presumed
-dead) must not delete its successor's file.
+Without the breaker a release may only remove what is its own. It cannot name
+another holder safely, because that one may be leaving too; the other holders'
+own poll restores `gate.lock`.
 
 ### `scripts/gate-lock.mjs`: `export const withGateLock = async ({`
 
@@ -513,6 +570,16 @@ The gate's own time bounds are armed inside `gate`, so the wait is never
 counted against them. The lock is released however `gate` ends, including a
 throw and a per-command timeout kill. While waiting, `.afk/gate-wait.json`
 names the holder for `afk status`.
+
+### `scripts/gate-lock.mjs`: `export const recordGateWait = (state, { lockWaitS = 0, quietWaitS = 0 }) => {`
+
+(coduo-afk#89) Adds one gate's waits to `state.gateWaits`, which a relaunch
+keeps, so the closeout can total them. `gates` counts a gate once if it waited
+for the lock, a quiet host or both. It is called when the wait ends, before the
+checks run, so a runner that dies mid-check keeps the wait.
+
+The baseline, integration, closeout fix and proof gates report here. The
+preflight baseline does not: it runs before there is run state to add to.
 
 ### `scripts/gate-lock.mjs`: `export const QUIET_HOST_LOAD = 20;`
 
@@ -554,17 +621,41 @@ The `afk status` line for a project waiting on another's gate, or null.
 
 gone already
 
-### `scripts/gate-lock.mjs`: `try { unlinkSync(path); } catch {}`
-
-already gone
-
 ### `scripts/gate-lock.mjs`: `` writeFileSync(waitPath, `${JSON.stringify({ pid: process.pid, kind, holder })}\n`); ``
 
 the status line is a convenience; the wait itself goes on
 
+### `scripts/gate-lock.mjs`: `export const startUsageLog = ({`
+
+What each check really used, one JSON line per run in
+`~/.afk-claude/usage.jsonl`. Nothing reads it to decide anything. coduo-gate
+calls it; the runner's own gates do not, because they hold the whole budget.
+
+Fail direction: a missing or poor line, never a slow or failed check. `ps`
+runs in the background, every error is ignored, and the timer keeps no process
+alive. With fewer than two samples the cores are null, not 0.
+
+`ps` gives each process's own CPU time and not that of children that already
+ended, so a process that starts and ends between two samples is missed: the
+cores are a lower bound. Resident memory counts shared pages once per process,
+so the memory is an upper bound. Agents put tokens in commands, so the command
+is masked and cut before it is written.
+
+### `scripts/gate-lock.mjs`: `const STARTED_BY_MACOS = {`
+
+Work that a check causes but macOS starts outside its process tree. One of
+these may serve several checks at once, so each is a machine-wide total in its
+own field and is never added to the command's own. CPU time from before the
+first sample does not count.
+
+### `scripts/gate-cores.test.mjs`: `const MACOS_PS = `
+
+The runner's tests run on Linux in the cloud too, and `ps` there prints CPU
+time as `HH:MM:SS`. macOS prints minutes that go past 60, with hundredths.
+
 ### `scripts/gate-lock.test.mjs`: `import test from "node:test";`
 
-scripts/gate-lock.test.mjs — one full gate at a time across every epic on the machine (#178).
+scripts/gate-lock.test.mjs — an epic's full gate runs alone on the machine (#178).
 
 harbour #489 and atlas-workspace #928 overlapped their gates five times in two
 days; #489's e2e went red at host load 12 and passed 248/248 on a quiet host.

@@ -14,7 +14,7 @@ import { runHerdrRole } from './runtime-herdr.mjs';
 import { gitMetadataDirs } from './worktree.mjs';
 import { recordGate } from './measure.mjs';
 import { withGateLock } from './gate-lock.mjs';
-import { classifyGateFailure } from './supervisor.mjs';
+import { checkRerunRecord, classifyGateFailure } from './supervisor.mjs';
 
 const LIMIT_RE = /(session[ _]limit|usage[ _]limit|rate[ _]limit|quota[ _]exceeded|too many requests|agent[ _]limit|resets? (at )?\d)/i;
 const DIFF_CHAR_BUDGET = 400_000;
@@ -40,7 +40,7 @@ export const postMergeChecks = (task, config) => [
   ...new Set([...task.checks, ...(config.integrationChecks ?? config.baselineChecks ?? config.defaultChecks ?? [])]),
 ];
 
-export const runIntegration = async ({ root, config, epic = null, say = console.log, task, branch, baseSha, baseBranch = 'main', attempt, taskVerification, onPid = () => {}, onCheckRerun = () => {} }) => {
+export const runIntegration = async ({ root, config, epic = null, say = console.log, task, branch, baseSha, baseBranch = 'main', attempt, taskVerification, onPid = () => {}, onCheckRerun = () => {}, onGateWait = () => {} }) => {
   const baseRead = run('git rev-parse HEAD', { cwd: root });
   const tipRead = run(`git rev-parse ${shellQuote(branch)}`, { cwd: root });
   const integrationBase = baseRead.status === 0 ? baseRead.stdout.trim() : '';
@@ -186,18 +186,16 @@ export const runIntegration = async ({ root, config, epic = null, say = console.
       env: { ...process.env, PATH: `${process.execPath.replace(/\/node$/, '')}:${process.env.PATH}` },
     }), checkTimeout);
     await withGateLock({ root, config, epic, kind: 'integration', say }, async ({ lockWaitS }) => {
+      onGateWait({ lockWaitS });
       for (const commandText of commands) {
         let check = await runCheck(commandText);
         if (checkFailed(check) && !check.timedOut) {
           onCheckRerun(commandText, checkFailureReason(check));
           const first = check;
           check = await runCheck(commandText);
-          checkReruns.push({
-            command: commandText, firstCode: first.code, firstOutput: first.output,
-            firstStartedAt: first.startedAt ?? null, firstDurationMs: first.durationMs ?? null, firstLoad1: first.load1 ?? null,
-            ...(first.timedOut ? { firstTimedOut: true } : {}), passed: !checkFailed(check),
-            ...classifyGateFailure({ output: first.output, timedOut: first.timedOut }),
-          });
+          checkReruns.push(checkRerunRecord({
+            first, second: check, reading: classifyGateFailure({ output: first.output, timedOut: first.timedOut }),
+          }));
         }
         checks.push(check);
         if (checkFailed(check)) { ok = false; failureReason = checkFailureReason(check); break; }

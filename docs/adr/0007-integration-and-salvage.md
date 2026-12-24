@@ -62,7 +62,7 @@ cleanup failure is a warning and a retry on the next start, not a death.
 Herdr lane cleanup mirrors worktree retention: passed closes the
 workspace; failures keep it open beside the retained worktree.
 
-### `scripts/auto.mjs`: `if (pr === PR_EACH) prRefresh = prRefresh.then(() => refreshEpicPr());`
+### `scripts/auto.mjs`: `if (pr === PR_EACH) {`
 
 Push the merge and re-render the PR now, not at epic end. The branch
 used to sit unpushed for the whole run, so the PR showed "N pending"
@@ -74,6 +74,8 @@ Chained rather than awaited: `finishIntegration` is synchronous and on
 the scheduler's path, and a slow `gh` must not hold the next lane. Two
 merges landing close together would otherwise race two `git push`es
 over one branch. `refreshEpicPr` never throws.
+The commit is read before the push is queued: the next integrator can move the
+branch before the push runs (2026-12-22).
 
 ### `scripts/auto.mjs`: `taskRuntime.lifecycle = "ready_to_integrate";`
 

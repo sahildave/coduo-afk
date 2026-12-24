@@ -21,7 +21,7 @@ Every command that ran, with its timing, for the gate event (#181).
 
 The lane skip's record shape: `code: null`, never 0 (`checkFailed`).
 
-### `scripts/auto.mjs`: `export const isBaselineInertPath = (file) =>`
+### `scripts/sweep.mjs`: `export const isBaselineInertPath = (file) =>`
 
 The paths the baseline skip treats as changing nothing a check reads (#176
 W2): the runner's status commits, plus the paths its own closeout sweep
@@ -254,7 +254,9 @@ down — the blocker reads its `status:` line, not its exit code.
 
 ### `scripts/auto.mjs`: `ghAuthProbe: GITHUB_ORIGIN.test(run("git remote get-url origin", { cwd: root }).stdout ?? "")`
 
-Only a checkout with a GitHub origin talks to GitHub through gh.
+Only a checkout with a GitHub origin talks to GitHub through gh. The probe reads the repo over
+REST, which is what the run needs. `gh auth status` exits 1 in a cloud session where `gh api`
+works, and exits 0 for a login that cannot see this repo.
 
 ### `scripts/auto.mjs`: `export const readPackageJson = (root) => {`
 
@@ -495,11 +497,17 @@ Repos whose checks never call `infisical run` are never probed at all.
 What Infisical prints when no session exists. A gate whose output carries it
 failed on the login, not the code.
 
-### `scripts/infisical.mjs`: `export const USES_INFISICAL_RUN = /\binfisical\s+run\b|\bnpm\s+run\s+infisical(?![\w:-])/;`
+### `scripts/infisical.mjs`: `export const needsInfisicalLogin = (command, env = {}) =>`
 
 One detector for both probes: preflight (`usesInfisical` in scheduler.mjs)
 and the mid-run gate probe below. Atlas's `npm run infisical -- -- …` gate
 counts; `npm run infisical:sync` does not.
+
+With `INFISICAL_WRAPPED=1` the project's wrapper runs its command bare, so an
+`npm run infisical` gate needs no login. The CLI ignores the variable, so a
+direct `infisical run` always needs one. Only the probes pass `env`; without
+it the question is whether a gate goes through Infisical at all, which is what
+`gatesUseInfisical` in auto.mjs asks before it blames a red gate on the login.
 
 ### `scripts/infisical.mjs`: `export const infisicalDomain = (config, dag = null, env = process.env) => {`
 
@@ -692,17 +700,19 @@ it does not stop at the first red (each command runs on its own, so a red
 `test:db` cannot hide behind a red `test:e2e`), and it skips nothing (the
 gate's Rust skip and green-head reuse key on a run's own history).
 
-The worktree is the one a read-only role gets (`createRoleCwd`), with the
+The worktree is made as a read-only role's is (`createRoleCwd`), with the
 project's `worktreeSetup` applied, so `node_modules` links in as in a lane.
-It is removed however the run ends; a SIGKILL leaves a `role-cwd-*` that the
-next run's `pruneRoleCwds` sweeps.
+It sits beside the lane root, not in it (`baselineCwd`): an epic that resumes in
+the same checkout prunes `role-cwd-*`, and one that ends stops every process
+under the lane root, and either would turn a running check red. It is removed
+however the run ends; what a SIGKILL leaves, the next check sweeps.
 
 ### `scripts/preflight.mjs`: `const infisical = infisicalBlocker({ config, env, cwd: root, ...(infisicalProbe ? { probe: infisicalProbe } : {}) });`
 
 Fail CLOSED, as the gate does: an `infisical run` check without a session
 can sit on an interactive login prompt.
 
-### `scripts/preflight.mjs`: `const cwd = makeCwd({ root, key, ref: base, setup: config?.worktreeSetup ?? null, onError: (message) => { makeError = message; } });`
+### `scripts/preflight.mjs`: `const made = makeCwd({ root, cwd, ref: tip ?? base, setup: config?.worktreeSetup ?? null, onError: (message) => { makeError = message; } });`
 
 Removed in `finally` even when this answers null: a worktreeSetup step
 that threw leaves the `git worktree add` behind (verifier's reachReportAt).
@@ -834,3 +844,63 @@ journeys called a local Supabase nobody started. It is a static read of the
 config, so `afk preflight` and the launch preflight `afk epic` runs both refuse
 before a branch exists. It fails closed: a gate that cannot pass costs a whole
 integration, and the fix is one line in the config.
+
+### `scripts/baseline-record.mjs`: `export const sharedGreenBaseline = ({ root, sha, commands, exec = run, now = Date.now(), say = () => {} }) => {`
+
+The green record used to live in one epic's `.afk/state.json`, so a new epic never saw it. The shared
+record is a commit status, because every machine that can run an epic can already read it through
+`gh api`. The lookup is by commit, not by files: in 74 recorded baselines only 2 had files already
+checked green, because a merge makes a commit nobody tested. Checking `main` after a merge is what
+makes the lookup hit.
+
+Fails toward running. A wrong run costs minutes; a wrong skip starts lanes on a broken base.
+
+### `scripts/baseline-record.mjs`: `export const BASELINE_GREEN_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;`
+
+The machine's tools move under an unchanged commit, and nothing records their versions.
+
+### `scripts/baseline-record.mjs`: `export const baselineState = ({ results, skipped = [] }) => {`
+
+Null writes nothing. A run with a skipped command did not run the list. A timeout or a killed check
+says nothing about the commit. A red command is proof even when another command timed out.
+
+### `scripts/baseline-record.mjs`: `const whyNotRecordable = ({ root, sha, exec }) => {`
+
+`merge.ci: none` in `scripts/merge-guards.mjs` depends on a PR head having zero checks, and a commit
+status is a check. So only commits on the default branch at origin get one, and not while that commit
+heads an open PR. An epic based on another branch still runs its baseline, and records nothing.
+
+### `scripts/auto.mjs`: `const greenWhileWaiting = lockWaitS ? findSharedGreen() : null;`
+
+An epic started right after a merge waits for the gate lock while the check of `main` holds it. It
+then uses that result instead of running the same list on the same commit again.
+
+### `scripts/auto.mjs`: `if (!greenRecord && baselineChecks.length) {`
+
+A shared green says nothing about this machine's Infisical session, so the check still runs then.
+
+### `scripts/preflight.mjs`: `const recordedSince = ({ root, sha, commands, since, exec }) => {`
+
+Checks from several quick merges queue on the gate lock, and each reads the branch's tip only once it
+holds the lock. The first to run tests the newest commit. The rest find a result newer than their own
+start and stop. A check asked for later runs again, so a person can always retest a commit.
+
+### `scripts/main-check.mjs`: `export const greenGateFor = ({ root, sha, commands, now = Date.now() }) => {`
+
+The latest full gate over these files decides, so a red after a green does not count as green. Lane and
+integration gates are left out: only the baseline and the closeout fix gate run the whole list alone.
+
+A gate counts only if its event says the checkout was `clean`. The event names the committed tree, so a
+gate that passed with a file nobody committed says nothing about the merged commit. An event without
+the field does not count. This fails toward running the check again.
+
+### `scripts/preflight.mjs`: `const fetchOriginBase = ({ root, base }) => {`
+
+For an `origin/<branch>` base the config comes from the fetched commit. After a merge that changes the
+checks, the checkout still holds the old list: it would report a false red, and write a status whose hash
+the next epic rejects. The commit and its config are read again once the lock is held, because another
+merge can land during the wait. Only `gateLock` comes from the read before the lock.
+
+### `scripts/auto.mjs`: `if (result.status !== 0 || result.timedOut) return { ok: false, command, result, skipped, ran };`
+
+A command can catch the timeout's SIGTERM and exit 0. It did not finish, so it did not pass.

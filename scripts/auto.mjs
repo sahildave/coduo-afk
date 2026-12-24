@@ -14,7 +14,6 @@ import {
   ensureDir,
   isBookkeeping,
   isMainModule,
-  isStatusFlushPath,
   onlyStatusFlushSince,
   reviewIsCurrentAt,
   headSha,
@@ -83,6 +82,8 @@ import {
   removeTaskWorktree,
   teardownWorktree,
   resetTaskWorktree,
+  saveUnverifiedAttempt,
+  pushSavedAttempt,
   branchState,
   taskBranch,
   taskWorktree,
@@ -102,21 +103,24 @@ import {
 } from "./verifier.mjs";
 import { noteLaneDefect, recordIntegrationDefect, recordLaneDefect, renderMidRunDefects } from "./defects.mjs";
 import { lessonCounts, partitionDeferred, partitionFixed, readCloseoutGate, renderMinorsComment, renderUnpassedLanes, unpassedLanes, unpassedTaskIds } from "./fixer.mjs";
-import { ARTEFACT_PREFIXES } from "./sweep.mjs";
+import { isBaselineInertPath } from "./sweep.mjs";
+import { recordBaseline, sharedGreenBaseline } from "./baseline-record.mjs";
 import { appendCloseRow, appendLaunchRow, recordGate } from "./measure.mjs";
-import { GATE_HEARTBEAT_MS, gateWaitPath, quietHostLoad, readGateHolder, waitForQuietHost, withGateLock } from "./gate-lock.mjs";
+import { GATE_HEARTBEAT_MS, gateWaitPath, quietHostLoad, readGateHolder, recordGateWait, renderGateWaits, waitForQuietHost, withGateLock } from "./gate-lock.mjs";
 import { restoreMain, runIntegration } from "./integrate.mjs";
 import { classifyGateFailure, earnsGateRerun, recordGateRerun } from "./supervisor.mjs";
 import { infisicalBlocker, infisicalSessionMissing, usesInfisicalRun } from "./infisical.mjs";
 import { modelSwitchLine } from "./model-check.mjs";
 import { quotaExhaustedUntil } from "./agent-stats.mjs";
-import { closeHerdrEpic, closeHerdrLane } from "./runtime-herdr.mjs";
+import { closeHerdrEpic, closeHerdrLane, mainCheckout } from "./runtime-herdr.mjs";
+import { missingSkillWarnings } from "./stack.mjs";
 import { builderRoute, checkCodexQuota, checkProviderQuotas, routingTiers, tierDispatch } from "./builder-routing.mjs";
 import { JEV_TIMEOUT_MS, routeTasks } from "./tier-router.mjs";
 import { roleAgent, roleFor } from "./roles.mjs";
 import { LEDGER_RELATIVE, readLedger, renderLedgerForPrompt } from "./ledger.mjs";
 import { startDashboard } from "./dashboard-process.mjs";
 import { forgetNoDashboard, recordNoDashboard, recordStartedRoot } from "./hub/runs.mjs";
+import { editIssueComment, postIssueComment, readPrComments } from "./gh-rest.mjs";
 import { stopProcessesUnder, teardownRecordedLanes } from "./teardown.mjs";
 import { pidAlive as processAlive } from "./dashboard-data.mjs";
 
@@ -257,13 +261,10 @@ export const runBaselineChecks = async ({
       clearInterval(heartbeat);
     }
     ran.push(checkResult(command, result));
-    if (result.status !== 0) return { ok: false, command, result, skipped, ran };
+    if (result.status !== 0 || result.timedOut) return { ok: false, command, result, skipped, ran };
   }
   return { ok: true, skipped, ran };
 };
-
-export const isBaselineInertPath = (file) =>
-  isStatusFlushPath(file) || ARTEFACT_PREFIXES.some((prefix) => file.startsWith(prefix));
 
 export const baselineRustSkipReason = (root, greenHead, head) => {
   if (!greenHead || !head) return null;
@@ -363,6 +364,9 @@ function compactVerification(verification) {
         ? { output: check.output.slice(-4000) }
         : {}),
     })),
+    ...(verification.checkReruns ? {
+      checkReruns: verification.checkReruns.map((rerun) => ({ ...rerun, firstOutput: String(rerun.firstOutput ?? "").slice(-4000) })),
+    } : {}),
   };
 }
 
@@ -597,6 +601,8 @@ export const renderCloseout = (dag, state, report, fixReport) => {
     "",
     `Branch \`${dag.branch ?? state.branch ?? "?"}\`. Closed ${close.closedAt ?? "?"}.`,
     "",
+    renderGateWaits(state.gateWaits) ?? "",
+    "",
     renderStageHeader(close, report, fixReport),
     "",
     "## Tasks",
@@ -750,7 +756,7 @@ export const hostProbes = ({ root, herdrStatus = null, portHolders = lsofPortHol
   infisicalProbe: () => run("infisical user get token --silent", { cwd: root, timeout: 15_000, stdio: ["ignore", "pipe", "pipe"] }),
   macAutomationProbe: () => macAutomationSession({ root }),
   ghAuthProbe: GITHUB_ORIGIN.test(run("git remote get-url origin", { cwd: root }).stdout ?? "")
-    ? () => run("gh auth status", { cwd: root, timeout: 15_000, stdio: ["ignore", "pipe", "pipe"] })
+    ? () => run("gh api 'repos/{owner}/{repo}' --jq .full_name", { cwd: root, timeout: 15_000, stdio: ["ignore", "pipe", "pipe"] })
     : null,
 });
 
@@ -823,6 +829,29 @@ export const redoCloseRefusal = ({ root, state, gateHolder = readGateHolder(), a
   return null;
 };
 
+export const initialRunState = (dag, takenOver = null) => ({
+  version: 1,
+  orchestratorPid: process.pid,
+  startedAt: new Date().toISOString(),
+  activeWorkers: {},
+  integrationQueue: [],
+  activeIntegrator: null,
+  epicClose: epicCloseRecord(),
+  ...(takenOver ? { epic: dag.epic, takenOver: { at: new Date().toISOString(), head: takenOver.head, tasks: takenOver.tasks } } : {}),
+  tasks: Object.fromEntries(
+    dag.tasks.map((task) => [
+      task.id,
+      {
+        lifecycle: takenOver?.tasks[task.id] ?? "pending", builderAttempt: 0, integrationAttempt: 0,
+        ...(takenOver?.saved?.[task.id] ? { retryFrom: takenOver.saved[task.id] } : {}),
+      },
+    ]),
+  ),
+});
+
+const isFinishedWorkWithAFailedCheck = (result) => result?.outcome === "failed"
+  && Boolean(builderFailureReason(result.verification)) && !result.verification.revertedProtected?.length;
+
 const ALREADY_EXITED = /ESRCH/;
 
 const COMMENT_GONE = /\b404\b|not found/i;
@@ -847,6 +876,7 @@ export const runAuto = async ({
   mergeGuards = null,
   epicBase = "main",
   autoRestarted = false,
+  takenOver = null,
   forecast = null,
   verify = runVerifier,
   redoClose = false,
@@ -965,22 +995,6 @@ export const runAuto = async ({
     state.updatedAt = new Date().toISOString();
     atomicWrite(statePath, `${JSON.stringify(state, null, 2)}\n`);
   };
-  const initialState = () => ({
-    version: 1,
-    orchestratorPid: process.pid,
-    startedAt: new Date().toISOString(),
-    activeWorkers: {},
-    integrationQueue: [],
-    activeIntegrator: null,
-    epicClose: epicCloseRecord(),
-    tasks: Object.fromEntries(
-      dag.tasks.map((task) => [
-        task.id,
-        { lifecycle: "pending", builderAttempt: 0, integrationAttempt: 0 },
-      ]),
-    ),
-  });
-
   const branchName = run("git branch --show-current", {
     cwd: root,
   }).stdout.trim();
@@ -999,7 +1013,7 @@ export const runAuto = async ({
   }
   if (existsSync(lockPath)) {
     const lockedPid = Number(readFileSync(lockPath, "utf8").trim());
-    if (pidAlive(lockedPid)) {
+    if (lockedPid !== process.pid && pidAlive(lockedPid)) {
       refuse(`AUTO: orchestrator already running (pid ${lockedPid}).`);
       return 1;
     }
@@ -1032,8 +1046,10 @@ export const runAuto = async ({
     }
   }
 
-  let state = loadState() ?? initialState();
-  if (state.orchestratorPid !== process.pid) {
+  const loaded = loadState();
+  let state = loaded ?? initialRunState(dag, takenOver);
+  if (!loaded && takenOver) saveState(state);
+  if (loaded) {
     const previousIntegrator = state.activeIntegrator
       ? { ...state.activeIntegrator }
       : null;
@@ -1424,7 +1440,7 @@ export const runAuto = async ({
       ...preflightProbeOverrides,
       warnings: probeWarnings,
     });
-    for (const warning of [...probeWarnings, ...preflightWarnings({ tasks: lanes, packageJson: readPackageJson(root) })]) say(`AUTO: preflight warning: ${warning}`);
+    for (const warning of [...probeWarnings, ...preflightWarnings({ tasks: lanes, packageJson: readPackageJson(root) }), ...missingSkillWarnings({ config, projectRoot: mainCheckout(root) })]) say(`AUTO: preflight warning: ${warning}`);
     if (blockers.length) {
       for (const blocker of blockers)
         say(`AUTO: ${preflightLine(blocker)}`);
@@ -1593,6 +1609,10 @@ export const runAuto = async ({
       say(`AUTO: tier router: reusing the stored routing decision for ${routed.reused} task(s).`);
     saveState(state);
   }
+  const totalGateWait = (wait) => {
+    recordGateWait(state, wait);
+    saveState(state);
+  };
   try {
     appendLaunchRow({ root, dag, config, release: { task: explicitTaskId, accept }, forecast, state, say });
     const baselineChecks = baselineCommands(config);
@@ -1616,8 +1636,16 @@ export const runAuto = async ({
       if (merges) mergesSinceGreen = merges;
       return Boolean(merges);
     })) ?? null;
-    const baselineSkipped = Boolean(greenRecord);
-    if (baselineSkipped) {
+    const findSharedGreen = () => {
+      const green = sharedGreenBaseline({
+        root, sha: baselineKey.headSha, commands: baselineChecks, say: (line) => say(`AUTO: ${line}`),
+      });
+      if (green) say(`AUTO: baseline check skipped — these ${baselineChecks.length} command(s) passed at ${baselineKey.headSha.slice(0, 12)} on ${green.at} on a ${green.machine} machine.`);
+      return green;
+    };
+    const sharedGreen = greenRecord ? null : findSharedGreen();
+    const baselineSkipped = Boolean(greenRecord || sharedGreen);
+    if (greenRecord) {
       const green = greenRecord.headSha;
       const since = mergesSinceGreen.length
         ? `only integrated task merges (${mergesSinceGreen.join(", ")}) and the runner's status commits have landed since`
@@ -1628,11 +1656,17 @@ export const runAuto = async ({
     const runBaselineGate = baselineGate ?? (() => withGateLock(
       { root, config, epic: normalizeId(dag.epic?.id ?? null), kind: "baseline", say },
       async ({ lockWaitS }) => {
-        await waitForQuietHost({
+        const greenWhileWaiting = lockWaitS ? findSharedGreen() : null;
+        if (greenWhileWaiting) {
+          totalGateWait({ lockWaitS });
+          return { ok: true, greenWhileWaiting };
+        }
+        const quietWaitS = await waitForQuietHost({
           threshold: quietHostLoad(config), kind: "baseline", say,
           ...(hostLoad ? { load: hostLoad } : {}), ...(quietPollMs ? { pollMs: quietPollMs } : {}),
         });
-        return recordGate({ root, kind: "baseline", commands: baselineChecks, lockWaitS, say }, () => runBaselineChecks({
+        totalGateWait({ lockWaitS, quietWaitS });
+        return recordGate({ root, kind: "baseline", commands: baselineChecks, lockWaitS, quietWaitS, say }, () => runBaselineChecks({
           commands: baselineChecks,
           cwd: root,
           timeoutMs: baselineTimeoutMs,
@@ -1640,7 +1674,7 @@ export const runAuto = async ({
           skip: (command) => (rustSkip && isRustCheck(command) ? rustSkip : null),
         }));
       }));
-    if (!baselineSkipped && baselineChecks.length) {
+    if (!greenRecord && baselineChecks.length) {
       const infisical = infisicalNow();
       if (infisical) {
         say(`AUTO: ${infisical}`);
@@ -1648,6 +1682,10 @@ export const runAuto = async ({
         exitBeforeScheduler();
         return 1;
       }
+    }
+    if (sharedGreen) {
+      state.lastGreenBaseline = { ...baselineKey, at: sharedGreen.at };
+      saveState(state);
     }
     let baselineFailure = baselineSkipped ? { ok: true } : await runBaselineGate();
     if (!baselineFailure.ok) {
@@ -1680,10 +1718,18 @@ export const runAuto = async ({
           : "AUTO: baseline rerun failed again on the same tree; halting.");
       }
     }
+    if (!baselineSkipped && !baselineFailure.greenWhileWaiting) {
+      const { ok, result, skipped } = baselineFailure;
+      recordBaseline({
+        root, sha: baselineKey.headSha, commands: baselineChecks, skipped,
+        results: [{ ok, code: result?.status, timedOut: result?.timedOut }],
+        say: (line) => say(`AUTO: ${line}`),
+      });
+    }
     if (baselineFailure.ok && !baselineSkipped && baselineKey.headSha) {
       state.lastGreenBaseline = {
         ...baselineKey,
-        at: new Date().toISOString(),
+        at: baselineFailure.greenWhileWaiting?.at ?? new Date().toISOString(),
         ...(baselineFailure.skipped?.length ? { skipped: baselineFailure.skipped } : {}),
       };
       saveState(state);
@@ -1776,21 +1822,57 @@ export const runAuto = async ({
     }
   };
 
+  const saveAttempt = (taskId, result) => {
+    const taskRuntime = state.tasks[taskId];
+    const dispatched = taskRuntime.builderRuns?.at(-1);
+    if (!dispatched || !taskRuntime.baseSha || !existsSync(taskRuntime.worktree ?? "")) return null;
+    dispatched.saved = saveUnverifiedAttempt({
+      worktree: taskRuntime.worktree,
+      baseSha: taskRuntime.baseSha,
+      epicId: normalizeId(dag.epic?.id ?? null),
+      id: taskId,
+      attempt: dispatched.attempt,
+      dispatch: dispatched.dispatch,
+      startsRetry: isFinishedWorkWithAFailedCheck(result),
+    });
+    if (dispatched.saved) {
+      say(`AUTO: saved builder ${taskId} attempt ${dispatched.attempt}'s work, unverified, as ${dispatched.saved.ref} (${dispatched.saved.sha.slice(0, 8)}).`);
+      const pushProblem = pr === PR_EACH ? pushSavedAttempt({ root, saved: dispatched.saved }) : null;
+      if (pushProblem) say(`AUTO: could not push ${dispatched.saved.ref} to origin, so only this machine has it: ${pushProblem}`);
+    }
+    return dispatched.saved;
+  };
+  const saveAttemptOrKeepLane = (taskId, result = null) => {
+    try {
+      saveAttempt(taskId, result);
+      return true;
+    } catch (error) {
+      failLaneOnFullDisk(taskId, error, "saving its work, so its worktree was not reset");
+      return false;
+    }
+  };
+  const lastAttemptIsUnsaved = (taskRuntime) => {
+    const dispatched = taskRuntime.builderRuns?.at(-1);
+    return Boolean(dispatched) && dispatched.saved === undefined;
+  };
+
   const launchBuilder = (task, startGate = null, dispatchFallback = null, resolved = null) => {
     const taskRuntime = (state.tasks[task.id] ??= {
       lifecycle: "pending",
       builderAttempt: 0,
       integrationAttempt: 0,
     });
-    const baseSha =
-      state.activeIntegrator?.integrationBase ?? currentBaseSha(root, baseBranch);
+    const savedAttempt = taskRuntime.retryFrom ?? null;
+    const baseSha = savedAttempt?.baseSha
+      ?? state.activeIntegrator?.integrationBase ?? currentBaseSha(root, baseBranch);
     const branch = taskBranch(task.id);
     const worktree = taskWorktree(root, task.id);
     const setup = config.worktreeSetup;
+    if (lastAttemptIsUnsaved(taskRuntime) && !saveAttemptOrKeepLane(task.id)) return;
     try {
-      if (existsSync(worktree) || branchExists(root, branch)) {
+      if (savedAttempt || existsSync(worktree) || branchExists(root, branch)) {
         createTaskWorktree({ root, id: task.id, baseSha, setup });
-        resetTaskWorktree({ worktree, baseSha, root, setup });
+        resetTaskWorktree({ worktree, baseSha: savedAttempt?.sha ?? baseSha, root, setup });
       } else {
         const lane = createTaskWorktree({ root, id: task.id, baseSha, setup });
         const bootstrapped = [
@@ -1844,7 +1926,7 @@ export const runAuto = async ({
     saveState(state);
     const current = taskRuntime.builderRuns.at(-1);
     say(
-      `AUTO: builder ${task.id} attempt ${taskRuntime.builderAttempt} started${route ? ` on ${current.backend}/${current.model ?? "default"}${route.reason ? ` (${route.reason})` : ""}` : ""} at ${baseSha.slice(0, 8)} in ${worktree}.`,
+      `AUTO: builder ${task.id} attempt ${taskRuntime.builderAttempt} started${route ? ` on ${current.backend}/${current.model ?? "default"}${route.reason ? ` (${route.reason})` : ""}` : ""} at ${baseSha.slice(0, 8)} in ${worktree}${savedAttempt ? `, from attempt ${savedAttempt.attempt}'s saved work` : ""}.`,
     );
     const promise = builder({
       root,
@@ -1867,7 +1949,9 @@ export const runAuto = async ({
         root,
         taskId: task.id,
         attempt: taskRuntime.builderAttempt,
+        savedAttempt,
       }),
+      savedAttempt,
       say,
       onPid: (pid) => {
         recordWorkerPid(state, task.id, pid);
@@ -1998,6 +2082,7 @@ export const runAuto = async ({
   let infraFailures = 0;
   const recentFailures = [];
   let halted = null;
+  let gatedReady = [];
   let infisicalHalt = false;
   const recordOutcome = (taskId, terminal, durationMs, facts = {}) => {
     if (!terminal) {
@@ -2243,7 +2328,10 @@ export const runAuto = async ({
       saveState(state);
       return;
     }
+    const losesItsWorktree = ["failed", "rate_limited"].includes(result.outcome) && !result.verification?.wroteOutsideLane;
+    const kept = !losesItsWorktree || saveAttemptOrKeepLane(taskId, result);
     sayHooks(taskId, teardownWorktree({ worktree: taskRuntime.worktree, setup: config.worktreeSetup }));
+    if (!kept) return;
     const codexLaneFallback = thisRun?.backend === "codex" && !result.verification?.wroteOutsideLane
       && (result.quotaRejected || result.verification?.quotaRejected || result.verification?.authFailure)
       ? (result.verification?.authFailure
@@ -2257,6 +2345,7 @@ export const runAuto = async ({
       say(`AUTO: builder ${taskId} ${clock.note}`);
     }
     if (result.outcome === "ready_to_integrate") {
+      delete taskRuntime.retryFrom;
       Object.assign(taskRuntime, {
         lifecycle: "ready_to_integrate",
         commitSha: result.commitSha,
@@ -2346,8 +2435,10 @@ export const runAuto = async ({
       const reason = builderFailureReason(result.verification);
       taskRuntime.lifecycle = "pending";
       taskRuntime.retryAt = Date.now();
+      if (thisRun?.saved && isFinishedWorkWithAFailedCheck(result)) taskRuntime.retryFrom = thisRun.saved;
+      else delete taskRuntime.retryFrom;
       if (resetForRetry(taskId, taskRuntime))
-        say(`AUTO: builder ${taskId} failed${reason ? ` — ${reason}` : ""}; retrying with a fresh agent process.`);
+        say(`AUTO: builder ${taskId} failed${reason ? ` — ${reason}` : ""}; retrying with a fresh agent process${taskRuntime.retryFrom ? " from its saved work" : ""}.`);
     } else {
       const reason = builderFailureReason(result.verification);
       say(`AUTO: builder ${taskId} failed after ${maxBuilderRetries} ${maxBuilderRetries === 1 ? "retry" : "retries"}${reason ? ` — ${reason}` : ""}.`);
@@ -2416,6 +2507,7 @@ export const runAuto = async ({
         state.activeIntegrator.integrationBase = recordedBase;
         saveState(state);
       },
+      onGateWait: totalGateWait,
       onCheckRerun: (command, reason) => say(
         `AUTO: integration ${taskId}: ${reason}; the merge was clean, so re-running the failed check once on the same merged tree.`,
       ),
@@ -2492,7 +2584,10 @@ export const runAuto = async ({
       say(
         `AUTO: ${taskId} integrated and passed post-merge verification; ${cleanup.removed ? "worktree removed" : "worktree NOT removed (retried on next start)"}${cleanup.branchDeleted ? " and branch deleted" : ""}${cleanup.warning ? ` — ${cleanup.warning}` : ""}.`,
       );
-      if (pr === PR_EACH) prRefresh = prRefresh.then(() => refreshEpicPr());
+      if (pr === PR_EACH) {
+        const passedCommit = headSha(root);
+        prRefresh = prRefresh.then(() => refreshEpicPr(undefined, { passedCommit }));
+      }
       recordOutcome(taskId, false);
     } else if (result.outcome === "rate_limited" && quotaExhaustedUntil(result.rateLimit, taskRuntime.integrationRateLimitWaitedMs ?? 0, LIMIT_TOTAL_MAX_MS)) {
       taskRuntime.lifecycle = "integration_failed";
@@ -2579,8 +2674,8 @@ export const runAuto = async ({
     ?? (({ epicId, path, editUrl = null }) => {
       const commentId = editUrl?.match(/#issuecomment-(\d+)$/)?.[1];
       return commentId
-        ? run(`gh api -X PATCH ${shellQuote(`repos/{owner}/{repo}/issues/comments/${commentId}`)} -F ${shellQuote(`body=@${path}`)} --jq .html_url`, { cwd: root })
-        : run(`gh issue comment ${shellQuote(epicId)} --body-file ${shellQuote(path)}`, { cwd: root });
+        ? editIssueComment({ commentId, path, cwd: root })
+        : postIssueComment({ number: epicId, path, cwd: root });
     });
 
   const reopenIfWorkResumed = () => {
@@ -2718,7 +2813,7 @@ export const runAuto = async ({
     let unchecked = null;
     try {
       if (fixReport && headSha(root) !== base) {
-        const settled = await fixer.settleCloseoutFix({ root, config, dag, epicId, headBefore: base, items: fixReport.items, report: fixReport, say });
+        const settled = await fixer.settleCloseoutFix({ root, config, dag, epicId, headBefore: base, items: fixReport.items, report: fixReport, say, onGateWait: totalGateWait });
         unproven = settled.unproven;
         failed = settled.failed ?? [];
         ledger = settled.ledger;
@@ -2839,10 +2934,7 @@ export const runAuto = async ({
         say(`AUTO: no pull request for this branch, so the ${what} was not posted; it is at ${path}.`);
         return false;
       }
-      const posted = run(
-        `gh pr comment ${shellQuote(String(pr.number))} --repo ${shellQuote(repo)} --body-file ${shellQuote(path)}`,
-        { cwd: root },
-      );
+      const posted = postIssueComment({ repo, number: pr.number, path, cwd: root });
       if (posted.status === 0) {
         say(`AUTO: ${what} posted as a comment on PR #${pr.number}.`);
         return true;
@@ -2862,12 +2954,13 @@ export const runAuto = async ({
       const repo = currentRepo(root);
       const found = branch && repo ? findEpicPr({ repo, branch, cwd: root }) : null;
       if (!found) return false;
-      const view = run(`gh pr view ${shellQuote(String(found.number))} --repo ${shellQuote(repo)} --json number,headRefOid,comments`, { cwd: root });
-      if (view.status !== 0) {
-        say(`AUTO: could not read PR #${found.number} for its review marker (${(view.stderr ?? "").trim().slice(0, 200)}); afk merge will refuse it until /coduo-land-pr ${found.number} reviews it.`);
+      let pr;
+      try {
+        pr = readPrComments({ repo, number: found.number, cwd: root });
+      } catch (error) {
+        say(`AUTO: ${error.message.slice(0, 200)}, so it got no review marker; afk merge will refuse it until /coduo-land-pr ${found.number} reviews it.`);
         return false;
       }
-      const pr = JSON.parse(view.stdout);
       const decided = closeoutReviewMarker({ root, complete, verifier: close.verifier, pr });
       if (decided.already) return true;
       if (decided.skip) {
@@ -2923,7 +3016,7 @@ export const runAuto = async ({
     });
   };
 
-  const refreshEpicPr = async (verifierReport) => {
+  const refreshEpicPr = async (verifierReport, { passedCommit = null } = {}) => {
     try {
       const { applyPrDelivery, ensureDraftPr, renderPrOutcome } = await import("./pr.mjs");
       const outcome = ensureDraftPr({
@@ -2935,6 +3028,7 @@ export const runAuto = async ({
         dag,
         state,
         verifierReport: verifierReport ?? undefined,
+        passedCommit,
       });
       const line = renderPrOutcome(outcome);
       if (line) say(`AUTO: ${line}`);
@@ -2956,7 +3050,7 @@ export const runAuto = async ({
       delete close.closeout.issueCommentError;
       say(`AUTO: closeout posted to epic #${epicId}.`);
     } else {
-      close.closeout.issueCommentError = (posted?.stderr ?? "gh issue comment failed").trim().slice(0, 400);
+      close.closeout.issueCommentError = (posted?.stderr ?? "posting the comment failed").trim().slice(0, 400);
       say(`AUTO: could not comment on epic #${epicId} (${close.closeout.issueCommentError}); the closeout is at ${close.closeout.path}.`);
     }
     saveState(state);
@@ -2999,7 +3093,7 @@ export const runAuto = async ({
       if (!editUrl) delete close.minorsComment.editUrl;
       say(`AUTO: never-queued minor findings ${editUrl ? "updated on" : "posted to"} epic #${epicId} as a checklist.`);
     } else {
-      const error = (posted?.stderr ?? "gh issue comment failed").trim().slice(0, 400);
+      const error = (posted?.stderr ?? "posting the comment failed").trim().slice(0, 400);
       close.minorsComment = { ...owed, error };
       say(`AUTO: could not post the minor findings to epic #${epicId} (${error}); they are at ${owed.path} and are retried on the next run.`);
     }
@@ -3270,6 +3364,7 @@ export const runAuto = async ({
               dependenciesPassed(task, dag, state),
           )
           .map((task) => task.id);
+        gatedReady = gated;
         say(
           gated.length
             ? `AUTO: no automatic work remains; human-gated task(s) ready: ${gated.join(", ")}.`
@@ -3394,6 +3489,10 @@ export const runAuto = async ({
   }
 
   const finalOutcome = explicitTaskId ? null : epicOutcome(dag, state);
+  const notYetRun = (finalOutcome?.pending ?? []).filter((id) => !gatedReady.includes(id));
+  const finalReason = finalOutcome?.status === "in_progress" && gatedReady.length && !halted
+    ? `waiting on human gate(s) ${gatedReady.join(", ")}${notYetRun.length ? `; task(s) ${notYetRun.join(", ")} have not run yet` : ""}`
+    : finalOutcome?.reason ?? null;
   if (dag.tasks.length) await observe("onEpicEnded", {
     epic: supervisorEpic(),
     branch: dag.branch ?? baseBranch,
@@ -3401,11 +3500,12 @@ export const runAuto = async ({
     delivery: state.prDelivery ?? null,
     tally: {
       status: finalOutcome?.status ?? (explicitTaskId ? "single_task" : null),
-      reason: finalOutcome?.reason ?? null,
+      reason: finalReason,
       passed: finalOutcome ? dag.tasks.filter((task) => lifecycleOf(task, state) === "passed").map((task) => task.id) : [],
       failed: finalOutcome?.failed ?? [],
       pending: finalOutcome?.pending ?? [],
       awaiting: finalOutcome?.awaiting ?? [],
+      gated: gatedReady,
       epicClose: close.lifecycle ?? null,
       outcome: close.outcome ?? null,
     },

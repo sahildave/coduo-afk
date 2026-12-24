@@ -304,7 +304,8 @@ is a REOPEN, which is an explicit, logged transition (see below).
 ### `scripts/auto.mjs`: `const postComment = commentOnEpic`
 
 `editUrl` edits a comment this runner posted before, in place — the minors
-checklist of a close that was reopened (`postMinorsToIssue`).
+checklist of a close that was reopened (`postMinorsToIssue`). Both calls print the comment's
+URL, which `postMinorsToIssue` reads from stdout to edit it next time.
 
 ### `scripts/auto.mjs`: `verifier: close.verifier ?? null,`
 
@@ -522,7 +523,7 @@ The headline survives the fold: the reflector's first paragraph is its
 own summary of the run, so it goes in the summary line and the reader
 learns what the reflection concluded without expanding anything.
 
-### `scripts/auto.mjs`: `const refreshEpicPr = async (verifierReport) => {`
+### `scripts/auto.mjs`: `const refreshEpicPr = async (verifierReport, { passedCommit = null } = {}) => {`
 
 Push-and-render, from both places a run can stop. An epic that parks on a
 `gate: after` used to render its body only at feature-branch creation, so

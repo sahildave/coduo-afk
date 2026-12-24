@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readConfig, writeConfig } from "./test-helpers.mjs";
+import { commentedIssue, ghIssueRoutes, ghRepoRoute, isPrCreate, isPrEdit, readConfig, restPull, writeConfig } from "./test-helpers.mjs";
 import { runAuto } from "./auto.mjs";
 import { LEDGER_RELATIVE } from "./ledger.mjs";
 import { freePort } from "./free-port.mjs";
@@ -41,21 +41,9 @@ const CHILD = (number, title) => ({
 });
 
 const payloadFor = (body, children) =>
-  JSON.stringify({
-    data: {
-      repository: {
-        issue: {
-          number: EPIC_NUMBER,
-          title: "End to end",
-          state: "OPEN",
-          body,
-          subIssues: { totalCount: children.length, nodes: children },
-        },
-      },
-    },
-  });
+  ({ number: EPIC_NUMBER, title: "End to end", body, children });
 
-const GH_PAYLOAD = payloadFor(EPIC_BODY, [
+const EPIC_ISSUE = payloadFor(EPIC_BODY, [
   CHILD(301, "Provision"),
   CHILD(302, "Widget"),
   CHILD(303, "Rollout"),
@@ -76,11 +64,6 @@ const UNGATED_BODY = [
 ].join("\n");
 
 const FAKE_CLAUDE = `#!/usr/bin/env node
-// Which agent am I? Decided by the CWD and the prompt's merge instruction, never
-// by fuzzy text matching. An earlier draft sniffed for the word "contradiction"
-// to spot the plan-reviewer, and the LEDGER's own prompt block contains that
-// word — so lane 302 emitted a review instead of doing its work and was marked
-// "produced no source change". Deterministic discriminators only.
 const fs = require('node:fs');
 const cp = require('node:child_process');
 const path = require('node:path');
@@ -91,10 +74,6 @@ process.stdin.on('end', () => {
     process.stdout.write(JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: text || 'done' }], usage: { input_tokens: 1, output_tokens: 1 } } }) + '\\n');
     process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', result: 'done' }) + '\\n');
   };
-  // A builder is the only agent whose cwd is a task worktree — since worktrees
-  // gained a private parent, \`<issue number>/<repo name>\`. The \`.git\` test is
-  // what keeps the reflector out: its workspace is \`.afk/reflect/<epic>/workspace\`,
-  // so its parent is bare digits too, and it is not a checkout.
   const segments = process.cwd().split(path.sep);
   segments.pop();
   const id = segments.pop();
@@ -104,7 +83,6 @@ process.stdin.on('end', () => {
     emit();
     return;
   }
-  // A merger is the only agent handed a branch to merge.
   const branch = input.match(/Task branch: ([^\\n]+)/)?.[1];
   if (branch) {
     const merged = cp.spawnSync('git', ['merge', '--no-ff', '--no-edit', branch.trim()], { encoding: 'utf8' });
@@ -112,22 +90,13 @@ process.stdin.on('end', () => {
     emit();
     return;
   }
-  // The reflector is the only agent whose prompt names the file it must write,
-  // and the only one whose output is a document rather than a JSON block.
   const reflection = input.match(/as \\\`(epic-[^\\\`]+\\.md)\\\`/)?.[1];
   if (reflection) {
-    // Proves the staging: the runner copied these in, and the cwd is the only
-    // place this agent can read from.
     const staged = fs.readdirSync('.').sort().join(',');
     fs.writeFileSync(reflection, '# Reflection — written by the fake\\n\\nRead: ' + staged + '\\n');
     emit('wrote ' + reflection);
     return;
   }
-  // Everything else reads and reports: plan-reviewer, verifier, supervisor. All
-  // three want a fenced JSON object and all three treat an empty one as clean.
-  // The report goes in the assistant message AND in \`result\`: scripts/agent-stats.mjs
-  // prefers the result field, so emitting the JSON only in the message left the
-  // reader seeing the literal string "done" and refusing the review.
   const fence = String.fromCharCode(96, 96, 96);
   const report = fence + 'json\\n' + JSON.stringify({ findings: [], mustFix: [], problems: [], criteria: [], summary: 'clean' }) + '\\n' + fence;
   process.stdout.write(JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: report }], usage: { input_tokens: 1, output_tokens: 1 } } }) + '\\n');
@@ -135,18 +104,18 @@ process.stdin.on('end', () => {
 });
 `;
 
-const fixture = (payload_ = GH_PAYLOAD) => {
+const OPENED_PR = restPull({ number: 77, headRefOid: "0".repeat(40) });
+
+const fixture = (epicIssue = EPIC_ISSUE) => {
   const dir = mkdtempSync(join(tmpdir(), "afk-e2e-"));
   const repo = join(dir, "work");
   const remote = join(dir, "remote.git");
   const bin = join(dir, "bin");
   const log = join(dir, "gh.log");
-  const payload = join(dir, "epic.json");
   const prState = join(dir, "pr.json");
   mkdirSync(bin, { recursive: true });
   mkdirSync(repo, { recursive: true });
   spawnSync("git", ["init", "--bare", "-b", "main", remote]);
-  writeFileSync(payload, payload_);
   writeFileSync(prState, "[]");
 
   writeFileSync(
@@ -155,14 +124,17 @@ const fixture = (payload_ = GH_PAYLOAD) => {
       "#!/bin/sh",
       `printf '%s\\n' "$*" >> ${JSON.stringify(log)}`,
       'case "$1 $2" in',
-      `  "api graphql") cat ${JSON.stringify(payload)} ;;`,
-      `  "repo view") echo "owner/e2e" ;;`,
-      `  "pr list") cat ${JSON.stringify(prState)} ;;`,
-      `  "pr create")`,
-      `    printf '%s' '[{"number":77,"state":"OPEN","isDraft":true}]' > ${JSON.stringify(prState)}`,
-      '    echo "https://github.com/owner/e2e/pull/77" ;;',
-      '  "pr edit") echo "https://github.com/owner/e2e/pull/77" ;;',
-      '  "issue comment") echo "https://github.com/owner/e2e/issues/300#c1" ;;',
+      ...ghIssueRoutes(dir, epicIssue),
+      ghRepoRoute("owner/e2e"),
+      `  "api repos/"*"/pulls?"*) cat ${JSON.stringify(prState)} ;;`,
+      `  "api repos/"*"/pulls/77") echo '${JSON.stringify(OPENED_PR)}' ;;`,
+      '  "api repos/"*"/issues/77/comments?"*) echo "[]" ;;',
+      '  "api -X") case "$3 $4" in',
+      '    "POST repos/"*"/pulls")',
+      `      printf '%s' '[${JSON.stringify(OPENED_PR)}]' > ${JSON.stringify(prState)}`,
+      `      echo '${JSON.stringify(OPENED_PR)}' ;;`,
+      '    "POST repos/"*"/comments") echo "https://github.com/owner/e2e/issues/300#issuecomment-1" ;;',
+      "  esac ;;",
       "esac",
       "exit 0",
     ].join("\n"),
@@ -192,7 +164,7 @@ const fixture = (payload_ = GH_PAYLOAD) => {
     reflections: join(dir, "reflections") };
 };
 
-const afk = (fx, args) =>
+const afk = (fx, args, env = {}) =>
   spawnSync(process.execPath, [fileURLToPath(new URL("./epic.mjs", import.meta.url)), ...args], {
     cwd: fx.repo,
     encoding: "utf8",
@@ -204,11 +176,12 @@ const afk = (fx, args) =>
       AFK_WORKTREE_ROOT: fx.worktrees,
       AFK_EPIC_ROOT: fx.epics,
       AFK_REFLECTIONS_ROOT: fx.reflections,
+      ...env,
     },
   });
 
-const epic = (fx, extra = []) =>
-  afk(fx, ["epic", String(EPIC_NUMBER), "--repo=owner/e2e", "--runtime=direct", ...extra]);
+const epic = (fx, extra = [], env = {}) =>
+  afk(fx, ["epic", String(EPIC_NUMBER), "--repo=owner/e2e", "--runtime=direct", ...extra], env);
 
 const ghCalls = (fx) =>
   existsSync(fx.log) ? readFileSync(fx.log, "utf8").trim().split("\n").filter(Boolean) : [];
@@ -320,16 +293,16 @@ test("the whole epic lifecycle: gates, lanes, ledger, PR and close", { timeout: 
       true,
     );
     assert.ok(
-      ghCalls(fx).some((call) => call.startsWith("issue comment")),
+      ghCalls(fx).some((call) => commentedIssue(call) === String(EPIC_NUMBER)),
       "the closeout reached the epic issue",
     );
   });
 
   await t.test("7 — the draft PR exists by the time the epic closes", () => {
-    const created = ghCalls(fx).filter((call) => call.startsWith("pr create"));
+    const created = ghCalls(fx).filter(isPrCreate);
     assert.equal(created.length, 1, `expected exactly one PR to be opened:\n${created.join("\n")}`);
-    assert.match(created[0], /--draft/);
-    assert.match(created[0], new RegExp(`--base main --head ${BRANCH}`));
+    assert.match(created[0], /draft=true/);
+    assert.match(created[0], new RegExp(`base=main -f head=${BRANCH}`));
   });
 });
 
@@ -346,9 +319,38 @@ test("an epic that finishes in ONE run still opens its draft PR", { timeout: 300
   assert.equal(state.tasks["302"].lifecycle, "passed", output);
   assert.equal(state.epicClose.lifecycle, "closed", JSON.stringify(state.epicClose));
 
-  const created = ghCalls(fx).filter((call) => call.startsWith("pr create"));
+  const created = ghCalls(fx).filter(isPrCreate);
   assert.equal(created.length, 1, `no PR was opened in a single-run epic:\n${output}`);
-  assert.match(created[0], /--draft/);
+  assert.match(created[0], /draft=true/);
+});
+
+test("INFISICAL_WRAPPED=1 runs a wrapped epic with no Infisical login and reaches every agent and gate", { timeout: 300_000 }, (t) => {
+  const fx = fixture(payloadFor(UNGATED_BODY, [CHILD(301, "Provision"), CHILD(302, "Widget")]));
+  t.after(() => rmSync(fx.dir, { recursive: true, force: true }));
+  const seen = join(fx.dir, "wrapped.log");
+  const probes = join(fx.dir, "infisical.log");
+  const record = (who) => `echo "${who} \${INFISICAL_WRAPPED:-unset} $PWD" >> ${JSON.stringify(seen)}`;
+  writeFileSync(join(fx.bin, "infisical"), `#!/bin/sh\necho "$*" >> ${JSON.stringify(probes)}\nexit 1\n`, { mode: 0o755 });
+  writeFileSync(join(fx.bin, "fake-claude.js"), FAKE_CLAUDE);
+  writeFileSync(join(fx.bin, "claude"), `#!/bin/sh\n${record("agent")}\nexec node ${JSON.stringify(join(fx.bin, "fake-claude.js"))} "$@"\n`, { mode: 0o755 });
+  writeFileSync(join(fx.bin, "wrapper"), `#!/bin/sh\n${record("gate")}\n[ "$INFISICAL_WRAPPED" = 1 ] || exec infisical run -- true\n`, { mode: 0o755 });
+  writeFileSync(join(fx.repo, "package.json"), JSON.stringify({ scripts: { infisical: "wrapper" } }));
+  const wrapped = "npm run infisical -- -- true";
+  writeConfig(fx.repo, { ...readConfig(fx.repo), defaultChecks: [wrapped], baselineChecks: [wrapped] });
+  fx.git("add", ".");
+  fx.git("commit", "-m", "wrapped checks");
+
+  const result = epic(fx, [], { INFISICAL_WRAPPED: "1" });
+  const output = `${result.stdout}\n${result.stderr}`;
+  assert.equal(result.status, 0, output);
+  assert.equal(stateOf(fx).tasks["302"].lifecycle, "passed", output);
+  assert.equal(existsSync(probes), false, "the login was probed");
+  const lines = readFileSync(seen, "utf8").trim().split("\n");
+  assert.deepEqual(lines.filter((line) => !/^(agent|gate) 1 /.test(line)), []);
+  const isLane = (who) => (line) => line.startsWith(who) && line.includes(fx.worktrees);
+  assert.ok(lines.some(isLane("agent")), lines.join("\n"));
+  assert.ok(lines.some(isLane("gate")), lines.join("\n"));
+  assert.ok(lines.some((line) => line.startsWith("gate") && !isLane("gate")(line)), lines.join("\n"));
 });
 
 test("--worktree runs the whole epic without touching the checkout", { timeout: 300_000 }, (t) => {
@@ -391,19 +393,210 @@ test("the PR is pushed and re-rendered on every merge, not only at the close", {
   const output = `${result.stdout}\n${result.stderr}`;
   assert.equal(result.status, 0, output);
 
-  const renders = ghCalls(fx).filter((call) => /^pr (create|edit)/.test(call));
+  const renders = ghCalls(fx).filter((call) => isPrCreate(call) || isPrEdit(call));
   assert.ok(
     renders.length >= 3,
     `expected a render per merge plus the close, got ${renders.length}:\n${renders.join("\n")}`,
   );
-  assert.match(renders[0], /^pr create/);
-  assert.ok(renders.slice(1).every((call) => call.startsWith("pr edit")), renders.join("\n"));
+  assert.ok(isPrCreate(renders[0]), renders[0]);
+  assert.ok(renders.slice(1).every(isPrEdit), renders.join("\n"));
 
   const remote = spawnSync("git", ["ls-remote", "--heads", "origin", BRANCH], {
     cwd: fx.repo, encoding: "utf8",
   });
   assert.match(remote.stdout, new RegExp(BRANCH), `branch never reached origin:\n${output}`);
 });
+
+test("under pr: each, a refusing pre-push hook lets the per-ticket pushes through and refuses the closeout push", { timeout: 300_000 }, (t) => {
+  const fx = fixture(payloadFor(UNGATED_BODY, [CHILD(301, "Provision"), CHILD(302, "Widget")]));
+  writeConfig(fx.repo, { maxParallel: 2, defaultChecks: ["true"], baselineChecks: [], agent: { command: "claude", timeoutMs: 30_000, runtime: "direct" }, pr: "each" });
+  fx.git("add", ".");
+  fx.git("commit", "-m", "pr-each config");
+  writeFileSync(join(fx.repo, ".git", "hooks", "pre-push"), "#!/bin/sh\necho 'this hook needs a Mac' >&2\nexit 1\n", { mode: 0o755 });
+  t.after(() => rmSync(fx.dir, { recursive: true, force: true }));
+
+  const result = epic(fx);
+  const output = `${result.stdout}\n${result.stderr}`;
+  assert.equal(result.status, 0, output);
+
+  const onRemote = fx.git("ls-tree", "--name-only", `refs/remotes/origin/${BRANCH}`).stdout;
+  assert.match(onRemote, /file-301\.txt/, output);
+  assert.match(onRemote, /file-302\.txt/, output);
+  const delivery = stateOf(fx).prDelivery;
+  assert.equal(delivery?.status, "failed", output);
+  assert.equal(delivery.step, "push");
+  assert.match(delivery.message, /needs a Mac/);
+});
+
+const RACE_BODY = UNGATED_BODY.replace("    302:\n      depends_on: [301]", "    302:\n      depends_on: []\n    303:\n      depends_on: [301]");
+
+const waitFor = (condition) => `for i in $(seq 1 300); do if ${condition}; then exit 0; fi; sleep 0.1; done; exit 1`;
+
+test("under pr: each, the push after a ticket sends the commit that passed, not the next ticket's unchecked merge", { timeout: 300_000 }, (t) => {
+  const fx = fixture(payloadFor(RACE_BODY, [CHILD(301, "First"), CHILD(302, "Second"), CHILD(303, "Third")]));
+  t.after(() => rmSync(fx.dir, { recursive: true, force: true }));
+  const state = join(fx.repo, ".afk", "state.json");
+  const lifecycleIs = (id, lifecycle) =>
+    `node -e 'process.exit(JSON.parse(require("fs").readFileSync("${state}","utf8")).tasks["${id}"].lifecycle==="${lifecycle}"?0:1)'`;
+  const check = join(fx.dir, "check.sh");
+  writeFileSync(check, [
+    "#!/bin/sh",
+    `if [ -f file-302.txt ] && [ ! -f file-301.txt ]; then ${waitFor(lifecycleIs("301", "integrating"))}; fi`,
+    `if [ -f file-301.txt ] && [ ! -f file-302.txt ] && [ -d .git ]; then ${waitFor(lifecycleIs("302", "ready_to_integrate"))}; fi`,
+  ].join("\n"), { mode: 0o755 });
+  const setup = join(fx.dir, "setup.sh");
+  const raced = join(fx.dir, "raced");
+  writeFileSync(setup, [
+    "#!/bin/sh",
+    'case "$PWD" in */303/*) ;; *) exit 0 ;; esac',
+    waitFor(`git cat-file -e ${BRANCH}:file-302.txt 2>/dev/null && touch ${raced}`),
+  ].join("\n"), { mode: 0o755 });
+  const received = join(fx.dir, "received.log");
+  writeFileSync(join(fx.dir, "remote.git", "hooks", "post-receive"),
+    `#!/bin/sh\nwhile read old new ref; do git ls-tree --name-only $new | grep '^file-' | tr '\\n' ' ' >> ${received}; echo >> ${received}; done\n`,
+    { mode: 0o755 });
+  writeConfig(fx.repo, { maxParallel: 2, defaultChecks: [check], baselineChecks: [], worktreeSetup: { run: [setup] }, agent: { command: "claude", timeoutMs: 60_000, runtime: "direct" }, pr: "each" });
+  fx.git("add", ".");
+  fx.git("commit", "-m", "race config");
+
+  const result = epic(fx);
+  const output = `${result.stdout}\n${result.stderr}`;
+  assert.equal(result.status, 0, output);
+  assert.ok(existsSync(raced), `302 was not merged while 303's worktree was being set up:\n${output}`);
+  assert.equal(readFileSync(received, "utf8").split("\n")[0].trim(), "file-301.txt", output);
+  assert.equal(stateOf(fx).prDelivery, undefined, output);
+});
+
+const GATED_LAST_BODY = UNGATED_BODY.replace("      depends_on: [301]", "      depends_on: [301]\n    303:\n      depends_on: [302]\n      gate: after");
+
+const firstMachineFinishes301 = (t) => {
+  const fx = fixture(payloadFor(GATED_LAST_BODY, [CHILD(301, "First"), CHILD(302, "Second"), CHILD(303, "Accept")]));
+  t.after(() => rmSync(fx.dir, { recursive: true, force: true }));
+  writeConfig(fx.repo, { ...readConfig(fx.repo), pr: "each" });
+  fx.git("add", ".");
+  fx.git("commit", "-m", "pr-each config");
+  const first = epic(fx, ["--task=301"]);
+  assert.equal(first.status, 0, `${first.stdout}\n${first.stderr}`);
+  assert.equal(stateOf(fx).tasks["301"].lifecycle, "passed");
+  return fx;
+};
+
+const freshMachine = (fx, name = "machine-2") => {
+  fx.git("checkout", "-q", "main");
+  writeFileSync(join(fx.repo, `landed-before-${name}.txt`), "main moved on\n");
+  fx.git("add", ".");
+  fx.git("commit", "-m", "other work");
+  assert.equal(fx.git("push", "-q", "origin", "main").status, 0);
+  const repo = join(fx.dir, name, "work");
+  assert.equal(spawnSync("git", ["clone", "-q", join(fx.dir, "remote.git"), repo]).status, 0);
+  const git = (...args) => spawnSync("git", args, { cwd: repo, encoding: "utf8" });
+  git("config", "user.email", "runner@example.test");
+  git("config", "user.name", "Runner Test");
+  return { ...fx, repo, git, worktrees: join(fx.dir, name, "worktrees"), epics: join(fx.dir, name, "epics") };
+};
+
+const wasBuiltHere = (fx, id) => existsSync(join(fx.repo, ".afk", "runs", id));
+
+test("--take-over continues an epic in a fresh clone: the finished ticket is kept, the rest is built, the gate still waits", { timeout: 300_000 }, (t) => {
+  const fx = freshMachine(firstMachineFinishes301(t));
+
+  const refused = epic(fx);
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /rerun with `--take-over`/);
+  assert.notEqual(fx.git("rev-parse", "--verify", BRANCH).status, 0, "a refusal creates no branch");
+
+  const result = epic(fx, ["--take-over"]);
+  const output = `${result.stdout}\n${result.stderr}`;
+  assert.equal(result.status, 0, output);
+  assert.match(output, /kept, finished on the branch: #301\./);
+  assert.match(output, /built again: #302\./);
+  assert.match(output, /lost with the old machine: gate delegations/);
+  assert.equal(wasBuiltHere(fx, "301"), false, output);
+  assert.equal(wasBuiltHere(fx, "302"), true, output);
+  const state = stateOf(fx);
+  assert.deepEqual(["301", "302", "303"].map((id) => state.tasks[id].lifecycle), ["passed", "passed", "awaiting_acceptance"], output);
+  assert.equal(state.prDelivery, undefined, output);
+
+  const accepted = epic(fx, ["--accept=303", "--take-over"]);
+  const said = `${accepted.stdout}\n${accepted.stderr}`;
+  assert.equal(accepted.status, 0, said);
+  assert.match(said, /--take-over has nothing to do/);
+  assert.equal(stateOf(fx).epicClose.lifecycle, "closed", said);
+  fx.git("fetch", "-q", "origin");
+  assert.match(fx.git("ls-tree", "--name-only", `origin/${BRANCH}`).stdout, /file-301\.txt\nfile-302\.txt/);
+  assert.equal(ghCalls(fx).filter(isPrCreate).length, 1, "the second machine reuses the pull request");
+});
+
+test("--take-over builds a ticket whose progress row says passed with no commit behind it, and a refused first try loses nothing", { timeout: 300_000 }, (t) => {
+  const first = firstMachineFinishes301(t);
+  const table = join(first.repo, "docs", "progress", `${EPIC_NUMBER}.md`);
+  const edited = readFileSync(table, "utf8").replace("| Second | pending |", "| Second | passed |");
+  assert.match(edited, /\| 302 \| Second \| passed \|/);
+  writeFileSync(table, edited);
+  first.git("commit", "-qam", "edit the table");
+  assert.equal(first.git("push", "-q", "origin", BRANCH).status, 0);
+
+  const fx = freshMachine(first);
+  const early = epic(fx, ["--take-over", "--worktree", "--accept=303"]);
+  assert.equal(early.status, 1, `${early.stdout}\n${early.stderr}`);
+  assert.match(early.stdout, /kept, finished on the branch: #301\./);
+  assert.match(early.stdout, /built again: #302\./);
+  assert.match(early.stderr, /cannot accept 303/);
+
+  const result = epic(fx, ["--worktree"]);
+  const output = `${result.stdout}\n${result.stderr}`;
+  assert.equal(result.status, 0, output);
+  assert.match(output, /builder 302 attempt 1 started/);
+  assert.doesNotMatch(output, /builder 301/);
+  assert.equal(onBranch(fx, "file-302.txt").status, 0, output);
+});
+
+const firstMachineFailsACheckOf = (t, id) => {
+  const fx = fixture(payloadFor(UNGATED_BODY, [CHILD(301, "First"), CHILD(302, "Second")]));
+  t.after(() => rmSync(fx.dir, { recursive: true, force: true }));
+  const mended = join(fx.dir, "mended");
+  const config = readConfig(fx.repo);
+  writeConfig(fx.repo, {
+    ...config, pr: "each", supervisor: false, defaultChecks: [`test ! -f file-${id}.txt || test -f ${mended}`],
+    agent: { ...config.agent, maxBuilderRetries: 0 },
+  });
+  fx.git("add", ".");
+  fx.git("commit", "-m", "a check that is red on this machine");
+  const first = epic(fx);
+  assert.equal(stateOf(fx).tasks[id].lifecycle, "failed", `${first.stdout}\n${first.stderr}`);
+  const [saved] = fx.git("for-each-ref", "--format=%(refname)", "refs/afk/attempts").stdout.split("\n");
+  assert.match(saved, new RegExp(`/epic-${EPIC_NUMBER}/task-${id}/`));
+  return { fx, saved, mend: () => writeFileSync(mended, "") };
+};
+
+for (const [what, id, branchReachedOrigin] of [["a later ticket", "302", true], ["the first ticket, before the epic branch was ever pushed", "301", false]])
+  test(`--take-over in a fresh clone starts ${what} from its saved attempt, and integrates it only once its checks pass`, { timeout: 300_000 }, (t) => {
+    const { fx: first, saved, mend } = firstMachineFailsACheckOf(t, id);
+    if (!branchReachedOrigin) assert.equal(first.git("push", "-q", "origin", "--delete", BRANCH).status, 0);
+
+    const fx = freshMachine(first);
+    const red = epic(fx, ["--take-over"]);
+    const said = `${red.stdout}\n${red.stderr}`;
+    assert.match(said, new RegExp(`#${id} starts from the unverified work of attempt 1, and must pass its checks: ${saved}`));
+    assert.match(said, new RegExp(`builder ${id} attempt 1 started .*from attempt 1's saved work`));
+    assert.match(readFileSync(join(fx.repo, ".afk", "runs", id, "builder-1", "prompt.md"), "utf8"), /already holds the finished work of attempt 1.*output was lost with the machine that ran it/);
+    assert.equal(stateOf(fx).tasks[id].lifecycle, "failed", said);
+    assert.notEqual(onBranch(fx, `file-${id}.txt`).status, 0, "work whose checks failed was integrated");
+
+    mend();
+    const second = freshMachine(first, "machine-3");
+    const green = epic(second, ["--take-over"]);
+    assert.equal(green.status, 0, `${green.stdout}\n${green.stderr}`);
+    assert.deepEqual(["301", "302"].map((task) => stateOf(second).tasks[task].lifecycle), ["passed", "passed"]);
+    assert.equal(onBranch(second, `file-${id}.txt`).status, 0);
+
+    const originRefs = () => second.git("ls-remote", "origin", "refs/afk/attempts/*").stdout;
+    assert.match(originRefs(), new RegExp(saved));
+    const finished = spawnSync(process.execPath, [fileURLToPath(new URL("./finish.mjs", import.meta.url))], { cwd: second.repo, encoding: "utf8", env: { ...process.env, PATH: `${fx.bin}:${process.env.PATH}`, AFK_WORKTREE_ROOT: second.worktrees, AFK_EPIC_ROOT: second.epics } });
+    assert.equal(finished.status, 0, `${finished.stdout}\n${finished.stderr}`);
+    assert.match(finished.stdout, /FINISH: deleted the saved attempts of finished tickets: \d+ here, \d+ on origin\./);
+    assert.equal(originRefs(), "");
+  });
 
 test("default config (pr: once) pushes exactly once, at close", { timeout: 300_000 }, (t) => {
   const fx = fixture(payloadFor(UNGATED_BODY, [CHILD(301, "Provision"), CHILD(302, "Widget")]));
@@ -413,12 +606,12 @@ test("default config (pr: once) pushes exactly once, at close", { timeout: 300_0
   const output = `${result.stdout}\n${result.stderr}`;
   assert.equal(result.status, 0, output);
 
-  const pushes = ghCalls(fx).filter((call) => /^pr (create|edit)/.test(call));
+  const pushes = ghCalls(fx).filter((call) => isPrCreate(call) || isPrEdit(call));
   assert.equal(
     pushes.length, 1,
     `expected exactly 1 push (at close) under pr: once, got ${pushes.length}:\n${pushes.join("\n")}`,
   );
-  assert.match(pushes[0], /^pr create/, "the single push opens the PR at close");
+  assert.ok(isPrCreate(pushes[0]), "the single push opens the PR at close");
 
   const remote = spawnSync("git", ["ls-remote", "--heads", "origin", BRANCH], {
     cwd: fx.repo, encoding: "utf8",
@@ -434,14 +627,14 @@ test("the run account is posted as a PR comment, not left in the body", { timeou
   const output = `${result.stdout}\n${result.stderr}`;
   assert.equal(result.status, 0, output);
 
-  const comments = ghCalls(fx).filter((call) => call.startsWith("pr comment"));
+  const comments = ghCalls(fx).filter((call) => commentedIssue(call) === "77");
   assert.equal(comments.length, 2, `expected the run account and the reflection:\n${ghCalls(fx).join("\n")}`);
-  assert.match(comments[0], /--body-file/);
+  assert.match(comments[0], /body=@/);
 
   const body = readFileSync(join(fx.repo, ".afk", "epic-close", "300", "pr-comment.md"), "utf8");
   assert.match(body, /<!-- afk:run-account:300 -->/);
   assert.match(body, /## Closeout fixes/, body);
-  assert.equal(ghCalls(fx).filter((call) => call.startsWith("issue comment")).length, 1);
+  assert.equal(ghCalls(fx).filter((call) => commentedIssue(call) === String(EPIC_NUMBER)).length, 1);
 });
 
 test("the reflection is written to the runner's docs and posted as its own comment", { timeout: 300_000 }, (t) => {
@@ -461,7 +654,7 @@ test("the reflection is written to the runner's docs and posted as its own comme
 
   assert.equal(fx.git("status", "--porcelain").stdout.trim(), "", "the reflection dirtied the project");
 
-  const comments = ghCalls(fx).filter((call) => call.startsWith("pr comment"));
+  const comments = ghCalls(fx).filter((call) => commentedIssue(call) === "77");
   assert.equal(comments.length, 2, `expected the account AND the reflection:\n${comments.join("\n")}`);
   const posted = readFileSync(join(fx.repo, ".afk", "epic-close", "300", "pr-reflection.md"), "utf8");
   assert.match(posted, /<!-- afk:reflection:300 -->/);
@@ -556,7 +749,7 @@ test("a failed quota read sends that lane to Claude Opus and the next Codex lane
       : { allowed: true, reason: "fresh" }),
     builder: async ({ task, backend, model }) => { launched.push([task.id, backend, model]); return FAILED_BUILD; },
   });
-  assert.deepEqual(launched, [["401", "claude", "claude-opus-5-5"], ["402", "codex", "gpt-5.6-luna"]]);
+  assert.deepEqual(launched, [["401", "claude", "claude-opus-5-6"], ["402", "codex", "gpt-5.6-luna"]]);
   assert.equal(probes, 2, "the second lane read its own quota");
   const state = stateOf(fx);
   assert.match(state.tasks["401"].builderRuns[0].reason, /quota-axi timed out/);
@@ -595,15 +788,15 @@ for (const [label, failure, reason] of [
         if (task.id === "401" && backend === "codex") {
           return { ...failure, verification: { agentExitCode: 1, producedFiles: [], checks: [], agent: { backend: "codex", model, reasoningEffort: "max" }, ...failure.verification } };
         }
-        return { ...FAILED_BUILD, verification: { ...FAILED_BUILD.verification, agent: { backend: backend ?? "claude", model: model ?? "claude-opus-5-5" } } };
+        return { ...FAILED_BUILD, verification: { ...FAILED_BUILD.verification, agent: { backend: backend ?? "claude", model: model ?? "claude-opus-5-6" } } };
       },
     });
-    assert.deepEqual(launched.filter(([id]) => id === "401").slice(0, 2), [["401", "codex", "gpt-5.6-luna"], ["401", "claude", "claude-opus-5-5"]]);
+    assert.deepEqual(launched.filter(([id]) => id === "401").slice(0, 2), [["401", "codex", "gpt-5.6-luna"], ["401", "claude", "claude-opus-5-6"]]);
     assert.deepEqual(launched.find(([id]) => id === "402"), ["402", "default", "default"], "an unassigned task launches exactly as before routing");
     const runs = stateOf(fx).tasks["401"].builderRuns;
     assert.deepEqual(runs.slice(0, 2).map(({ attempt, backend, model }) => ({ attempt, backend, model })), [
       { attempt: 1, backend: "codex", model: "gpt-5.6-luna" },
-      { attempt: 2, backend: "claude", model: "claude-opus-5-5" },
+      { attempt: 2, backend: "claude", model: "claude-opus-5-6" },
     ], "the fallback spends a normal retry, and both attempts' actual models are recorded");
     assert.match(runs[1].reason, reason);
   });
@@ -641,7 +834,7 @@ const recordLaunches = (launched, outcome = () => FAILED_BUILD) => async ({ task
 for (const [label, claude, codex, expected] of [
   ["Claude reports more quota", 80, 30, ["claude", "claude-sonnet-5-5"]],
   ["Codex reports more quota", 20, 65, ["codex", "gpt-6.1-sol"]],
-  ["neither provider is available", null, null, ["claude", "claude-opus-5-5"]],
+  ["neither provider is available", null, null, ["claude", "claude-opus-5-6"]],
 ]) {
   test(`a routine task launches on the right model when ${label}`, { timeout: 120_000 }, async (t) => {
     const fx = fixture();
@@ -663,7 +856,7 @@ for (const [label, claude, codex, expected] of [
     const state = stateOf(fx);
     assert.equal(state.builderRouting.assignments["401"].tier, "routine");
     assert.equal(state.builderRouting.assignments["401"].jev.model, "jev-1.14.2");
-    assert.equal(state.tasks["401"].builderRuns[0].tier, expected[1] === "claude-opus-5-5" ? "critical" : "routine");
+    assert.equal(state.tasks["401"].builderRuns[0].tier, expected[1] === "claude-opus-5-6" ? "critical" : "routine");
   });
 }
 
@@ -682,11 +875,11 @@ test("a routine task whose first attempt fails its gate retries on Opus, and sta
       verification: { ...FAILED_BUILD.verification, agent: { backend, model } },
     })),
   });
-  assert.deepEqual(launched.slice(0, 2), [["401", "codex", "gpt-6.1-sol"], ["401", "claude", "claude-opus-5-5"]]);
+  assert.deepEqual(launched.slice(0, 2), [["401", "codex", "gpt-6.1-sol"], ["401", "claude", "claude-opus-5-6"]]);
   const runs = stateOf(fx).tasks["401"].builderRuns;
   assert.deepEqual(runs.slice(0, 2).map(({ attempt, backend, model, tier }) => ({ attempt, backend, model, tier })), [
     { attempt: 1, backend: "codex", model: "gpt-6.1-sol", tier: "routine" },
-    { attempt: 2, backend: "claude", model: "claude-opus-5-5", tier: "critical" },
+    { attempt: 2, backend: "claude", model: "claude-opus-5-6", tier: "critical" },
   ]);
   assert.match(runs[1].reason, /retry runs on critical/);
 });
@@ -755,7 +948,7 @@ for (const [label, jevKey, respond, reason] of [
         assert.equal(state.builderRouting.assignments[id].tier, "critical");
         assert.match(state.builderRouting.assignments[id].routerSkipped, reason);
       }
-      assert.deepEqual(launched.map(([, backend, model]) => [backend, model]), [["claude", "claude-opus-5-5"], ["claude", "claude-opus-5-5"]]);
+      assert.deepEqual(launched.map(([, backend, model]) => [backend, model]), [["claude", "claude-opus-5-6"], ["claude", "claude-opus-5-6"]]);
     }
   });
 }

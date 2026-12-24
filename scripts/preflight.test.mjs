@@ -99,6 +99,7 @@ test("a failing project probe blocks with its label, its command and its output 
         "container runtime is up": "echo 'Cannot connect to the Docker daemon' >&2; exit 3",
       },
     },
+    roles: { implementer: { always: ["no-such-skill"] } },
   });
   const { calls, builder } = countingBuilder();
   const code = await runIn(repo, { dag: DAG, explicitTaskId: "401", builder });
@@ -108,6 +109,7 @@ test("a failing project probe blocks with its label, its command and its output 
   assert.match(log, /AUTO: preflight "container runtime is up" failed \(exit 3\): `echo 'Cannot connect to the Docker daemon' >&2; exit 3`/);
   assert.match(log, /\n {4}Cannot connect to the Docker daemon/);
   assert.doesNotMatch(log, /pnpm shim answers/, "a passing probe is not a blocker");
+  assert.match(log, /AUTO: preflight warning: no loose skill store or enabled plugin here gives an agent these skills: .*no-such-skill \(implementer\)/);
   assert.match(log, /AUTO: preflight failed; no builders were spawned/);
 });
 
@@ -397,14 +399,15 @@ test("UI tickets get the Keychain warning in `runPreflight`, and other tickets d
   const report = runPreflight({ root: repo, config: BASE, checkAuth: () => true, tasks: [UI_TASK], probes: { macAutomationProbe: () => ({ ok: true }) } });
   assert.equal(report.ok, true, report.blockers.join("\n"));
   assert.match(report.warnings.join("\n"), /401 drive the screen: .*Keychain prompt.*fallback/);
-  assert.deepEqual(runPreflight({ root: repo, config: BASE, checkAuth: () => true, tasks: [TASK] }).warnings, []);
+  assert.doesNotMatch(runPreflight({ root: repo, config: BASE, checkAuth: () => true, tasks: [TASK] }).warnings.join("\n"), /Keychain/);
 });
 
 test("a logged-out gh blocks with `gh auth login`; a logged-in one passes", () => {
   const args = { config: BASE, checkAuth: () => true };
-  const blockers = preflightBlockers({ ...args, ghAuthProbe: () => ({ status: 1, stderr: "You are not logged into any GitHub hosts." }) });
+  const blockers = preflightBlockers({ ...args, ghAuthProbe: () => ({ status: 1, stderr: "gh: Not Found (HTTP 404)" }) });
   assert.equal(blockers.length, 1);
-  assert.match(blockers[0], /^gh is not logged in: run `gh auth login`, then rerun\./);
+  assert.match(blockers[0], /HTTP 404/);
+  assert.match(blockers[0], /^gh cannot read this repo on GitHub: run `gh auth login`, then rerun\./);
   assert.deepEqual(preflightBlockers({ ...args, ghAuthProbe: () => ({ status: 0 }) }), []);
 });
 
@@ -487,6 +490,24 @@ test("tasks awaiting integration still run their checks: Infisical counts them, 
   assert.equal(infisical, 1);
   assert.equal(mac, 0);
   assert.match(blockers.join("\n"), /Infisical login/);
+});
+
+test("INFISICAL_WRAPPED=1 needs no login for `npm run infisical` gates, and still needs one for a direct `infisical run`", async () => {
+  const { infisicalBlocker } = await import("./infisical.mjs");
+  const blocked = (command, env) => {
+    const config = { defaultChecks: [command] };
+    return {
+      preflight: preflightBlockers({ config, env, checkAuth: () => true, infisicalProbe: failingInfisical }).length > 0,
+      gate: infisicalBlocker({ config, env, probe: () => false }) !== null,
+    };
+  };
+  const both = (value) => ({ preflight: value, gate: value });
+  const wrapped = "npm run infisical -- -- npx vitest run";
+  assert.deepEqual(blocked(wrapped, { INFISICAL_WRAPPED: "1" }), both(false));
+  assert.deepEqual(blocked(wrapped, {}), both(true));
+  assert.deepEqual(blocked(wrapped, { INFISICAL_WRAPPED: "0" }), both(true));
+  assert.deepEqual(blocked("infisical run -- npm test", { INFISICAL_WRAPPED: "1" }), both(true));
+  assert.deepEqual(blocked(`${wrapped} && infisical run -- npm test`, { INFISICAL_WRAPPED: "1" }), both(true));
 });
 
 test("`npm run infisical:sync` is not an Infisical gate", () => {

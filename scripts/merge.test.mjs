@@ -8,6 +8,7 @@ import { mergeVerb, verdictMarker } from "./merge.mjs";
 import { closeoutGatePath, fixerReportPath } from "./fixer.mjs";
 import { verifierReportPath } from "./verifier.mjs";
 import { prMarker } from "./pr.mjs";
+import { restPull } from "./test-helpers.mjs";
 
 const EPIC = "186";
 const REPO = "acme/app";
@@ -17,7 +18,8 @@ process.env.AFK_MEASURE_ROOT = join(SCRATCH, "measure");
 test.after(() => rmSync(SCRATCH, { recursive: true, force: true }));
 
 const WRITES = /^gh (pr (merge|ready|comment|close|edit)|issue (close|comment|edit)|api (?!graphql))/;
-const READS = /^gh (issue view|pr list|pr view|pr checks|api graphql) /;
+const API_GET = /^gh api (?:'-H' '[^']*' |'--paginate' '--slurp' )?'repos\/[^']+'$/;
+const READS = new RegExp(`^gh (issue view|pr list|pr view|pr checks|api graphql) |${API_GET.source}`);
 
 const git = (cwd, ...args) => {
   const result = spawnSync("git", args, { cwd, encoding: "utf8" });
@@ -132,9 +134,12 @@ const MERGED_PRS = JSON.stringify({ data: { repository: { pullRequests: { nodes:
 ] } } } });
 const MERGE_SHA = "feedfacefeedfacefeedfacefeedfacefeedface";
 
-const script = (fx, { checks = [{ name: "test", state: "SUCCESS" }], pr = {}, comments = [], omit = [] } = {}) => {
+const script = (fx, { checks = [{ name: "test", state: "SUCCESS" }], pr = {}, comments = [], omit = [], mergeChecks = null, statuses = () => [] } = {}) => {
   const rows = [
-    [/^gh pr list /, { stdout: JSON.stringify([{ number: PR, state: "OPEN", isDraft: true }]) }],
+    [/^gh api .*\/contents\/\.afk-setup\/config\.yaml/, mergeChecks === null ? { status: 1, stderr: "gh: Not Found (HTTP 404)" } : { stdout: mergeChecks }],
+    [/^gh api 'repos\/acme\/app\/pulls\/42'/, { stdout: JSON.stringify({ base: { ref: "main", repo: { default_branch: "main" } }, head: { ref: "feat" } }) }],
+    [/^gh api .*\/commits\/[0-9a-f]+\/status/, () => ({ stdout: JSON.stringify([{ statuses: statuses() }]) })],
+    [/^gh api 'repos\/acme\/app\/pulls\?/, { stdout: JSON.stringify([restPull({ number: PR })]) }],
     [/^gh pr view 42 .*--json number,url/, { stdout: prJson(fx, pr) }],
     [/^gh pr view 42 .*--json comments/, { stdout: JSON.stringify({ comments }) }],
     [/^gh pr view 42 .*--json mergeCommit,mergedAt/, { stdout: JSON.stringify({ mergeCommit: { oid: MERGE_SHA }, mergedAt: "2026-10-06T03:00:00Z" }) }],
@@ -158,7 +163,7 @@ const drive = async (fx, { gh, config = CONFIG, env = {}, lockPath = join(fx.dir
   return { code, out: lines.join("\n") };
 };
 
-const writes = (calls) => calls.filter((call) => WRITES.test(call));
+const writes = (calls) => calls.filter((call) => WRITES.test(call) && !API_GET.test(call));
 const remoteHas = (fx, branch) => git(fx.root, "ls-remote", "origin", `refs/heads/${branch}`) !== "";
 const measureRows = () => {
   const path = join(process.env.AFK_MEASURE_ROOT, "app.jsonl");
@@ -173,7 +178,7 @@ test("every guardrail passes: ready, one guarded merge, the issue closes, the br
     const before = measureRows().length;
     const { code, out } = await drive(fx, { gh });
     assert.equal(code, 0, out);
-    for (const name of ["review-at-head", "must-fix-cleared", "must-fix-count", "must-fix-one-way", "ci-green", "trial-merge", "one-way-door-paths", "launch-status", "epic-closed", "pr-head", "land-pr-review"]) {
+    for (const name of ["review-at-head", "must-fix-cleared", "must-fix-count", "must-fix-one-way", "ci-green", "trial-merge", "one-way-door-paths", "launch-status", "epic-closed", "pr-head", "land-pr-review", "merge-checks"]) {
       assert.match(out, new RegExp(`^PASS ${name}: `, "m"), name);
     }
     const w = writes(gh.calls);
@@ -203,6 +208,24 @@ test("every guardrail passes: ready, one guarded merge, the issue closes, the br
     assert.match(final, /Issues closed: #186, #190, #191\./);
     assert.match(final, /Health probe: no probe declared\./);
     assert.equal(existsSync(join(fx.dir, "merge.lock")), false, "the lock was released");
+  } finally {
+    cleanup(fx);
+  }
+});
+
+test("a merged epic's saved attempts are deleted here and on origin, and another epic's are kept", async () => {
+  const fx = makeRun();
+  try {
+    const [mine, other] = [EPIC, "999"].map((id) => `refs/afk/attempts/epic-${id}/task-190/attempt-1-dispatch-1-0123abcd`);
+    for (const ref of [mine, other]) {
+      git(fx.root, "update-ref", ref, "HEAD");
+      git(fx.root, "push", "-q", "origin", `${ref}:${ref}`);
+    }
+    const { code, out } = await drive(fx, { gh: fakeGh(script(fx)) });
+    assert.equal(code, 0, out);
+    assert.match(out, /MERGE: deleted the saved attempts of finished tickets: 1 here, 1 on origin\./);
+    assert.equal(git(fx.root, "for-each-ref", "--format=%(refname)", "refs/afk/attempts").trim(), other);
+    assert.equal(git(fx.root, "ls-remote", "origin", "refs/afk/attempts/*").trim().split("\t")[1], other);
   } finally {
     cleanup(fx);
   }
@@ -332,6 +355,26 @@ test("a merge lock held by a live pid refuses with no gh write; a dead holder is
     assert.equal(taken.code, 0, taken.out);
     assert.equal(dead.calls.filter((call) => call.startsWith("gh pr merge")).length, 1);
     assert.equal(existsSync(lockPath), false, "released after the merge");
+  } finally {
+    cleanup(fx);
+  }
+});
+
+test("after the merge the default branch is checked, and a red health probe keeps its own exit code", async () => {
+  const fx = makeRun();
+  try {
+    const gh = fakeGh([
+      [/^gh api 'repos\/\{owner\}\/\{repo\}'$/, { stdout: JSON.stringify({ full_name: REPO, owner: { login: "acme" }, default_branch: "main" }) }],
+      ...script(fx),
+    ]);
+    const started = [];
+    const { code, out } = await drive(fx, {
+      gh, config: { ...CONFIG, baselineChecks: ["npm test"], merge: { healthProbe: "exit 7" } },
+      startCheck: (args) => { started.push(args); return { pid: 1, logPath: "check.log" }; },
+    });
+    assert.equal(code, 2, out);
+    assert.deepEqual(started, [{ root: fx.root, branch: "main" }]);
+    assert.match(out, /MERGE: checking main in the background \(pid 1\); log: check\.log/);
   } finally {
     cleanup(fx);
   }
@@ -470,7 +513,7 @@ test("with no PR for the branch it exits 1, says so, and makes only reads", asyn
   const fx = makeRun();
   try {
     for (const dryRun of [false, true]) {
-      const gh = fakeGh([[/^gh pr list /, { stdout: "[]" }]]);
+      const gh = fakeGh([[/^gh api 'repos\/acme\/app\/pulls\?/, { stdout: "[]" }]]);
       const { code, out } = await drive(fx, { gh, dryRun });
       assert.equal(code, 1, out);
       assert.match(out, /no PR exists for feat in acme\/app\. Nothing to merge\./);
@@ -630,5 +673,76 @@ test("no coduo-land-pr review at the PR's head waits on both merge paths, names 
     } finally {
       cleanup(fx);
     }
+  }
+});
+
+const JOURNEYS_CHECK = "mergeChecks:\n  journeys:\n    statuses: [journeys]\n";
+const journeys = (state) => ({ context: "journeys", state, description: state });
+
+test("a red mergeChecks status refuses on both merge paths and merges nothing", async () => {
+  for (const config of [CONFIG, AUTHORED]) {
+    const fx = makeRun();
+    try {
+      const before = git(fx.root, "ls-remote", "origin", "refs/heads/main");
+      const gh = fakeGh(script(fx, { mergeChecks: JOURNEYS_CHECK, statuses: () => [journeys("failure")] }));
+      const { code, out } = await drive(fx, { gh, config, wait: 8 });
+      assert.equal(code, 1, out);
+      assert.match(out, /^FAIL merge-checks: .*journeys: failed/m);
+      assert.match(gh.comments[0], /failed: merge-checks\./);
+      assert.equal(gh.calls.some((call) => /^gh pr (merge|ready) /.test(call)), false, gh.calls.join("\n"));
+      assert.equal(git(fx.root, "ls-remote", "origin", "refs/heads/main"), before, "nothing was pushed to the base");
+    } finally {
+      cleanup(fx);
+    }
+  }
+});
+
+test("a pending mergeChecks status waits like pending CI, and merges under --wait once it is green", async () => {
+  const fx = makeRun();
+  try {
+    let reads = 0;
+    const statuses = () => [journeys((reads += 1) === 1 ? "pending" : "success")];
+    const gh = fakeGh(script(fx, { mergeChecks: JOURNEYS_CHECK, statuses }));
+    let clock = 0;
+    const { code, out } = await drive(fx, { gh, wait: 8, sleep: async (ms) => { clock += ms; }, now: () => clock });
+    assert.equal(code, 0, out);
+    assert.match(out, /^WAIT merge-checks: .*journeys: pending/m);
+    assert.match(out, /^PASS merge-checks: journeys green/m);
+    assert.equal(reads, 2);
+  } finally {
+    cleanup(fx);
+  }
+});
+
+const SMOKE_CHECK = "mergeChecks:\n  smoke:\n    statuses: [smoke/free, smoke/plus]\n    run: start-smoke --ref <branch>\n";
+
+test("a smoke run in progress waits although its statuses are missing, and merges under --wait once they are green", async () => {
+  const fx = makeRun();
+  try {
+    let smokeEnded = false;
+    const checks = () => ({ stdout: JSON.stringify([{ name: "test", state: "SUCCESS" }, { name: "smoke / smoke", state: smokeEnded ? "SUCCESS" : "IN_PROGRESS" }]) });
+    const statuses = () => (smokeEnded ? ["smoke/free", "smoke/plus"].map((context) => ({ context, state: "success" })) : []);
+    const gh = fakeGh(script(fx, { checks, mergeChecks: SMOKE_CHECK, statuses }));
+    let clock = 0;
+    const { code, out } = await drive(fx, { gh, wait: 8, sleep: async (ms) => { clock += ms; smokeEnded = true; }, now: () => clock });
+    assert.equal(code, 0, out);
+    assert.match(out, /^WAIT merge-checks: .*smoke\/free: missing/m);
+    assert.match(out, /^PASS merge-checks: smoke\/free, smoke\/plus green/m);
+    assert.equal(gh.comments.some((comment) => /afk merge refused/.test(comment)), false, "no refusal is posted while the run goes");
+  } finally {
+    cleanup(fx);
+  }
+});
+
+test("a missing smoke with CI finished refuses at once under --wait and names the command", async () => {
+  const fx = makeRun();
+  try {
+    const gh = fakeGh(script(fx, { mergeChecks: SMOKE_CHECK }));
+    const { code, out } = await drive(fx, { gh, wait: 8, sleep: async () => assert.fail("nothing is running, so there is nothing to wait for") });
+    assert.equal(code, 1, out);
+    assert.match(out, /^FAIL merge-checks: .*smoke\/free: missing.*start-smoke --ref feat/m);
+    assert.match(gh.comments[0], /failed: merge-checks\./);
+  } finally {
+    cleanup(fx);
   }
 });

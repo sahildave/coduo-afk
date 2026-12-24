@@ -24,11 +24,6 @@ const drawSource = () => readFileSync(new URL("./artifact-draw.mjs", import.meta
   .replace(/^export /gm, "");
 
 const STYLE = `
-/* Layout: html-plan's dark document column widened to 1080px. Header tiles, a segmented tab bar
-   (Hub / Decide / Night log left, AFK spending / AFK lanes pinned right), numbered epic cards,
-   and html-plan's sticky bottom-right response bar with its Respond sheet.
-   Palette: html-plan's semantic set (blue, green, amber, red, orange accent) with its dark and light
-   values; the YOUR GO tile and Respond take one saturated blue. Dark first, like the screenshot. */
 :root {
   --bg: #1a1a19; --card: #262624; --card-2: #30302e; --line: rgba(222,220,209,.14); --line-2: rgba(222,220,209,.07);
   --ink: #faf9f5; --ink-2: #c2c0b6; --ink-3: #9c9a92;
@@ -80,14 +75,12 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .sec { display: grid; gap: 12px; }
 .sec-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 
-/* header */
 .top { display: grid; gap: 14px; position: relative; }
 .kicker { font: 500 11.7px/1.4 var(--mono); color: var(--ink-3); display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
 .dek { color: var(--ink-2); font-size: 12.6px; max-width: 64ch; }
 .sample { font: 600 9.9px/1 var(--sans); text-transform: uppercase; letter-spacing: .06em; padding: 5px 8px; border-radius: 99px; background: var(--amber-soft); color: var(--amber); }
 .top .comment { position: absolute; top: 0; right: 0; }
 
-/* stat tiles (visual-explainer .kpis, html-plan colours) */
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 12px; }
 .tile { background: var(--card); border: 1px solid var(--line); border-radius: var(--r); padding: 16px 18px; display: grid; gap: 8px; align-content: start; min-width: 0; }
 .tile .lbl { font: 600 9.9px/1 var(--sans); text-transform: uppercase; letter-spacing: .07em; color: var(--ink-3); }
@@ -104,7 +97,6 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .stack { display: flex; height: 8px; border-radius: 99px; overflow: hidden; background: var(--card-2); gap: 2px; }
 .stack > span { display: block; height: 100%; }
 
-/* segmented tab bar */
 .tabbar { display: flex; justify-content: space-between; gap: 10px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; position: sticky; top: env(safe-area-inset-top, 0px); z-index: 20; padding-block: 8px; background: var(--bg); }
 .seg { display: inline-flex; flex: none; gap: 2px; padding: 3px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); max-width: 100%; overflow-x: auto; }
 .seg button { border: 0; background: none; color: var(--ink-2); font: 500 11.7px/1 var(--sans); padding: 9px 14px; border-radius: 9px; white-space: nowrap; display: inline-flex; gap: 6px; align-items: center; }
@@ -114,7 +106,6 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .seg .n:empty { display: none; }
 .seg.machine button[aria-selected="true"] { color: var(--blue); }
 
-/* pills and chips (html-plan .pill) */
 .pill { display: inline-flex; align-items: center; gap: 5px; font: 600 10.8px/1 var(--sans); padding: 5px 9px; border-radius: 99px; background: var(--card-2); color: var(--ink-2); white-space: nowrap; border: 0; }
 .pill.amber { background: var(--amber-soft); color: var(--amber); }
 .pill.green { background: var(--green-soft); color: var(--green); }
@@ -127,7 +118,6 @@ button.pill:hover { filter: brightness(1.12); }
 .comment:hover { color: var(--ink); border-color: var(--ink-3); }
 .no-comments .comment { display: none; }
 
-/* Gantt (hub/plan.mjs geometry, recoloured per epic) */
 .gx-scroll { overflow-x: auto; background: var(--card); border: 1px solid var(--line); border-radius: var(--r); padding: 14px 16px 10px; }
 .gx { min-width: 680px; display: grid; gap: 10px; }
 .gx-row { display: grid; grid-template-columns: 150px 1fr; gap: 12px; align-items: start; }
@@ -163,7 +153,6 @@ button.pill:hover { filter: brightness(1.12); }
 .legend .l-gate { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--amber) 50%, var(--card)) 0 4px, color-mix(in srgb, var(--amber) 25%, var(--card)) 4px 8px); }
 .legend .l-now { width: 2px; background: var(--amber); }
 
-/* epic cards: html-plan's numbered steps, one colour each */
 .epics { display: grid; gap: 12px; }
 .epic { --c: var(--e1); display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 14px; background: var(--card); border: 1px solid var(--line); border-radius: var(--r); padding: 16px 18px; }
 .epic:nth-child(3n+2) { --c: var(--e2); } .epic:nth-child(3n+3) { --c: var(--e3); }
@@ -189,7 +178,6 @@ button.pill:hover { filter: brightness(1.12); }
 .chart { width: 100%; max-width: 760px; height: auto; display: block; }
 .chart text { font: 10.8px var(--mono); fill: var(--ink-3); }
 .chart .lbl-end { font: 600 12.6px var(--mono); fill: var(--ink); }
-/* task DAG (afk dashboard renderDag): work flows down, one band per dependency depth */
 .dag-scroll { overflow-x: auto; max-width: 100%; }
 .dag { position: relative; margin: 0 auto; }
 .dag-edges { position: absolute; inset: 0; pointer-events: none; }
@@ -202,7 +190,6 @@ button.pill:hover { filter: brightness(1.12); }
 .dag-node .ttl { font-size: 11.2px; line-height: 1.3; margin-top: 6px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .t-passed { --st: var(--green); } .t-building, .t-integrating { --st: var(--blue); } .t-waiting { --st: var(--ink-3); } .t-gate { --st: var(--amber); } .t-parked, .t-failed { --st: var(--red); }
 
-/* decisions (html-plan doc-ask, with option chips) */
 .decide-head { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
 .ask { border: 1px solid var(--line); border-radius: var(--r); background: var(--card); padding: 16px 18px; margin: 0; display: grid; gap: 12px; min-width: 0; transition: border-color .15s, box-shadow .15s; }
 .ask[data-state="todo"] { border-color: color-mix(in srgb, var(--amber) 55%, transparent); }
@@ -238,7 +225,6 @@ button.pill:hover { filter: brightness(1.12); }
 .btn.go[disabled] { opacity: .45; cursor: not-allowed; }
 .btn.danger { color: var(--red); }
 
-/* night log */
 .log { list-style: none; margin: 0; padding: 0; display: grid; background: var(--card); border: 1px solid var(--line); border-radius: var(--r); }
 .log li { display: grid; grid-template-columns: 52px 92px minmax(0, 1fr); gap: 10px; padding: 10px 14px; border-top: 1px solid var(--line-2); font-size: 11.7px; }
 .log li:first-child { border-top: 0; }
@@ -246,7 +232,6 @@ button.pill:hover { filter: brightness(1.12); }
 .log .k-decision, .log .k-grant { color: var(--green); } .log .k-owner_intervention { color: var(--amber); }
 @media (max-width: 560px) { .log li { grid-template-columns: 48px minmax(0, 1fr); } .log .kind { grid-column: 2; } .log li > span:last-child { grid-column: 1 / -1; } }
 
-/* machine tabs */
 .big { font: 700 23.4px/1 var(--sans); letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
 .big small { font-size: 11.7px; font-weight: 500; color: var(--ink-3); letter-spacing: 0; }
 .panel-card { background: var(--card); border: 1px solid var(--line); border-radius: var(--r); padding: 16px 18px; display: grid; gap: 14px; min-width: 0; }
@@ -260,7 +245,6 @@ button.pill:hover { filter: brightness(1.12); }
 .hbar .v { text-align: right; font: 500 10.8px var(--mono); font-variant-numeric: tabular-nums; }
 .hbar .k { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* dock and Respond sheet (html-plan .nw-bar / .nw-sheet) */
 .dock { position: fixed; right: calc(16px + env(safe-area-inset-right, 0px)); bottom: calc(16px + env(safe-area-inset-bottom, 0px)); z-index: 40; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; max-width: calc(100vw - 32px); }
 .dock button { font: 600 11.7px/1 var(--sans); padding: 10px 14px; border-radius: 99px; border: 0; box-shadow: var(--float); display: inline-flex; gap: 8px; align-items: center; white-space: nowrap; }
 .dock .todo, .dock .next { background: var(--amber-fill); color: var(--on-amber); }
@@ -303,15 +287,14 @@ const RUNTIME = `
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 
-/* ---------- state: the owner's picks, kept across redraws ---------- */
 const KEY = "afk-hub-artifact:v1";
 const S = { tab: "hub", answers: {}, sent: {}, note: "", open: {}, gtab: {} };
 try { Object.assign(S, JSON.parse(localStorage.getItem(KEY) || "{}")); } catch {}
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ tab: S.tab, answers: S.answers, sent: S.sent, note: S.note })); } catch {} };
 
-let snap = null;      // the snapshot drawn; null until the db holds one
+let snap = null;
 let now = Date.now();
-let decisions = [];   // buildDecisions(snap)
+let decisions = [];
 
 const isOpen = (d) => isOpenIn(S)(d);
 const inResponse = (d) => inResponseIn(S)(d);
@@ -342,12 +325,10 @@ const draw = () => {
   decisions = buildDecisions(snap);
   $("#hub").innerHTML = drawSnapshot(snap, { now, state: S });
   drawDock();
-  // A saved tab this snapshot does not draw (a Report tab, once the report is gone) falls back to Hub.
   showTab($(\`[data-panel="\${S.tab}"]\`) ? S.tab : "hub");
 };
 const drawHubPanel = () => { $("#panel-hub").innerHTML = drawHub(ctx()); };
 const drawHeaderParts = () => { const h = drawHeader(ctx()); $("#kicker").innerHTML = h.kicker; $("#title").innerHTML = h.title; $("#dek").innerHTML = h.dek; $("#tiles").innerHTML = h.tiles; };
-/* No snapshot to draw: the header card alone says why. Never sample data. */
 const sayEmpty = (title, dek) => { snap = null; decisions = []; $("#hub").innerHTML = drawEmpty(title, dek); drawDock(); };
 
 const nextOpen = () => {
@@ -363,7 +344,6 @@ const nextOpen = () => {
 const response = () => buildResponse(decisions, S);
 const bytes = (t) => new TextEncoder().encode(t).length;
 
-/* ---------- capabilities ---------- */
 let commentsP = null;
 const comments = () => (commentsP ??= (window.claude?.use ? window.claude.use("comments") : Promise.resolve(null)).catch(() => null));
 
@@ -408,7 +388,6 @@ const openRespond = async () => {
     catch { const r = document.createRange(); r.selectNodeContents(md); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); say("Copy was refused here. The response is selected; press Cmd+C.", "err"); }
   });
   send.focus();
-  /* Send to Claude: one comment, anchored to the #cos card, through comments.sendToClaude */
   const c = await comments();
   if (!sheetBg) return;
   if (!c) { say("Sending from this page is off in this view. Copy the response and paste it to the chief of staff.", "err"); return; }
@@ -443,7 +422,6 @@ const openRespond = async () => {
   });
 };
 
-/* ---------- events ---------- */
 document.addEventListener("click", async (e) => {
   const t = e.target;
   const tab = t.closest(".tabbar [role=tab]"); if (tab) { showTab(tab.dataset.tab); return; }
@@ -456,7 +434,6 @@ document.addEventListener("click", async (e) => {
   const tog = t.closest("[data-toggle]"); if (tog) { S.open[tog.dataset.toggle] = !S.open[tog.dataset.toggle]; drawHubPanel(); document.querySelector(\`[data-toggle="\${CSS.escape(tog.dataset.toggle)}"]\`)?.focus(); return; }
   const gt = t.closest("[data-gtab]"); if (gt) { S.gtab[gt.dataset.for] = gt.dataset.gtab; drawHubPanel(); document.querySelector(\`[data-gtab="\${gt.dataset.gtab}"][data-for="\${CSS.escape(gt.dataset.for)}"]\`)?.focus(); return; }
   if (t.closest("[data-see-reply]")) {
-    /* No open-thread verb in comments: the composer on #cos opens the panel at the thread Claude replies on. */
     const c = await comments();
     if (!c) { toast("Commenting is off in this view"); return; }
     if (sheetBg) closeSheet();
@@ -484,7 +461,6 @@ document.addEventListener("input", (e) => {
   S.answers[key] = { ...(S.answers[key] ?? {}), words: ta.value }; save();
 });
 
-/* ---------- data: the newest db snapshot, else a line saying why there is none ---------- */
 const useLive = (doc) => { snap = doc; now = Date.now(); draw(); };
 setInterval(() => { if (snap && !sheetBg) { now = Date.now(); drawHeaderParts(); } }, 60000);
 if (!window.claude?.use) { sayEmpty("Open this page on claude.ai", "It reads its snapshots from the artifact's database."); }

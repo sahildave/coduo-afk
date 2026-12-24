@@ -1,9 +1,9 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { criticalModel } from "./builder-routing.mjs";
-import { CRITICAL_MODEL_ENV } from "./lib.mjs";
+import { CRITICAL_MODEL_ENV, mainCheckout } from "./lib.mjs";
 
 const readJsonOr = (path, fallback) => {
   try { return JSON.parse(readFileSync(path, "utf8")); } catch { return fallback; }
@@ -19,16 +19,23 @@ export const enabledPluginKeys = (projectRoot, home = homedir()) => {
   return Object.entries(merged).filter(([, on]) => on).map(([key]) => key);
 };
 
-export const syncedPluginKeys = (home = homedir()) => {
-  const root = join(home, ".claude", "plugins", "synced");
+const syncedRoot = (home) => join(home, ".claude", "plugins", "synced");
+
+const syncedPlugins = (home) => {
+  const root = syncedRoot(home);
   let dirs = [];
   try { dirs = readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory()); } catch { return []; }
-  return [...new Set(dirs.flatMap((dir) =>
-    (readJsonOr(join(root, dir.name, "manifest.json"), {}).plugins ?? [])
-      .map((plugin) => plugin?.name)
-      .filter((name) => typeof name === "string" && name)
-      .map((name) => `${name}@synced`)))];
+  return dirs.flatMap((account) =>
+    (readJsonOr(join(root, account.name, "manifest.json"), {}).plugins ?? [])
+      .filter((plugin) => typeof plugin?.name === "string" && plugin.name)
+      .map(({ name, generation }) => ({
+        name,
+        dir: [`${name}~g${generation}`, name].map((folder) => join(root, account.name, folder)).find((dir) => existsSync(dir)),
+      })));
 };
+
+export const syncedPluginKeys = (home = homedir()) =>
+  [...new Set(syncedPlugins(home).map(({ name }) => `${name}@synced`))];
 
 export const skillStores = (projectRoot, home = homedir()) => [
   join(projectRoot, ".claude", "skills"),
@@ -61,34 +68,59 @@ const referencedNames = (text) => new Set(
   [...String(text).matchAll(REFERENCE)].map((match) => match[1] ?? match[2] ?? match[3]),
 );
 
+const listOr = (dir) => { try { return readdirSync(dir); } catch { return []; } };
+
+const manifestSkills = (pluginRoot) =>
+  [readJsonOr(join(pluginRoot, ".claude-plugin", "plugin.json"), {})?.skills ?? []].flat()
+    .filter((path) => typeof path === "string")
+    .map((path) => resolve(pluginRoot, path))
+    .flatMap((dir) => (existsSync(join(dir, "SKILL.md")) ? [dir] : listOr(dir).map((entry) => join(dir, entry))))
+    .map((dir) => ({ name: basename(dir), path: join(dir, "SKILL.md") }));
+
 export const pluginSkillCandidates = (pluginRoot, plugin, skill) => [
   join(pluginRoot, "skills", skill, "SKILL.md"),
   join(pluginRoot, "commands", `${skill}.md`),
   ...(skill === plugin ? [join(pluginRoot, "SKILL.md")] : []),
+  ...manifestSkills(pluginRoot).filter(({ name }) => name === skill).map(({ path }) => path),
 ];
 
-const listOr = (dir) => { try { return readdirSync(dir); } catch { return []; } };
+const syncedPluginDirs = (plugin, home) =>
+  syncedPlugins(home).filter(({ name, dir }) => name === plugin && dir).map(({ dir }) => dir);
 
-const pluginSkillTexts = (pluginKeys, home) => {
+export const syncedPluginRoots = (home = homedir()) => Object.fromEntries(syncedPluginKeys(home).flatMap((key) => {
+  const plugin = key.split("@")[0];
+  const [found] = syncedPluginDirs(plugin, home);
+  return found ? [[plugin, { root: found }]] : [];
+}));
+
+const realPath = (path) => { try { return realpathSync(path); } catch { return resolve(path); } };
+
+export const installedPlugins = (projectRoot, home = homedir()) => {
+  const installs = readJsonOr(join(home, ".claude", "plugins", "installed_plugins.json"), {}).plugins ?? {};
+  const project = realPath(mainCheckout(projectRoot));
+  const loadsHere = (entry) => entry?.scope === "user" || Boolean(entry?.projectPath && realPath(entry.projectPath) === project);
+  return Object.fromEntries(Object.entries(installs).map(([key, entries]) =>
+    [key, entries.map((entry) => ({ installPath: entry?.installPath, loadsHere: loadsHere(entry) }))]));
+};
+
+const pluginSkillTexts = (pluginKeys, projectRoot, home) => {
   const texts = new Map();
-  const pluginsDir = join(home, ".claude", "plugins");
-  const installed = readJsonOr(join(pluginsDir, "installed_plugins.json"), {}).plugins ?? {};
-  const syncedRoot = join(pluginsDir, "synced");
-  const syncedAccounts = listOr(syncedRoot);
+  const installed = installedPlugins(projectRoot, home);
   for (const key of pluginKeys) {
     const plugin = key.split("@")[0];
     const dirs = key.endsWith("@synced")
-      ? syncedAccounts.map((account) => join(syncedRoot, account, plugin))
-      : (installed[key] ?? []).map((entry) => entry?.installPath).filter(Boolean);
+      ? syncedPluginDirs(plugin, home)
+      : (installed[key] ?? []).filter((entry) => entry.loadsHere).map((entry) => entry.installPath).filter(Boolean);
     for (const dir of dirs) {
       const names = new Set([
         ...listOr(join(dir, "skills")),
         ...listOr(join(dir, "commands")).filter((file) => file.endsWith(".md")).map((file) => file.slice(0, -3)),
+        ...manifestSkills(dir).map(({ name }) => name),
         plugin,
       ]);
       for (const skill of names) {
         const name = `${plugin}:${skill}`;
-        const text = pluginSkillCandidates(dir, plugin, skill)
+        const text = [...new Set(pluginSkillCandidates(dir, plugin, skill))]
           .map((path) => { try { return readFileSync(path, "utf8"); } catch { return ""; } })
           .filter(Boolean).join("\n");
         if (text) texts.set(name, `${texts.get(name) ?? ""}\n${text}`);
@@ -217,12 +249,16 @@ export const hostInventory = (projectRoot, home = homedir()) => {
   return {
     plugins,
     looseSkills,
-    references: skillReferences(new Map([...loose, ...pluginSkillTexts(plugins, home)]), looseSkills),
+    references: skillReferences(new Map([...loose, ...pluginSkillTexts(plugins, projectRoot, home)]), looseSkills),
     instructionSkills: looseSkills.filter((name) => named.has(name)),
   };
 };
 
 const REFERENCE_HOPS = 2;
+
+const pluginsProviding = (bareName, inventory) => Object.keys(inventory?.references ?? {})
+  .filter((name) => name.includes(":") && name.split(":")[1] === bareName)
+  .map((name) => name.split(":")[0]);
 
 export const laneContextSettings = (role, config, inventory) => {
   const spec = config?.roles?.[role.name] ?? {};
@@ -230,6 +266,11 @@ export const laneContextSettings = (role, config, inventory) => {
   const keepPlugins = new Set(listed.filter((name) => name.includes(":")).map((name) => name.split(":")[0]));
   const keepLoose = new Set(listed.filter((name) => !name.includes(":")));
   const denied = new Set(role.permissions?.denySkills ?? []);
+  const loose = new Set(inventory?.looseSkills ?? []);
+  for (const name of keepLoose) {
+    if (loose.has(name) || denied.has(name)) continue;
+    for (const plugin of pluginsProviding(name, inventory)) keepPlugins.add(plugin);
+  }
   const pull = (names) => { for (const ref of names ?? []) if (!denied.has(ref)) keepLoose.add(ref); };
   pull(inventory?.instructionSkills);
   for (const [name, refs] of Object.entries(inventory?.references ?? {})) {

@@ -4,14 +4,16 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { isMainModule, lifecycleOf, loadConfig, normalizeId, parseArgv, run, shellQuote } from "./lib.mjs";
 import { evaluateGuard, evaluateMergeGuards, guardsPassed } from "./merge-guards.mjs";
+import { mergeChecksGuard } from "./merge-checks.mjs";
 import { findEpicPr, landReviewGuard, prMarker } from "./pr.mjs";
 import { outstandingGates } from "./scheduler.mjs";
 import { takeOver } from "./gate-lock.mjs";
 import { pidAlive } from "./dashboard-data.mjs";
 import { pruneLanes, removeEpicWorktree } from "./finish.mjs";
 import { mainCheckout } from "./runtime-herdr.mjs";
-import { ownedEpicParent } from "./worktree.mjs";
+import { dropSavedAttempts, ownedEpicParent, renderDroppedAttempts } from "./worktree.mjs";
 import { buildMergeRow, measurePath } from "./measure.mjs";
+import { checkMainAfterMerge, startMainCheck } from "./main-check.mjs";
 
 export const POLL_MS = 5 * 60 * 1000;
 export const PROBE_TIMEOUT_MS = 5 * 60 * 1000;
@@ -167,6 +169,7 @@ export const mergeVerb = async ({
   now = Date.now,
   probeTimeoutMs = PROBE_TIMEOUT_MS,
   acceptanceRoot,
+  startCheck = startMainCheck,
 }) => {
   if (env.RUNNER_TASK_ID) {
     log(`MERGE: refusing inside task ${env.RUNNER_TASK_ID}'s agent environment. An epic's PR is merged from outside the run, not by one of its lanes.`);
@@ -181,7 +184,7 @@ export const mergeVerb = async ({
   const state = readJson(join(root, ".afk", "state.json"));
   const stateEpic = normalizeId(state?.dag?.epic?.id ?? state?.dag?.epic ?? state?.epic?.id ?? null);
   if (!state?.dag || stateEpic !== epic) {
-    log(`MERGE: ${root} holds no run state for epic ${epic}${state?.dag ? ` (its run is epic ${stateEpic})` : ""}. Pass --root=<the epic's run root>: the checkout, or ~/.afk-claude/epics/<slug>-${epic}/<repo> for a --worktree run.`);
+    log(`MERGE: ${root} holds no run state for epic ${epic}${state?.dag ? ` (its run is epic ${stateEpic})` : ""}. Pass --root=<the epic's run root>: the checkout, or ~/code/worktrees/<repo>/epic/${epic}/<repo> for a --worktree run.`);
     return 1;
   }
   const branch = state.branch ?? state.dag.branch ?? null;
@@ -230,7 +233,10 @@ export const mergeVerb = async ({
     }
     guards.push(epicClosedGuard(state));
     guards.push(prHeadGuard({ pr, epic, branch, root, git }));
-    guards.push(landReviewGuard(pr, { missing: "wait" }));
+    const review = landReviewGuard(pr, { missing: "wait" });
+    const ci = guards.find(({ name }) => name === "ci-green");
+    guards.push(review);
+    guards.push(mergeChecksGuard({ repo: slug, number: pr.number, head: pr.headRefOid, gh: exec, review, ci }));
     return { pr, guards };
   };
 
@@ -422,6 +428,9 @@ export const mergeVerb = async ({
       ({ method, methodEvidence, mergeSha, mergedAt } = ghMerge({ pr }));
     }
     log(`MERGE: merged PR #${pr.number} as ${short(mergeSha)} (${method}).`);
+    checkMainAfterMerge({
+      root, repo: slug, branch: pr.baseRefName || "main", mergeSha, config, exec, start: startCheck, say: (line) => log(`MERGE: ${line}`),
+    });
 
     const probe = runProbe();
     const delegatedGates = Object.entries(state.delegations ?? {}).map(([id, entry]) => ({ id, condition: entry.condition }));
@@ -534,6 +543,7 @@ export const mergeVerb = async ({
     const deleted = git(`git push origin --delete ${shellQuote(branch)}`, { cwd: root });
     if (deleted.status === 0) log(`MERGE: deleted origin/${branch}.`);
     else problems.push(`could not delete origin/${branch}: ${String(deleted.stderr ?? "").trim().split("\n")[0]}`);
+    for (const line of renderDroppedAttempts(dropSavedAttempts({ root, epicId: epic, ids: Object.keys(state.tasks ?? {}), exec: git }))) log(`MERGE: ${line}`);
     const { removed, kept, claims } = pruneLanes(root, Object.keys(state.tasks ?? {}), { setup: config?.worktreeSetup ?? null });
     log(`MERGE: pruned ${removed.length} lane(s)${removed.length ? `: ${removed.join(", ")}` : ""}.`);
     if (claims.length) log(`MERGE: removed ${claims.length} orphan repo claim(s): ${claims.join(", ")}.`);

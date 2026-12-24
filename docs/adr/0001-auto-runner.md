@@ -456,6 +456,12 @@ The backstop for `afk auto` invoked directly. `cliEpic`'s hoisted preflight
 is the path an operator normally takes and refuses first; this one says the
 same thing, from the same source, for the one who skipped it.
 
+### `scripts/auto.mjs`: `if (lockedPid !== process.pid && pidAlive(lockedPid)) {`
+
+A lock holding this process's own pid is a dead run's: a rebooted machine hands out the same
+pids again, and this process has not taken the lock yet. The recovery below runs whenever a
+state was loaded from disk, for the same reason.
+
 ### `scripts/auto.mjs`: `const release = () => {`
 
 Defined before the preflight block below, which calls it on failure.
@@ -732,6 +738,13 @@ field and nothing else fills it: without it the 2am notification says
 "epic finished" when what a human needs to hear is "epic finished, and the
 closeout review has two must-fix findings". It is already in memory, so it
 costs a projection and no work.
+
+`tally.gated` carries the `gate: before` ids the run stopped on, the same
+list `onGateReached` was given, and when the run was not halted and the
+outcome is `in_progress` the reason says `waiting on human gate(s) <ids>`.
+Without it `epicOutcome` reports those tasks only as "have not run yet",
+and the supervisor read a gate stop as an epic that ended with no reason
+recorded and woke a human for it (#111).
 
 ### `scripts/auto.mjs`: `if (dag.tasks.length) await observe("onEpicEnded", {`
 

@@ -38,6 +38,7 @@ export const commands = {
   cos: ["cos.mjs"],
   fate: ["fate.mjs"],
   land: ["land.mjs"],
+  cloud: ["cloud.mjs"],
   hub: ["hub.mjs"],
   selftest: ["selftest.mjs", "--test"],
 };
@@ -49,10 +50,10 @@ const SUBCOMMAND_SCRIPTS = {
 export const COMMAND_FLAGS = {
   validate: ["repo", "base", "json", "epic-body", "plan-review", "unattended"],
   preflight: ["runtime", "epic", "repo", "cos", "baseline", "base"],
-  epic: ["repo", "base", "runtime", "worktree", "instructions", "task", "accept", "force", "delegate", "delegate-condition", "delegate-evidence", "delegated", "waive-user-facing", "epic-body", "unattended"],
+  epic: ["repo", "base", "runtime", "worktree", "instructions", "task", "accept", "force", "delegate", "delegate-condition", "delegate-evidence", "delegated", "waive-user-facing", "epic-body", "unattended", "take-over"],
   review: ["repo", "base"],
   wave: ["json", "base", "cap"],
-  start: ["repo", "base", "runtime", "worktree", "instructions", "task", "accept", "force", "delegate", "delegate-condition", "delegate-evidence", "delegated", "waive-user-facing", "epic-body", "unattended"],
+  start: ["repo", "base", "runtime", "worktree", "instructions", "task", "accept", "force", "delegate", "delegate-condition", "delegate-evidence", "delegated", "waive-user-facing", "epic-body", "unattended", "take-over"],
   auto: ["dag", "base", "task", "runtime", "instructions", "accept", "force", "epic-base", "refresh-auth"],
   run: ["task", "dag", "base", "runtime", "dry-run"],
   status: [],
@@ -77,6 +78,7 @@ export const COMMAND_FLAGS = {
   cos: ["mode", "kind", "ttl", "purpose", "notes-file", "auto", "id", "title", "why", "option", "rec", "from", "file", "append", "epic"],
   fate: ["epic", "finding", "accepted", "fixed", "dropped", "reason", "by"],
   land: ["repo", "dry-run"],
+  cloud: ["environment", "repo", "also", "base", "instructions", "note", "at"],
   hub: ["port", "out", "url", "in", "snapshot"],
   selftest: null,
 };
@@ -242,6 +244,14 @@ export const HELP_SECTIONS = {
                                        instead of the issue's, still against its
                                        real sub-issues — the \`validate\` flag,
                                        usable on \`epic\` too.
+                                 --take-over
+                                       Continue an epic whose machine is gone,
+                                       in a clone with no saved run state: keep
+                                       the finished tickets on origin's epic
+                                       branch and build the rest. Only when no
+                                       other machine still runs it. Gate
+                                       delegations and --instructions are not
+                                       on the branch, so pass them again.
                                  --unattended
                                        After the plan review and before the
                                        branch: refuse unless every stop in the
@@ -325,7 +335,7 @@ export const HELP_SECTIONS = {
                                        and spawn nothing`,
   status: `  status                       Show the current run's tasks and runtime state,
                                including a full gate waiting on another epic's
-                               gate lock (one full gate at a time per machine;
+                               gate lock (an epic's full gate runs alone;
                                \`gateLock: false\` in config turns it off)`,
   ps: `  ps [--epic=<n>] [--json]     What runs right now on this machine, and whether
                                it is alive. Read-only, offline, no notification.
@@ -670,12 +680,39 @@ export const HELP_SECTIONS = {
                                --finding= are accepted too.`,
   land: `  land <pr> [--repo=] [--dry-run]
                                Merge a non-epic PR once CI is green, it is not
-                               a base-branch push, and the owner approved it.
+                               a base-branch push, the owner approved it, its
+                               head has a coduo-land-pr review, and the
+                               default branch's \`mergeChecks\` statuses are
+                               green.
                                With \`land: { ownerApproval: delegated }\` in
                                .afk-setup/config.yaml the approval is not
                                needed (an owner request for changes still
                                blocks), and the PR gets a comment recording
                                the delegation.`,
+  cloud: `  cloud <epic> --environment=env_...
+                               Print the cloud task that runs this epic: one
+                               JSON object, the body for the RemoteTrigger
+                               tool's \`create\`. Calls no API and starts
+                               nothing. Run it from the project's checkout. The
+                               task attaches the project's repository and
+                               sahildave/coduo-agents-marketplace, always.
+                                 --environment=<id>   required: the cloud
+                                       environment, env_...
+                                 --repo=<owner/name>  default: the \`origin\`
+                                       remote's repository
+                                 --also=<owner/name>[,<owner/name>]
+                                       attach more repositories
+                                 --base=<branch>      default: main
+                                 --instructions="<text>"
+                                       passed to \`afk epic\` in the cloud
+                                       exactly as given
+                                 --note="<text>"      for the run itself, not the
+                                       builders: gate answers already given,
+                                       work that must be on the base
+                                 --at=<UTC time>      start then, for example
+                                       2026-12-25T02:00:00Z. Without it the task
+                                       is off and waits to be fired by hand.
+                               See docs/cloud.md.`,
   hub: `  hub [install|uninstall|queue <target>|ack <target> <id>...] [--port=]
                                Serve the machine-wide hub on 127.0.0.1:4099,
                                install or remove its launchd agent, or read and

@@ -1,4 +1,4 @@
-import { appendFileSync, copyFileSync, existsSync, lstatSync, readFileSync, readdirSync, realpathSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { basename, dirname, isAbsolute, relative, resolve } from 'node:path';
@@ -296,6 +296,75 @@ export const resetTaskWorktree = ({ worktree, baseSha, root, setup }) => {
   if (root && setup) bootstrapWorktree({ root, worktree, setup });
 };
 
+const savedAttemptsOf = (epicId) => `refs/afk/attempts/epic-${epicId ?? 'none'}`;
+const SAVED_ATTEMPT = /\/task-([^/]+)\/attempt-(\d+)-[^/]+$/;
+const RETRY_STARTS_HERE = 'Afk-Retry: starts-here';
+const SAVED_ATTEMPT_REMOTE_TIMEOUT_MS = 120_000;
+
+const onOrigin = (root, command, exec) => {
+  const result = exec(`GIT_TERMINAL_PROMPT=0 git ${command}`, { cwd: root, timeout: SAVED_ATTEMPT_REMOTE_TIMEOUT_MS });
+  const problem = result.status === 0 ? null : (result.stderr || result.error?.message || `git exited ${result.status}`).trim();
+  return { stdout: result.stdout ?? '', problem };
+};
+
+export const pushSavedAttempt = ({ root, saved, exec = run }) =>
+  onOrigin(root, `push --no-verify origin ${shellQuote(`${saved.ref}:${saved.ref}`)}`, exec).problem;
+
+export const fetchSavedAttempts = ({ root, epicId, exec = run }) =>
+  onOrigin(root, `fetch origin ${shellQuote(`${savedAttemptsOf(epicId)}/*:${savedAttemptsOf(epicId)}/*`)}`, exec).problem;
+
+export const listRetryStarts = ({ root, epicId, exec = run }) =>
+  exec(`git for-each-ref --sort=version:refname --sort=committerdate --format='%(refname)%09%(objectname)%09%(parent)%09%(contents:body)' ${savedAttemptsOf(epicId)}`, { cwd: root })
+    .stdout.split('\n').map((line) => line.split('\t'))
+    .filter(([, , , body]) => body === RETRY_STARTS_HERE)
+    .map(([ref, sha, baseSha]) => ({ id: ref.match(SAVED_ATTEMPT)[1], ref, sha, baseSha, attempt: Number(ref.match(SAVED_ATTEMPT)[2]) }));
+
+export const dropSavedAttempts = ({ root, epicId, ids, exec = run }) => {
+  const wanted = new Set(ids.map(String));
+  const ofThese = (refs) => refs.filter((ref) => wanted.has(ref.match(SAVED_ATTEMPT)?.[1]));
+  const local = ofThese(exec(`git for-each-ref --format='%(refname)' ${savedAttemptsOf(epicId)}`, { cwd: root }).stdout.split('\n'));
+  for (const ref of local) exec(`git update-ref -d ${shellQuote(ref)}`, { cwd: root });
+  if (exec('git remote get-url origin', { cwd: root }).status !== 0) return { local: local.length, remote: 0, problem: null };
+  const listed = onOrigin(root, `ls-remote origin ${shellQuote(`${savedAttemptsOf(epicId)}/*`)}`, exec);
+  const remote = ofThese(listed.stdout.split('\n').map((line) => line.split('\t')[1] ?? ''));
+  const problem = listed.problem
+    ?? (remote.length ? onOrigin(root, `push --no-verify origin --delete ${remote.map(shellQuote).join(' ')}`, exec).problem : null);
+  return { local: local.length, remote: problem ? 0 : remote.length, problem };
+};
+
+export const renderDroppedAttempts = ({ local, remote, problem }) => [
+  ...(local || remote ? [`deleted the saved attempts of finished tickets: ${local} here, ${remote} on origin.`] : []),
+  ...(problem ? [`could not delete the saved attempts on origin: ${problem.split('\n')[0]}`] : []),
+];
+
+export const saveUnverifiedAttempt = ({ worktree, baseSha, epicId, id, attempt, dispatch, startsRetry = false }) => {
+  const scratch = mkdtempSync(resolve(tmpdir(), 'afk-save-attempt-'));
+  const env = { ...process.env, GIT_INDEX_FILE: resolve(scratch, 'index') };
+  const gitOk = (command) => {
+    const result = run(`git ${command}`, { cwd: worktree, env });
+    if (result.status !== 0) throw new Error(`Cannot save attempt ${attempt} of ${id}: git ${command}: ${result.stderr || result.stdout}`);
+    return result.stdout.trim();
+  };
+  try {
+    gitOk('read-tree HEAD');
+    gitOk('add -A');
+    const tree = gitOk('write-tree');
+    if (tree === gitOk(`rev-parse ${shellQuote(`${baseSha}^{tree}`)}`)) return null;
+    const message = `unverified work of task ${id}, attempt ${attempt}: do not merge without its checks`;
+    const sha = gitOk(`commit-tree ${tree} -p ${shellQuote(baseSha)} -m ${shellQuote(message)}${startsRetry ? ` -m ${shellQuote(RETRY_STARTS_HERE)}` : ''}`);
+    const ref = `${savedAttemptsOf(epicId)}/task-${id}/attempt-${attempt}-dispatch-${dispatch}-${sha.slice(0, 8)}`;
+    gitOk(`update-ref ${shellQuote(ref)} ${sha}`);
+    return { ref, sha, baseSha, attempt };
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+};
+
+export const unstageSavedAttempt = ({ worktree, baseSha }) => {
+  const reset = run(`git reset --mixed ${shellQuote(baseSha)}`, { cwd: worktree });
+  if (reset.status !== 0) throw new Error(`Cannot unstage the saved attempt in ${worktree}: ${reset.stderr}`);
+};
+
 export const changedPaths = (worktree) => parseStatusPaths(run('git status --porcelain -uall', { cwd: worktree }).stdout);
 
 export const removeTaskWorktree = ({ root, id, branch, setup = null }) => {
@@ -379,9 +448,8 @@ export const pruneOrphanClaims = () => {
   return removed;
 };
 
-export const createRoleCwd = ({ root, key, ref = null, setup = null, onError = null }) => {
+export const createRoleCwd = ({ root, key, cwd = roleCwd(root, key), ref = null, setup = null, onError = null }) => {
   if (!process.env.AFK_WORKTREE_ROOT) claimRepo(root);
-  const cwd = roleCwd(root, key);
   const fail = (message) => {
     try { onError?.(message); } catch {}
     return null;
@@ -391,7 +459,7 @@ export const createRoleCwd = ({ root, key, ref = null, setup = null, onError = n
       ensureDir(cwd);
       return cwd;
     }
-    if (existsSync(cwd)) removeRoleCwd({ root, key });
+    if (existsSync(cwd)) removeRoleCwd({ root, cwd });
     ensureDir(dirname(cwd));
     const result = git(root, `worktree add --detach ${shellQuote(cwd)} ${shellQuote(ref)}`);
     if (result.status !== 0) return fail(`git worktree add ${ref} failed: ${String(result.stderr || result.stdout || '').trim()}`);
@@ -402,8 +470,7 @@ export const createRoleCwd = ({ root, key, ref = null, setup = null, onError = n
   }
 };
 
-export const removeRoleCwd = ({ root, key }) => {
-  const cwd = roleCwd(root, key);
+export const removeRoleCwd = ({ root, key, cwd = roleCwd(root, key) }) => {
   try {
     git(root, `worktree remove --force ${shellQuote(cwd)}`);
     if (existsSync(cwd)) rmSync(cwd, { recursive: true, force: true });
@@ -412,6 +479,17 @@ export const removeRoleCwd = ({ root, key }) => {
   } catch {
     return false;
   }
+};
+
+const baselineCwds = (root) => `${worktreeRoot(root)}-preflight-baseline`;
+
+export const baselineCwd = (root) => resolve(baselineCwds(root), String(process.pid));
+
+export const pruneBaselineCwds = (root) => {
+  const parent = baselineCwds(root);
+  if (!existsSync(parent)) return;
+  for (const pid of readdirSync(parent)) if (!pidAlive(pid)) removeRoleCwd({ root, cwd: resolve(parent, pid) });
+  rmdirIfEmpty(parent);
 };
 
 export const pruneRoleCwds = (root) => {

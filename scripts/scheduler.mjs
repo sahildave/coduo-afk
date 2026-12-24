@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { lifecycleOf, ownScope, ownsOverlap, shellQuote } from './lib.mjs';
-import { USES_INFISICAL_RUN } from './infisical.mjs';
+import { needsInfisicalLogin } from './infisical.mjs';
 import { releaseLane } from './lane-admission.mjs';
 
 export const AWAITING_ACCEPTANCE = 'awaiting_acceptance';
@@ -64,7 +64,7 @@ export const preflightBlockers = ({
     const result = ghAuthProbe();
     if (result.status !== 0) blockers.push(`${GH_AUTH_LINE}${tailOf(result)}`);
   }
-  if (infisicalProbe && usesInfisical(config, checkTasks)) {
+  if (infisicalProbe && usesInfisical(config, checkTasks, env)) {
     const result = infisicalProbe();
     if (result.status !== 0) blockers.push(`${INFISICAL_LOGIN_LINE}${tailOf(result)}`);
   }
@@ -86,7 +86,7 @@ export const supabaseJourneyBlockers = ({ config, root }) => {
     .map((command) => `the repo has supabase/config.toml but this journeys gate never starts local Supabase, so every journey fails at integration: \`${command}\`. Start it in the same command (\`bunx supabase start || exit 1\` before the journeys run, \`bunx supabase stop --no-backup\` after), as coduo-expo-factory's config does, then rerun.`);
 };
 
-export const GH_AUTH_LINE = 'gh is not logged in: run `gh auth login`, then rerun.';
+export const GH_AUTH_LINE = 'gh cannot read this repo on GitHub: run `gh auth login`, then rerun.';
 export const INFISICAL_LOGIN_LINE = 'Infisical login expired or missing: a gate runs `infisical run`. Run `infisical login`, then rerun.';
 export const DEVICE_IN_USE_LINE = 'macOS automation not checked: the device is DEVICE_IN_USE, claimed by another agent-device session. If no lane or epic is using it, a stale daemon holds it: find it with `pgrep -fl agent-device` and stop it, then rerun `afk preflight`.';
 export const MAC_AUTOMATION_LINE = 'macOS automation not granted: approve the Accessibility/Screen Recording prompt, then rerun';
@@ -99,7 +99,7 @@ export const gateCommands = (config, tasks = []) => {
   return lists.flat().filter((command) => typeof command === 'string');
 };
 
-export const usesInfisical = (config, tasks = []) => gateCommands(config, tasks).some((command) => USES_INFISICAL_RUN.test(command));
+export const usesInfisical = (config, tasks = [], env = {}) => gateCommands(config, tasks).some((command) => needsInfisicalLogin(command, env));
 
 const UI_TICKET_RE = /agent-device|XCUITest|xcodebuild\s+test/;
 export const uiTasks = (tasks = []) => (tasks ?? []).filter((task) => UI_TICKET_RE.test(String(task?.body ?? '')));
@@ -204,6 +204,7 @@ export const clearTaskRuntime = (state, id) => {
   releaseLane(state.activeWorkers?.[id]?.laneFile);
   delete state.activeWorkers?.[id];
   delete state.tasks[id].laneDefect;
+  delete state.tasks[id].retryFrom;
   delete state.epicClose?.acceptances?.[id];
 };
 

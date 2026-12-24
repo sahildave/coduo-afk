@@ -7,6 +7,20 @@ The runner's own entry points live outside this directory: `README.md` at the
 repo root for install and usage, `AGENTS.md` for the runner's contract and its
 numbered failure modes, `PLANNER.md` for the mechanics a change must not break.
 
+## Where a rule about AFK runs lives
+
+Each fact has one home. A project's `AGENTS.md` and `.afk-setup/config.yaml` never repeat one.
+
+| Fact | Home |
+|---|---|
+| A rule every lane follows | `prompts/<role>.md` |
+| How to start, watch and close out a run | the `coduo-afk` skill |
+| How the runner works, and its config keys | this folder and the root `README.md` |
+| A fact about one project's stack | that project's `roles.<role>.notes`, or its `AGENTS.md` |
+
+Lanes read the project's `AGENTS.md` and the role prompt. They do not read the operator's
+`~/.claude/CLAUDE.md`, so a rule for lanes has no effect there.
+
 ## Start here
 
 **[`glossary.md`](glossary.md)** — the runner's vocabulary in one place: epic,
@@ -58,6 +72,11 @@ lands. Open it when a run has finished and you are about to read its PR, or when
 you want to know why the closeout left something for you. It is authoritative
 for the close sequence; `runbook.md` covers a run that broke, not one that ended.
 
+**[`cloud.md`](cloud.md)** — running an epic inside a Claude Code cloud session:
+the environment's setup script and timeout, how to start the run so the machine
+stays awake, and what to do when the machine is reclaimed. Open it before the
+first cloud run.
+
 ## When something breaks
 
 **[`runbook.md`](runbook.md)** — recovery organised by what you see at 2am
@@ -80,29 +99,19 @@ each cause recurred rather than by severity — read that one when deciding what
 to fix next, since a cause that bit five times has already outvoted a worse one
 that bit once.
 
-**[`dx-proposals.md`](dx-proposals.md)** — the half of those reflections that is
-not a bug: changes to what the runner says and what you type at it, each with
-the decision it needs stated rather than assumed. Nothing in it is scheduled.
-Open it when you have appetite for a workflow change, not when something is
-broken.
-
 ## How the runner got its shape
-
-**[`herdr-plan.md`](herdr-plan.md)** — the runtime and observability layer:
-herdr workspaces and panes instead of a raw `claude` spawn, what AFK keeps
-(scheduling, verification, serialized integration, recovery), and what herdr's
-agent states are and are not allowed to decide. Open it before touching anything
-that launches or watches an agent. It is built, and it stays authoritative for
-how a single lane executes even where `epic-schema.md` touches the same ground.
 
 **[`epic-schema.md`](epic-schema.md)** — the specification for the epic spec
 layer: the three-way split between the GitHub epic (what to build),
 `.afk-setup/config.yaml` (how it is verified) and `.afk/state.json` (what is happening
 now), plus field rules for the `afk:` block and the role set. Open it when you
-need to know what the runner is *supposed* to do with a spec. Status matters
-here: the config/DAG split and the parser landed, but the roles, the authoring
-skills and `gate: after`'s lifecycle are still design, so read it as a contract,
-not as a description of the code.
+need to know what the runner is *supposed* to do with a spec. The runtime
+that launches and watches a lane is in
+[`adr/0020-herdr-runtime.md`](adr/0020-herdr-runtime.md).
+
+**[`headless-core.md`](headless-core.md)**, **[`validate-lints.md`](validate-lints.md)**
+and **[`wave-mode.md`](wave-mode.md)** — the feature-map contract, the ticket lints
+`afk validate` runs, and runs from a folder of markdown task files instead of an epic.
 
 **[`permissions.md`](permissions.md)** — what actually caps each of the five
 roles, and why the three mechanisms that look like one are not: tool deny

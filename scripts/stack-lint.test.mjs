@@ -141,6 +141,77 @@ test("an unqualified name resolves from the local store, and an unknown one does
   clean(home, dir);
 });
 
+test("an unqualified name only an enabled plugin provides resolves", async () => {
+  const home = host({
+    userPlugins: { "skills@market": true, "off@market": false },
+    plugins: { "skills@market": { scope: "user", skills: ["tdd"] }, "off@market": { scope: "user", skills: ["vitest"] } },
+  });
+  const dir = repo({ roles: "roles:\n  implementer:\n    always: [tdd, vitest]\n" });
+  await withHome(home, (stack) => assert.deepEqual(stack.lint(dir).dead.map((d) => d.name), ["vitest"]));
+  clean(home, dir);
+});
+
+test("a skill the plugin's manifest lists outside `skills/<name>` resolves, by either name", async () => {
+  const home = host({ userPlugins: { "deep@market": true, "folder@market": true }, plugins: { "deep@market": { scope: "user" }, "folder@market": { scope: "user" } } });
+  const declare = (plugin, skills, at) => {
+    const root = join(home, ".claude", "plugins", "cache", "market", plugin, "0.1.0");
+    mkdirSync(join(root, ".claude-plugin"), { recursive: true });
+    writeFileSync(join(root, ".claude-plugin", "plugin.json"), JSON.stringify({ skills }));
+    mkdirSync(join(root, at), { recursive: true });
+    writeFileSync(join(root, at, "SKILL.md"), "---\nname: x\n---\n");
+  };
+  declare("deep", ["./skills/engineering/tdd"], "skills/engineering/tdd");
+  declare("folder", "./extras/", "extras/unslop");
+  const dir = repo({ roles: "roles:\n  implementer:\n    always: [tdd, \"deep:tdd\", unslop, \"folder:unslop\"]\n" });
+  await withHome(home, (stack) => assert.deepEqual(stack.lint(dir).dead, []));
+  clean(home, dir);
+});
+
+test("a skill of a plugin synced from claude.ai resolves, by either name", async () => {
+  const home = host();
+  const account = join(home, ".claude", "plugins", "synced", "account");
+  mkdirSync(join(account, "figma", "skills", "figma-use"), { recursive: true });
+  writeFileSync(join(account, "figma", "skills", "figma-use", "SKILL.md"), "---\nname: x\n---\n");
+  writeFileSync(join(account, "manifest.json"), JSON.stringify({ plugins: [{ name: "figma" }] }));
+  const dir = repo({ roles: "roles:\n  implementer:\n    always: [\"figma:figma-use\", figma-use]\n" });
+  await withHome(home, (stack) => assert.deepEqual(stack.lint(dir).dead, []));
+  clean(home, dir);
+});
+
+test("preflight warns in one line about always and required skills nothing provides, and never blocks", async () => {
+  const home = host({
+    userPlugins: { "skills@market": true },
+    plugins: { "skills@market": { scope: "user", skills: ["tdd", "code-review"] } },
+    store: ["herdr"],
+  });
+  const dir = repo();
+  const config = { roles: {
+    implementer: { always: ["tdd", "karpathy-guidelines"], offer: ["absent-offer"] },
+    fixer: { always: ["karpathy-guidelines"] },
+  } };
+  const { runPreflight } = await import("./preflight.mjs");
+  const before = process.env.AFK_CONTEXT_HOME;
+  const skillWarnings = (contextHome) => {
+    process.env.AFK_CONTEXT_HOME = contextHome;
+    const report = runPreflight({ root: dir, config, checkAuth: () => true, probes: { ghAuthProbe: null } });
+    assert.equal(report.ok, true, report.blockers.join("\n"));
+    return report.warnings.filter((line) => line.includes("skill"));
+  };
+  const empty = host();
+  try {
+    assert.deepEqual(skillWarnings(home), [
+      "no loose skill store or enabled plugin here gives an agent these skills: karpathy-guidelines (implementer, fixer).",
+    ]);
+    const [line, ...rest] = skillWarnings(empty);
+    assert.deepEqual(rest, []);
+    for (const named of ["tdd (implementer)", "code-review (verifier)", "herdr (supervisor)"]) assert.ok(line.includes(named), line);
+  } finally {
+    if (before === undefined) delete process.env.AFK_CONTEXT_HOME;
+    else process.env.AFK_CONTEXT_HOME = before;
+    clean(home, empty, dir);
+  }
+});
+
 test("one dead name in two roles is reported once, naming both sites", async () => {
   const home = host({ store: [] });
   const dir = repo({
