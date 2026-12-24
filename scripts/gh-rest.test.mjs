@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { currentRepo } from "./lib.mjs";
 import { fetchEpic } from "./epic.mjs";
 import { findEpicPr } from "./pr.mjs";
-import { readPrComments } from "./gh-rest.mjs";
+import { readChecksAt, readPrComments, readPullRequest, recentMergeCommits } from "./gh-rest.mjs";
 import { hostProbes } from "./auto.mjs";
 import { restIssue, restPull } from "./test-helpers.mjs";
 
@@ -127,4 +127,68 @@ test("a gh that cannot read the repo names no repo and fails the preflight with 
   const probe = hostProbes({ root }).ghAuthProbe();
   assert.notEqual(probe.status, 0);
   assert.match(probe.stderr, /HTTP 404/);
+});
+
+const SHA = "a".repeat(40);
+const runPage = (rows, total = rows.length) => (query) => ok({ total_count: total, check_runs: Number(query.get("page")) === 1 ? rows : [] });
+const statusPage = (rows) => (query) => ok({ total_count: rows.length, statuses: Number(query.get("page")) === 1 ? rows : [] });
+
+test("readChecksAt lists check runs and commit statuses over REST, keeping the newest run of a name in a suite", () => {
+  const { exec, calls } = restServer({
+    [`repos/o/r/commits/${SHA}/check-runs`]: runPage([
+      { name: "test", status: "completed", conclusion: "failure", started_at: "2026-12-24T01:00:00Z", check_suite: { id: 1 } },
+      { name: "test", status: "completed", conclusion: "success", started_at: "2026-12-24T02:00:00Z", check_suite: { id: 1 } },
+      { name: "test", status: "in_progress", conclusion: null, started_at: "2026-12-24T01:30:00Z", check_suite: { id: 2 } },
+    ]),
+    [`repos/o/r/commits/${SHA}/status`]: statusPage([{ context: "smoke/free", state: "pending" }]),
+  });
+  assert.deepEqual(readChecksAt({ repo: "o/r", sha: SHA, exec }), [
+    { name: "test", state: "SUCCESS" }, { name: "test", state: "IN_PROGRESS" }, { name: "smoke/free", state: "PENDING" },
+  ]);
+  assert.ok(calls.every((call) => !/graphql/.test(call)), calls.join("\n"));
+});
+
+test("readChecksAt refuses an answer it cannot read in full rather than return part of it", () => {
+  const statuses = { [`repos/o/r/commits/${SHA}/status`]: statusPage([]) };
+  for (const [runs, reason] of [
+    [runPage([], 3), /listed 0 of 3/],
+    [() => refused, /HTTP 403/],
+    [() => ok([]), /did not answer with check_runs/],
+  ]) {
+    const { exec } = restServer({ [`repos/o/r/commits/${SHA}/check-runs`]: runs, ...statuses });
+    assert.throws(() => readChecksAt({ repo: "o/r", sha: SHA, exec }), reason);
+  }
+});
+
+test("readPullRequest gives land the fields it read from gh pr view, from REST", () => {
+  const { exec } = restServer({
+    "repos/o/r/pulls/9": {
+      number: 9, state: "closed", merged_at: "2026-12-24T00:00:00Z", draft: false, title: "T", body: null, user: { login: "dev" },
+      base: { ref: "main", repo: { full_name: "o/r" } }, head: { ref: "fix", sha: SHA, repo: null },
+    },
+    "repos/o/r/pulls/9/reviews": () => ok([{ user: { login: "o" }, author_association: "OWNER", state: "APPROVED", body: "", submitted_at: "2026-12-24T01:00:00Z" }]),
+    "repos/o/r/issues/9/comments": () => ok([{ user: { login: "o" }, author_association: "OWNER", body: "LGTM", created_at: "2026-12-24T02:00:00Z" }]),
+  });
+  assert.deepEqual(readPullRequest({ repo: "o/r", number: 9, exec }), {
+    number: 9, state: "MERGED", isDraft: false, title: "T", body: "", baseRefName: "main", headRefName: "fix", headRefOid: SHA,
+    isCrossRepository: true, author: { login: "dev" },
+    reviews: [{ author: { login: "o" }, authorAssociation: "OWNER", state: "APPROVED", body: "", submittedAt: "2026-12-24T01:00:00Z" }],
+    comments: [{ author: { login: "o" }, authorAssociation: "OWNER", body: "LGTM", createdAt: "2026-12-24T02:00:00Z" }],
+  });
+});
+
+test("recentMergeCommits reads the last merged PRs' merge commits over REST and skips PRs closed unmerged", () => {
+  const { exec } = restServer({
+    "repos/o/r/pulls": () => ok([
+      { number: 5, merged_at: null, merge_commit_sha: "x5" },
+      { number: 4, merged_at: "2026-12-24T00:00:00Z", merge_commit_sha: "m4" },
+      { number: 3, merged_at: "2026-12-23T00:00:00Z", merge_commit_sha: "m3" },
+    ]),
+    "repos/o/r/commits/m4": { commit: { message: "Fix (#4)\n\nbody" }, parents: [{}] },
+    "repos/o/r/commits/m3": { commit: { message: "Merge pull request #3" }, parents: [{}, {}] },
+  });
+  assert.deepEqual(recentMergeCommits({ repo: "o/r", count: 5, exec }), [
+    { number: 4, mergeCommit: { messageHeadline: "Fix (#4)", parents: { totalCount: 1 } } },
+    { number: 3, mergeCommit: { messageHeadline: "Merge pull request #3", parents: { totalCount: 2 } } },
+  ]);
 });

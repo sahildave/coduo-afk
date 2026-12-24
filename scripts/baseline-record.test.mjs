@@ -455,15 +455,20 @@ test("afk land starts the check after it merges, and keeps its exit code when th
   const gh = (command) => {
     calls.push(command);
     const say = (body) => ({ status: 0, stdout: JSON.stringify(body), stderr: "" });
-    if (command.startsWith("gh pr view")) return say(pr);
-    if (command.startsWith("gh pr checks")) return say([{ name: "test", state: "SUCCESS" }]);
-    if (command.startsWith("gh pr merge")) return say("merged");
+    const api = /^gh api (?:-X PUT )?'repos\/acme\/app\/([^']+)'/.exec(command)?.[1] ?? "";
+    if (api === "pulls/42") return say({ number: 42, state: "open", draft: false, title: pr.title, body: pr.body, user: { login: "acme" },
+      base: { ref: "main", repo: { full_name: REPO } }, head: { ref: "fix/x", sha: head, repo: { full_name: REPO } } });
+    if (api.startsWith("pulls/42/reviews?")) return say([]);
+    if (api.startsWith("issues/42/comments?")) return say(pr.comments.map((c) => ({ user: { login: c.author.login }, author_association: c.authorAssociation, body: c.body, created_at: c.createdAt })));
+    if (api.startsWith(`commits/${head}/check-runs?`)) return say({ total_count: 1, check_runs: [{ name: "test", status: "completed", conclusion: "success" }] });
+    if (api.startsWith(`commits/${head}/status?`)) return say({ total_count: 0, statuses: [] });
+    if (api === "pulls/42/merge") return say({ merged: true });
     if (command === "gh api 'repos/{owner}/{repo}'") return say({ full_name: REPO, owner: { login: "acme" }, default_branch: "main" });
     return { status: 1, stdout: "", stderr: "HTTP 404" };
   };
   const started = [];
   const landWith = (startCheck) => land(["42", `--repo=${REPO}`], { root: fx.repo, gh, startCheck });
-  assert.equal(landWith((args) => { assert.ok(calls.some((call) => call.startsWith("gh pr merge")), "merged first"); started.push(args); return { pid: 1, logPath: "x" }; }), 0);
+  assert.equal(landWith((args) => { assert.ok(calls.some((call) => call.includes("pulls/42/merge")), "merged first"); started.push(args); return { pid: 1, logPath: "x" }; }), 0);
   assert.deepEqual(started, [{ root: fx.repo, branch: "main" }]);
   assert.equal(landWith(() => { throw new Error("no process table"); }), 0);
 });
