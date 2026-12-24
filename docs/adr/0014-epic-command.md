@@ -481,7 +481,7 @@ A self-closing HTML tag's name: `<br/>` written without its `<`, in backticks.
 Lowercase only, so `projectId/board` is not a path and `src-tauri`,
 `tests/unit` and `src/features/settings` are.
 
-### `scripts/epic.mjs`: `export const checkPaths = (command) => {`
+### `scripts/epic.mjs`: `export const checkPaths = (command, { declared = false } = {}) => {`
 
 The paths a check command names, as far as they can be known from its text.
 
@@ -505,9 +505,22 @@ Branch-shaped refs, all-number or all-capitalised segments and a bare `.ts`
 never count. What still slips through is a mixed-case directory named
 without a slash; that fails toward silence, which the callers read as "no
 evidence" (#145).
+
+`declared` is for a ticket's "Allowed paths" section (`ticketPaths`), which is
+a list of paths and not prose. There a `.swift` file counts, and so does a
+folder with capitals written as a glob (`apps/Reader/**`) or alone in
+backticks. Without it a Swift builder got its own app's AGENTS.md as a
+pointer. Other callers do not pass it: landing's one-way-door check and the
+epic clash check read prose, and their answers stay as they were.
 @returns {string[]} sorted, deduplicated
 
-### `scripts/epic.mjs`: `if (!path || BRANCH_SHAPED.test('${path}/') || WORD_SEGMENTS.test(path)) continue;`
+### `scripts/epic.mjs`: `const expandBraces = (text) =>`
+
+A backticked `apps/{calendar,email}/web/**` in "Allowed paths" becomes one path
+per alternative. Read as it stood it gave `web`, which names no app, so the
+builders of coduo-swiftui-apps #213 and #215 lost their apps' rules.
+
+### `scripts/epic.mjs`: `if (!path || BRANCH_SHAPED.test('${path}/')) continue;`
 
 `${path}/`, so a bare `origin/` or `feat/` is a branch prefix too, not a
 directory. After `@` it is a scoped package (`@tauri-apps/*`, `pnpm

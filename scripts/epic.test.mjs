@@ -18,6 +18,7 @@ import {
   criteriaSection,
   protectedPathsNamed,
   checkPaths,
+  ticketPaths,
   epicModifiedPaths,
   unrelatedChecks,
   validateEpic,
@@ -129,6 +130,31 @@ test("epicToDag carries a ticket's Allowed paths as ticketPaths, and ** when the
   assert.deepEqual(byId["205"].ticketPaths, ["src/checkout", "src/checkout/**", "src/stripe.ts", "src/stripe.ts/**"]);
   assert.deepEqual(byId["204"].ticketPaths, ["**"]);
   assert.deepEqual(byId["205"].allowedPaths, ["**"]);
+});
+
+const declaredPaths = (section) => ticketPaths(`# Ticket\n\n## Allowed paths\n${section}\n\n## Acceptance\n- done\n`)
+  .filter((path) => !path.endsWith("/**"));
+
+test("a ticket's Swift files and capitalised folders count as its paths", () => {
+  assert.deepEqual(declaredPaths("- `apps/Reader/Sources/PageView.swift`"), ["apps/Reader/Sources/PageView.swift"]);
+  assert.deepEqual(declaredPaths("- apps/Reader/Sources/PageView.swift"), ["apps/Reader/Sources/PageView.swift"]);
+  assert.deepEqual(declaredPaths("- `apps/CalmReader/**`"), ["apps/CalmReader"]);
+  assert.deepEqual(declaredPaths("- `Packages/Reader/**`, `Sources/App/*.swift`"), ["Packages/Reader", "Sources/App"]);
+  assert.deepEqual(declaredPaths("- `apps/CalmReader`\n- `apps/calm/App/`"), ["apps/CalmReader", "apps/calm/App"]);
+});
+
+test("a ticket's {a,b} glob counts as one path per alternative", () => {
+  assert.deepEqual(declaredPaths("`Packages/{HotReload,StatesCanvas}/**`"), ["Packages/HotReload", "Packages/StatesCanvas"]);
+  assert.deepEqual(
+    declaredPaths("`apps/{calendar,email}/{App,Tests}/**`"),
+    ["apps/calendar/App", "apps/calendar/Tests", "apps/email/App", "apps/email/Tests"],
+  );
+});
+
+test("capitals in prose are still not paths, in a ticket's section or a check command", () => {
+  assert.deepEqual(declaredPaths("- `src/lib/**`, for the **Close/Reopen** buttons and Preview/Production"), ["src/lib"]);
+  assert.deepEqual(declaredPaths("- `src/lib/**`, only `.swift` files"), ["src/lib"]);
+  assert.deepEqual(checkPaths("`apps/Reader/PageView.swift` and `apps/CalmReader/**`"), []);
 });
 
 test("epicToDag carries gate: after through as gateAfter, and never as humanGated", () => {

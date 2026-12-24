@@ -1589,7 +1589,7 @@ A `gh` that answers nothing: the CLI is given --repo, and this test drives runVe
 
 The read-only profile actually reached the process that ran.
 
-### `scripts/verifier.test.mjs`: `const settings = JSON.parse(/--settings (\{.*\}) --append-system-prompt A standing instruction/.exec(argv)?.[1] ?? "{}");`
+### `scripts/verifier.test.mjs`: `const settings = JSON.parse(/--settings (\{.*\}) --append-system-prompt-file \S+\.system-prompt\.md/.exec(argv)?.[1] ?? "{}");`
 
 The standing instruction (prompts/_unattended.md) follows the profile.
 

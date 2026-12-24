@@ -43,8 +43,18 @@ const byIssueNumber = (a, b) => {
   return a < b ? -1 : a > b ? 1 : 0;
 };
 
+const braceAlternatives = (glob) => {
+  const [, before, options, after] = /^(.*?)\{([^{}]*)\}(.*)$/.exec(glob) ?? [];
+  return options === undefined
+    ? [glob]
+    : options.split(",").flatMap((option) => braceAlternatives(`${before}${option.trim()}${after}`));
+};
+
+const expandBraces = (text) => text.replace(/`([^`\n]*\{[^`\n]*)`/g, (_, glob) =>
+  braceAlternatives(glob).map((path) => `\`${path}\``).join(" "));
+
 export const ticketPaths = (body) => {
-  const declared = checkPaths(sectionNamed(body, "allowed paths") ?? "");
+  const declared = checkPaths(expandBraces(sectionNamed(body, "allowed paths") ?? ""), { declared: true });
   return declared.length ? declared.flatMap((path) => [path, `${path}/**`]) : ["**"];
 };
 
@@ -256,9 +266,11 @@ const isAlternatives = (path) => path.split("/").every((segment) => ALTERNATIVE_
 
 const SELF_CLOSING_TAGS = new Set(["br", "hr", "img", "input", "meta", "link", "wbr", "col", "area", "base", "embed", "source", "track", "param"]);
 
+const SWIFT_FILE = /[^/]\.swift$/i;
+
 const LOWERCASE_PATH = /^[a-z0-9._-]+(?:\/[a-z0-9._-]+)*$/;
 
-export const checkPaths = (command) => {
+export const checkPaths = (command, { declared = false } = {}) => {
   const text = String(command ?? "");
   const found = new Set();
   for (const match of text.matchAll(/[\w.][\w./-]*/g)) {
@@ -266,8 +278,15 @@ export const checkPaths = (command) => {
     const before = text[match.index - 1] ?? "";
     const after = text[match.index + token.length] ?? "";
     const path = normalizePath(token);
-    if (!path || BRANCH_SHAPED.test(`${path}/`) || WORD_SEGMENTS.test(path)) continue;
+    if (!path || BRANCH_SHAPED.test(`${path}/`)) continue;
     if (before === "@" || before === "\\") continue;
+    const folder = path.includes("/") && before !== "/"
+      && ((token.endsWith("/") && after === "*") || (before === "`" && after === "`"));
+    if (declared && (SWIFT_FILE.test(path) || folder)) {
+      found.add(path);
+      continue;
+    }
+    if (WORD_SEGMENTS.test(path)) continue;
     const base = path.split("/").at(-1);
     if (SOURCE_EXTENSION.test(base)) {
       if (!base.startsWith(".") || base.slice(1).includes(".")) found.add(path);

@@ -150,6 +150,23 @@ not through a flag every caller would have to thread. A record with no
 `backend` is Claude's — the auth probe and a handful of tests assemble one by
 hand — and a record naming a backend nobody implements refuses here.
 
+### `scripts/lib.mjs`: `if (agent.appendSystemPrompt) atomicWrite(appendPath, agent.appendSystemPrompt);`
+
+The whole direct command is one `sh -c` argument, and Linux refuses any single
+argument of 131,072 bytes or more (`E2BIG`), whatever the total allowance.
+A ticket whose paths cover many apps inlines every app's AGENTS.md: about
+194,500 bytes for three builders of coduo-swiftui-apps epic 211. macOS has no
+such limit, so only cloud runs failed. The text goes to
+`<stream file>.system-prompt.md` (`.jsonl` dropped) beside the stream file,
+which no two launches share: each retry, checklist continuation and verifier
+nudge has its own.
+
+`--settings` stays inline. It holds deny rules, plugin and skill switches and
+hook paths, never instruction text: about 7,600 bytes for the largest role on
+a host with 246 loose skills switched off, so reaching the limit would take
+several thousand skills. Codex gets its prompt on stdin and its command is
+under 400 bytes.
+
 ### `scripts/lib.mjs`: `const codexAgentCommand = (agent, paths) => {`
 
 Codex's non-interactive JSONL interface. `codex exec` reads the prompt from
@@ -849,7 +866,7 @@ inventory, so the self-test suite never reads a real repo's files by accident.
 
 ### `scripts/roles.mjs`: `const appendedSystemPrompt = (role, scope) => {`
 
-What a Claude role gets through `--append-system-prompt`: the standing
+What a Claude role gets through `--append-system-prompt-file`: the standing
 instruction for an unattended role, then the host rules and the repo's
 instruction files for every role, scoped to `scope`. It logs one `ROLES:` line
 on stderr naming the files inlined and pointed to; stderr, because `afk verify
