@@ -186,7 +186,22 @@ const parseConfig = (text) => {
   validateMergeConfig(config);
   validateLandConfig(config);
   validateMergeChecksConfig(config);
+  validateCloudConfig(config);
   return config;
+};
+
+export const REPO_SLUG = /^[\w.-]+\/[\w.-]+$/;
+export const validateCloudConfig = (config) => {
+  if (!Object.hasOwn(config ?? {}, "cloud")) return;
+  const cloud = config.cloud;
+  const where = ".afk-setup/config.yaml";
+  if (cloud === null || typeof cloud !== "object" || Array.isArray(cloud) || Object.keys(cloud).some((key) => key !== "repositories")) {
+    throw new Error(`${where}: \`cloud:\` must be a mapping with one key, repositories.`);
+  }
+  const repos = cloud.repositories;
+  if (repos !== undefined && !(Array.isArray(repos) && repos.every((slug) => typeof slug === "string" && REPO_SLUG.test(slug)))) {
+    throw new Error(`${where}: \`cloud.repositories\` must be a list of owner/name, got ${JSON.stringify(repos)}.`);
+  }
 };
 
 export const validateLandConfig = (config) => {
