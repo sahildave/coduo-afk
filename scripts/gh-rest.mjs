@@ -3,6 +3,7 @@ import { run, shellQuote } from "./lib.mjs";
 const OUTPUT_LIMIT_BYTES = 256 * 1024 * 1024;
 const PAGE_SIZE = 100;
 export const CHECKOUT_REPO = "{owner}/{repo}";
+const CHECKOUT_REPO_PATH = `repos/${CHECKOUT_REPO}`;
 
 const inDir = (cwd) => (cwd ? { cwd } : {});
 export const ghFailure = (result) => (result.stderr || result.stdout || result.error?.message || "").trim();
@@ -82,6 +83,7 @@ export const readPullRequest = ({ repo, number, exec = run, cwd }) => {
   const comments = restList({ path: `repos/${repo}/issues/${number}/comments`, what: `read the comments on ${repo}#${number}`, exec, cwd });
   return {
     number: pull.number,
+    url: pull.html_url,
     state: pull.merged_at ? "MERGED" : String(pull.state ?? "").toUpperCase(),
     isDraft: Boolean(pull.draft),
     title: pull.title,
@@ -106,4 +108,33 @@ export const recentMergeCommits = ({ repo, count, exec = run, cwd }) => {
     const commit = restGet({ path: `repos/${repo}/commits/${pull.merge_commit_sha}`, what: `read the merge commit of #${pull.number}`, exec, cwd });
     return { number: pull.number, mergeCommit: { messageHeadline: String(commit.commit?.message ?? "").split("\n")[0], parents: { totalCount: commit.parents?.length ?? 0 } } };
   });
+};
+
+export const readRepoName = ({ exec = run, cwd }) => restGet({ path: CHECKOUT_REPO_PATH, what: "name the current repo", exec, cwd }).full_name;
+
+export const readPullHead = ({ repo, number, exec = run, cwd }) => restGet({ path: `repos/${repo}/pulls/${number}`, what: `re-read PR #${number}'s head`, exec, cwd }).head.sha;
+
+export const readMergeResult = ({ repo, number, exec = run, cwd }) => {
+  const pull = restGet({ path: `repos/${repo}/pulls/${number}`, what: `read PR #${number} after the merge`, exec, cwd });
+  return { mergeSha: pull.merged_at ? pull.merge_commit_sha : null, mergedAt: pull.merged_at ?? null };
+};
+
+export const readIssueBody = ({ repo, number, exec = run, cwd }) => restGet({ path: `repos/${repo}/issues/${number}`, what: `read #${number}`, exec, cwd }).body ?? "";
+
+const failed = (result) => result.error || result.status !== 0;
+
+export const markReady = ({ repo, number, exec = run, cwd }) => {
+  const viaCli = exec(`gh pr ready ${number} --repo ${shellQuote(repo)}`, inDir(cwd));
+  if (!failed(viaCli)) return;
+  const viaRest = exec(`gh api -X POST ${shellQuote(`repos/${repo}/pulls/${number}/ccr/ready_for_review`)}`, inDir(cwd));
+  if (failed(viaRest)) throw new Error(`gh could not mark PR #${number} ready: ${ghFailure(viaCli)}; over REST: ${ghFailure(viaRest)}`);
+};
+
+export const commentOn = ({ repo, number, body, exec = run, cwd }) =>
+  exec(`gh api -X POST ${shellQuote(`repos/${repo}/issues/${number}/comments`)} -f ${shellQuote(`body=${body}`)}`, inDir(cwd));
+
+export const closeIssue = ({ repo, number, comment, exec = run, cwd }) => {
+  const commented = commentOn({ repo, number, body: comment, exec, cwd });
+  if (failed(commented)) return commented;
+  return exec(`gh api -X PATCH ${shellQuote(`repos/${repo}/issues/${number}`)} -f state=closed -f state_reason=completed`, inDir(cwd));
 };

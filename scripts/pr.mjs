@@ -196,7 +196,7 @@ export const findEpicPr = ({ repo, branch, exec = run, cwd }) => {
   const [owner] = String(repo).split("/");
   const newest = `state=all&head=${owner}:${encodeURIComponent(branch)}&per_page=1`;
   const [pull] = restGet({ path: `repos/${repo}/pulls?${newest}`, what: `list pull requests for ${repo}`, exec, cwd });
-  return pull ? { number: pull.number, state: prState(pull), isDraft: pull.draft } : null;
+  return pull ? { number: pull.number, state: prState(pull), isDraft: pull.draft, headRefOid: pull.head?.sha } : null;
 };
 
 const withBodyFile = (body, fn) => {

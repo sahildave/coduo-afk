@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { configPath, currentRepo, isMainModule, loadConfig, run, shellQuote } from "./lib.mjs";
 import { renderGuardLine } from "./merge.mjs";
-import { pickMergeMethodRest } from "./merge-method.mjs";
+import { pickMergeMethod } from "./merge-method.mjs";
 import { checkStates, ciBeforeStatusCommits, mergeChecksGuard, noCheckRan } from "./merge-checks.mjs";
 import { checkMainAfterMerge, startMainCheck } from "./main-check.mjs";
 import { landReviewGuard } from "./pr.mjs";
@@ -132,7 +132,7 @@ export const cli = (args = process.argv.slice(2), { root = process.cwd(), gh = r
     say(`LAND: not merged; ${checks.filter((result) => result.status !== "pass").map((result) => result.name).join(", ")} did not pass.`);
     return 1;
   }
-  const { method, evidence } = pickMergeMethodRest({ gh, repo, root });
+  const { method, evidence } = pickMergeMethod({ gh, repo, root });
   const command = mergeCommand({ repo, number, method, head: pr.headRefOid });
   if (dryRun) {
     say(`LAND: dry run, nothing changed. Method ${evidence}.`);

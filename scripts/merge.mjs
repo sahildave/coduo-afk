@@ -5,6 +5,8 @@ import { dirname, join, resolve } from "node:path";
 import { isMainModule, lifecycleOf, loadConfig, normalizeId, parseArgv, run, shellQuote } from "./lib.mjs";
 import { evaluateGuard, evaluateMergeGuards, guardsPassed } from "./merge-guards.mjs";
 import { mergeChecksGuard } from "./merge-checks.mjs";
+import { closeIssue, commentOn, markReady, mergeCommand, postIssueComment, readMergeResult, readPrComments, readPullHead, readPullRequest, readRepoName } from "./gh-rest.mjs";
+import { pickMergeMethod } from "./merge-method.mjs";
 import { findEpicPr, landReviewGuard, prMarker } from "./pr.mjs";
 import { outstandingGates } from "./scheduler.mjs";
 import { takeOver } from "./gate-lock.mjs";
@@ -110,34 +112,6 @@ export const prHeadGuard = ({ pr, epic, branch, root, git }) => {
     : { name, status: "fail", evidence: `${evidence}: the heads differ` };
 };
 
-const METHOD_QUERY = "query($owner:String!,$name:String!){repository(owner:$owner,name:$name){pullRequests(states:MERGED,first:5,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number mergeCommit{messageHeadline parents{totalCount}}}}}}";
-
-export const pickMergeMethod = ({ gh, repo, root }) => {
-  const [owner, name] = String(repo).split("/");
-  const result = gh(`gh api graphql -F owner=${shellQuote(owner)} -F name=${shellQuote(name)} -f query=${shellQuote(METHOD_QUERY)}`, { cwd: root });
-  let nodes = null;
-  try {
-    nodes = JSON.parse(String(result.stdout || "null"))?.data?.repository?.pullRequests?.nodes ?? null;
-  } catch {}
-  if (result.status !== 0 || !Array.isArray(nodes)) {
-    return { method: "merge", evidence: `merge commit (could not read the last merged PRs: ${String(result.stderr || "no output").trim().split("\n")[0]})` };
-  }
-  const kinds = nodes.map((node) => {
-    const parents = node?.mergeCommit?.parents?.totalCount ?? 0;
-    if (parents >= 2) return "merge";
-    if (parents === 1) return new RegExp(`\\(#${node.number}\\)$`).test(String(node.mergeCommit.messageHeadline ?? "")) ? "squash" : "rebase";
-    return null;
-  });
-  const counts = new Map();
-  for (const kind of kinds.filter(Boolean)) counts.set(kind, (counts.get(kind) ?? 0) + 1);
-  const ranked = [...counts.entries()].sort((a, b) => b[1] - a[1]);
-  const listed = nodes.map((node, index) => `#${node.number} ${kinds[index] ?? "unknown"}`).join(", ") || "none";
-  if (!ranked.length || (ranked[1] && ranked[1][1] === ranked[0][1])) {
-    return { method: "merge", evidence: `merge commit (no single method among the last ${nodes.length} merged PRs: ${listed})` };
-  }
-  return { method: ranked[0][0], evidence: `${ranked[0][0]}: ${ranked[0][1]} of the last ${nodes.length} merged PRs (${listed})` };
-};
-
 export const mergeAuthor = (config) => {
   const author = config?.merge?.author;
   return author?.name && author?.email ? { name: author.name, email: author.email } : null;
@@ -210,7 +184,7 @@ export const mergeVerb = async ({
 
   let slug;
   try {
-    slug = repo || String(ghOk("gh repo view --json nameWithOwner -q .nameWithOwner", "name the current repo")).trim();
+    slug = repo || readRepoName({ exec, cwd: root });
   } catch (error) {
     log(`MERGE: ${error.message}`);
     return 1;
@@ -220,10 +194,7 @@ export const mergeVerb = async ({
   const evaluate = () => {
     const found = findEpicPr({ repo: slug, branch, exec, cwd: root });
     if (!found) return { refusal: `no PR exists for ${branch} in ${slug}. Nothing to merge.` };
-    const pr = JSON.parse(ghOk(
-      `gh pr view ${found.number} --repo ${shellQuote(slug)} --json number,url,state,isDraft,headRefOid,baseRefName,body,title,comments`,
-      `read PR #${found.number}`,
-    ));
+    const pr = readPullRequest({ repo: slug, number: found.number, exec, cwd: root });
     const ctx = { root, epicId: epic, taskId: null, state, config, base: pr.baseRefName || "main", repo: slug, gh: exec, git, acceptanceRoot };
     const guards = evaluateMergeGuards(ctx);
     for (const [id, delegation] of Object.entries(state.delegations ?? {})) {
@@ -260,9 +231,9 @@ export const mergeVerb = async ({
         log(`  would run: ${pr.isDraft ? `gh pr ready ${pr.number} && ` : ""}git merge --no-ff ${pr.headRefOid} into origin/${pr.baseRefName} && git push --no-verify origin <merge>:refs/heads/${pr.baseRefName}`);
       } else {
         const { method, evidence } = pickMergeMethod({ gh: exec, repo: slug, root });
-        log("  path: gh pr merge (no merge.author configured; authored by whoever runs gh)");
+        log("  path: GitHub merge API (no merge.author configured; authored by whoever runs gh)");
         log(`  method: ${evidence}`);
-        log(`  would run: ${pr.isDraft ? `gh pr ready ${pr.number} && ` : ""}gh pr merge ${pr.number} --${method} --match-head-commit ${pr.headRefOid}`);
+        log(`  would run: ${pr.isDraft ? `gh pr ready ${pr.number} && ` : ""}${mergeCommand({ repo: slug, number: pr.number, method, head: pr.headRefOid })}`);
       }
       log("MERGE: dry run, nothing merged.");
       return guardsPassed(guards) ? 0 : 1;
@@ -322,7 +293,7 @@ export const mergeVerb = async ({
     const path = join(dir, "comment.md");
     writeFileSync(path, body);
     try {
-      return exec(`gh pr comment ${number} --repo ${shellQuote(slug)} --body-file ${shellQuote(path)}`, { cwd: root });
+      return postIssueComment({ repo: slug, number, path, exec, cwd: root });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -338,10 +309,9 @@ export const mergeVerb = async ({
       "```",
       "",
     ].join("\n");
-    const read = exec(`gh pr view ${pr.number} --repo ${shellQuote(slug)} --json comments`, { cwd: root });
     let last = null;
     try {
-      const comments = JSON.parse(String(read.stdout || "{}")).comments ?? [];
+      const { comments } = readPrComments({ repo: slug, number: pr.number, exec, cwd: root });
       last = comments.filter((comment) => String(comment.body ?? "").startsWith(verdictMarker(epic))).at(-1)?.body ?? null;
     } catch {}
     if (last !== null && last.trim() === body.trim()) {
@@ -360,7 +330,7 @@ export const mergeVerb = async ({
       if (result.status !== 0) throw new Error(`git could not ${what}: ${String(result.stderr || result.stdout || "").trim().split("\n")[0]}`);
       return String(result.stdout ?? "").trim();
     };
-    const current = JSON.parse(ghOk(`gh pr view ${pr.number} --repo ${shellQuote(slug)} --json headRefOid`, `re-read PR #${pr.number}'s head`)).headRefOid;
+    const current = readPullHead({ repo: slug, number: pr.number, exec, cwd: root });
     const remote = gitOk(`git ls-remote origin ${shellQuote(`refs/heads/${branch}`)}`, `read origin/${branch}`).split(/\s+/)[0] || null;
     if (current !== sha || remote !== sha) {
       throw new Error(`refused: the head moved after the guardrails ran on ${short(sha)} (PR now ${short(current)}, origin/${branch} now ${short(remote)}). Nothing merged; run afk merge again.`);
@@ -395,17 +365,12 @@ export const mergeVerb = async ({
   function ghMerge({ pr }) {
     const { method, evidence } = pickMergeMethod({ gh: exec, repo: slug, root });
     log(`  method: ${evidence}`);
-    if (pr.isDraft) ghOk(`gh pr ready ${pr.number} --repo ${shellQuote(slug)}`, `mark PR #${pr.number} ready`);
-    ghOk(
-      `gh pr merge ${pr.number} --repo ${shellQuote(slug)} --${method} --match-head-commit ${pr.headRefOid}`,
-      `merge PR #${pr.number}`,
-    );
+    if (pr.isDraft) markReady({ repo: slug, number: pr.number, exec, cwd: root });
+    ghOk(mergeCommand({ repo: slug, number: pr.number, method, head: pr.headRefOid }), `merge PR #${pr.number}`);
     let mergeSha = null;
     let mergedAt = null;
     try {
-      const merged = JSON.parse(ghOk(`gh pr view ${pr.number} --repo ${shellQuote(slug)} --json mergeCommit,mergedAt`, `read PR #${pr.number} after the merge`));
-      mergeSha = merged.mergeCommit?.oid ?? null;
-      mergedAt = merged.mergedAt ?? null;
+      ({ mergeSha, mergedAt } = readMergeResult({ repo: slug, number: pr.number, exec, cwd: root }));
     } catch (error) {
       log(`MERGE: ${error.message}`);
     }
@@ -422,7 +387,7 @@ export const mergeVerb = async ({
       method = "merge";
       methodEvidence = `local merge commit as ${author.name} <${author.email}>, from merge.author`;
       log(`  path: ${methodEvidence}`);
-      if (pr.isDraft) ghOk(`gh pr ready ${pr.number} --repo ${shellQuote(slug)}`, `mark PR #${pr.number} ready`);
+      if (pr.isDraft) markReady({ repo: slug, number: pr.number, exec, cwd: root });
       ({ mergeSha, mergedAt } = localMerge({ pr, author }));
     } else {
       ({ method, methodEvidence, mergeSha, mergedAt } = ghMerge({ pr }));
@@ -524,7 +489,7 @@ export const mergeVerb = async ({
     const leftOpen = [];
     const problems = [];
     const close = (id) => {
-      const result = exec(`gh issue close ${id} --repo ${shellQuote(slug)} --comment ${shellQuote(shipped)}`, { cwd: root });
+      const result = closeIssue({ repo: slug, number: id, comment: shipped, exec, cwd: root });
       if (result.status === 0) closed.push(id);
       else problems.push(`could not close #${id}: ${String(result.stderr ?? "").trim()}`);
     };
@@ -537,7 +502,7 @@ export const mergeVerb = async ({
       }
       leftOpen.push(task.id);
       const note = `Not closed by the merge of #${pr.number}: this task ended ${lifecycle}, not passed.`;
-      const result = exec(`gh issue comment ${task.id} --repo ${shellQuote(slug)} --body ${shellQuote(note)}`, { cwd: root });
+      const result = commentOn({ repo: slug, number: task.id, body: note, exec, cwd: root });
       if (result.status !== 0) problems.push(`could not comment on #${task.id}: ${String(result.stderr ?? "").trim()}`);
     }
     const deleted = git(`git push origin --delete ${shellQuote(branch)}`, { cwd: root });

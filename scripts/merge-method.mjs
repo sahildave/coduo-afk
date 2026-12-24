@@ -9,7 +9,7 @@ const kindOf = (node) => {
   return null;
 };
 
-export const pickMergeMethodRest = ({ gh, repo, root }) => {
+export const pickMergeMethod = ({ gh, repo, root }) => {
   let nodes;
   try {
     nodes = recentMergeCommits({ repo, count: METHOD_SAMPLE, exec: gh, cwd: root });

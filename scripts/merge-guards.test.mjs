@@ -138,7 +138,16 @@ const fakeGh = (script = []) => {
 };
 const prList = [/^gh api 'repos\/[^']+\/pulls\?/, { stdout: JSON.stringify([restPull({ number: 42 })]) }];
 const readyPrList = [prList[0], { stdout: JSON.stringify([restPull({ number: 42, isDraft: false })]) }];
-const checks = (rows, extra = {}) => [/^gh pr checks/, { stdout: JSON.stringify(rows), ...extra }];
+const HEAD_CHECKS = /\/commits\/\/(check-runs|status)\?/;
+const asRun = ({ name, state }) => {
+  const lower = state.toLowerCase();
+  return ["queued", "in_progress", "pending", "waiting", "requested", "expected"].includes(lower) ? { name, status: lower, conclusion: null } : { name, status: "completed", conclusion: lower };
+};
+const checks = (rows) => [HEAD_CHECKS, (command) => ({
+  stdout: JSON.stringify(command.includes("/check-runs?")
+    ? { total_count: rows.length, check_runs: /[?&]page=1'/.test(command) ? rows.map(asRun) : [] }
+    : { total_count: 0, statuses: [] }),
+})];
 
 const ctxFor = (fx, extra = {}) => ({
   root: fx.root,
@@ -280,16 +289,16 @@ test("ci-green: success passes, a running check waits, a failed one fails, zero 
     assert.equal(green.status, "pass", green.evidence);
     assert.equal(green.evidence, "test: success, lint: skipped");
 
-    const running = guard("ci-green", fx, { gh: fakeGh([prList, checks([{ name: "test", state: "IN_PROGRESS" }], { status: 8 })]) });
+    const running = guard("ci-green", fx, { gh: fakeGh([prList, checks([{ name: "test", state: "IN_PROGRESS" }])]) });
     assert.equal(running.status, "wait");
     assert.match(running.evidence, /test: in_progress/);
     assert.equal(guardsPassed([running]), false, "a wait is never a pass");
 
-    const red = guard("ci-green", fx, { gh: fakeGh([prList, checks([{ name: "test", state: "FAILURE" }, { name: "lint", state: "PENDING" }], { status: 1 })]) });
+    const red = guard("ci-green", fx, { gh: fakeGh([prList, checks([{ name: "test", state: "FAILURE" }, { name: "lint", state: "PENDING" }])]) });
     assert.equal(red.status, "fail");
     assert.match(red.evidence, /test: failure/);
 
-    const zero = guard("ci-green", fx, { gh: fakeGh([prList, [/^gh pr checks/, { status: 1, stdout: "", stderr: "no checks reported on the 'feat' branch" }]]) });
+    const zero = guard("ci-green", fx, { gh: fakeGh([prList, checks([])]) });
     assert.equal(zero.status, "fail");
     assert.match(zero.evidence, /zero checks/);
   } finally {
@@ -308,7 +317,7 @@ test("ci-green: a draft PR whose CI was skipped fails and names `gh pr ready`; a
     const ran = guard("ci-green", fx, { gh: fakeGh([prList, checks([{ name: "test", state: "SUCCESS" }])]) });
     assert.equal(ran.status, "pass", ran.evidence);
 
-    const red = guard("ci-green", fx, { gh: fakeGh([prList, checks([{ name: "test", state: "FAILURE" }, { name: "lint", state: "SKIPPED" }], { status: 1 })]) });
+    const red = guard("ci-green", fx, { gh: fakeGh([prList, checks([{ name: "test", state: "FAILURE" }, { name: "lint", state: "SKIPPED" }])]) });
     assert.equal(red.status, "fail");
     assert.match(red.evidence, /test: failure/, "a red check stays visible beside a skipped one");
   } finally {
@@ -669,7 +678,7 @@ const writeWalkthrough = (acceptRoot, head, { steps, files = {} } = {}) => {
 test("walkthrough passes a complete record and fails each way the ticket names", () => {
   const fx = makeRepo();
   const acceptRoot = mkdtempSync(join(tmpdir(), "afk-acceptance-"));
-  const gh = () => fakeGh([[/^gh issue view '999' /, { stdout: JSON.stringify({ body: ISSUE_BODY }) }]]);
+  const gh = () => fakeGh([[/^gh api 'repos\/acme\/app\/issues\/999'$/, { stdout: JSON.stringify({ body: ISSUE_BODY }) }]]);
   const run = () => guard("walkthrough", fx, { acceptanceRoot: acceptRoot, gh: gh(), delegation: { evidence: "walkthrough" } });
   try {
     const dir = writeWalkthrough(acceptRoot, fx.head);
@@ -712,7 +721,7 @@ test("walkthrough passes a complete record and fails each way the ticket names",
     for (const body of ["No checklist here.", "- [x] open the app"]) {
       const empty = guard("walkthrough", fx, {
         acceptanceRoot: acceptRoot,
-        gh: fakeGh([[/^gh issue view '999' /, { stdout: JSON.stringify({ body }) }]]),
+        gh: fakeGh([[/^gh api 'repos\/acme\/app\/issues\/999'$/, { stdout: JSON.stringify({ body }) }]]),
         delegation: { evidence: "walkthrough" },
       });
       assert.equal(empty.status, "fail", body);
@@ -1105,6 +1114,18 @@ test("S7: a re-review after the one fix pass is judged on its own must-fix lines
     const stale = guard("must-fix-cleared", fx, { state: stateAt(head2) });
     assert.equal(stale.status, "fail");
     assert.match(stale.evidence, /the fixer answered the review of/);
+  } finally {
+    cleanup(fx);
+  }
+});
+
+test("ci-green: head checks that cannot be read fail the guard and say why", () => {
+  const fx = makeRepo();
+  try {
+    const refusedChecks = [HEAD_CHECKS, { status: 1, stderr: "gh: Bad Gateway (HTTP 502)" }];
+    const result = guard("ci-green", fx, { gh: fakeGh([readyPrList, refusedChecks]) });
+    assert.equal(result.status, "fail", result.evidence);
+    assert.match(result.evidence, /could not list the checks on PR #42: .*HTTP 502/);
   } finally {
     cleanup(fx);
   }

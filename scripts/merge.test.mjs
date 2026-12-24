@@ -17,9 +17,15 @@ const SCRATCH = realpathSync(mkdtempSync(join(tmpdir(), "afk-merge-verb-")));
 process.env.AFK_MEASURE_ROOT = join(SCRATCH, "measure");
 test.after(() => rmSync(SCRATCH, { recursive: true, force: true }));
 
-const WRITES = /^gh (pr (merge|ready|comment|close|edit)|issue (close|comment|edit)|api (?!graphql))/;
+const WRITES = /^gh (pr (merge|ready|comment|close|edit)|issue (close|comment|edit)|api -X (POST|PUT|PATCH|DELETE) )/;
 const API_GET = /^gh api (?:'-H' '[^']*' )?'repos\/[^']+'$/;
-const READS = new RegExp(`^gh (issue view|pr list|pr view|pr checks|api graphql) |${API_GET.source}`);
+const READS = API_GET;
+const MERGE_CALL = /^gh api -X PUT 'repos\/acme\/app\/pulls\/42\/merge'/;
+const READY_CALL = /^gh pr ready 42 /;
+const CLOSE_CALL = /^gh api -X PATCH 'repos\/acme\/app\/issues\/(\d+)' -f state=closed/;
+const ISSUE_COMMENT = /^gh api -X POST 'repos\/acme\/app\/issues\/(\d+)\/comments'/;
+const PR_COMMENT = /^gh api -X POST 'repos\/acme\/app\/issues\/42\/comments'/;
+const count = (calls, pattern) => calls.filter((call) => pattern.test(call)).length;
 
 const git = (cwd, ...args) => {
   const result = spawnSync("git", args, { cwd, encoding: "utf8" });
@@ -106,9 +112,9 @@ const fakeGh = (script) => {
     calls.push(command);
     const hit = script.find(([pattern]) => pattern.test(command));
     if (!hit) throw new Error(`unscripted gh call: ${command}`);
-    if (/^gh pr comment /.test(command)) {
-      const file = /--body-file '([^']+)'/.exec(command)?.[1];
-      comments.push(readFileSync(file, "utf8"));
+    if (PR_COMMENT.test(command)) {
+      const file = /'body=@([^']+)'/.exec(command)?.[1];
+      comments.push(file ? readFileSync(file, "utf8") : /'body=([\s\S]*)'$/.exec(command)?.[1] ?? "");
     }
     const answer = typeof hit[1] === "function" ? hit[1](command) : hit[1];
     return { status: 0, stdout: "", stderr: "", ...answer };
@@ -116,7 +122,7 @@ const fakeGh = (script) => {
   return { exec, calls, comments };
 };
 
-const prJson = (fx, extra = {}) => JSON.stringify({
+const prFields = (fx, extra = {}) => ({
   number: PR,
   url: `https://github.com/${REPO}/pull/${PR}`,
   state: "OPEN",
@@ -127,31 +133,53 @@ const prJson = (fx, extra = {}) => JSON.stringify({
   comments: [{ body: `<!-- coduo-land-pr:reviewed ${fx.head} -->` }],
   ...extra,
 });
-const MERGED_PRS = JSON.stringify({ data: { repository: { pullRequests: { nodes: [
-  { number: 40, mergeCommit: { messageHeadline: "Merge pull request #40 from x/y", parents: { totalCount: 2 } } },
-  { number: 39, mergeCommit: { messageHeadline: "Merge pull request #39 from x/y", parents: { totalCount: 2 } } },
-  { number: 38, mergeCommit: { messageHeadline: "Tidy (#38)", parents: { totalCount: 1 } } },
-] } } } });
+const restPullOf = (pr, merged = false) => JSON.stringify({
+  number: pr.number, html_url: pr.url, title: "Epic", body: pr.body, draft: pr.isDraft, user: { login: "acme" },
+  state: merged ? "closed" : "open", merged_at: merged ? "2026-10-06T03:00:00Z" : null, merge_commit_sha: MERGE_SHA, commits: 1,
+  base: { ref: pr.baseRefName, repo: { full_name: REPO, default_branch: "main" } },
+  head: { ref: "feat", sha: pr.headRefOid, repo: { full_name: REPO } },
+});
+const restComments = (list) => JSON.stringify(list.map(({ body }) => ({ user: { login: "bot" }, body, created_at: "2026-10-05T00:00:00Z" })));
+const firstPage = (command, rows, empty) => (/[?&]page=1'/.test(command) ? rows : empty);
+const asRun = ({ name, state }) => {
+  const lower = state.toLowerCase();
+  return ["queued", "in_progress", "pending", "waiting", "requested", "expected"].includes(lower) ? { name, status: lower, conclusion: null } : { name, status: "completed", conclusion: lower };
+};
+const MERGED_PULLS = [40, 39, 38].map((number) => ({ number, merged_at: "2026-10-05T00:00:00Z", merge_commit_sha: `merged-${number}` }));
+const MERGE_COMMITS = {
+  40: { commit: { message: "Merge pull request #40 from x/y" }, parents: [{}, {}] },
+  39: { commit: { message: "Merge pull request #39 from x/y" }, parents: [{}, {}] },
+  38: { commit: { message: "Tidy (#38)" }, parents: [{}] },
+};
 const MERGE_SHA = "feedfacefeedfacefeedfacefeedfacefeedface";
 
-const script = (fx, { checks = [{ name: "test", state: "SUCCESS" }], pr = {}, comments = [], omit = [], mergeChecks = null, statuses = () => [] } = {}) => {
+const script = (fx, { checks = [{ name: "test", state: "SUCCESS" }], pr = {}, comments = [], prComments = null, omit = [], mergeChecks = null, statuses = () => [], headAfterReady = null } = {}) => {
+  let merged = false;
+  let readied = false;
+  const fields = prFields(fx, pr);
+  const checkList = () => (typeof checks === "function" ? JSON.parse(checks().stdout) : checks);
   const rows = [
-    [/^gh api .*\/contents\/\.afk-setup\/config\.yaml/, mergeChecks === null ? { status: 1, stderr: "gh: Not Found (HTTP 404)" } : { stdout: mergeChecks }],
-    [/^gh api 'repos\/acme\/app\/pulls\/42'/, { stdout: JSON.stringify({ base: { ref: "main", repo: { default_branch: "main" } }, head: { ref: "feat" } }) }],
-    [/^gh api .*\/commits\/[0-9a-f]+\/status/, () => ({ stdout: JSON.stringify({ statuses: statuses() }) })],
-    [/^gh api 'repos\/acme\/app\/pulls\?/, { stdout: JSON.stringify([restPull({ number: PR })]) }],
-    [/^gh pr view 42 .*--json number,url/, { stdout: prJson(fx, pr) }],
-    [/^gh pr view 42 .*--json comments/, { stdout: JSON.stringify({ comments }) }],
-    [/^gh pr view 42 .*--json mergeCommit,mergedAt/, { stdout: JSON.stringify({ mergeCommit: { oid: MERGE_SHA }, mergedAt: "2026-10-06T03:00:00Z" }) }],
-    [/^gh pr checks /, typeof checks === "function" ? checks : { stdout: JSON.stringify(checks) }],
-    [/^gh api graphql /, { stdout: MERGED_PRS }],
-    [/^gh pr comment /, {}],
-    [/^gh pr ready /, {}],
-    [/^gh pr merge /, {}],
-    [/^gh issue close /, {}],
-    [/^gh issue comment /, {}],
+    ["config", /^gh api .*\/contents\/\.afk-setup\/config\.yaml/, mergeChecks === null ? { status: 1, stderr: "gh: Not Found (HTTP 404)" } : { stdout: mergeChecks }],
+    ["pull", /^gh api 'repos\/acme\/app\/pulls\/42'$/, () => ({ stdout: restPullOf({ ...fields, headRefOid: readied && headAfterReady ? headAfterReady() : fields.headRefOid }, merged) })],
+    ["reviews", /^gh api 'repos\/acme\/app\/pulls\/42\/reviews\?/, (command) => ({ stdout: JSON.stringify(firstPage(command, [], [])) })],
+    ["comments", /^gh api 'repos\/acme\/app\/issues\/42\/comments\?/, (command) => ({ stdout: firstPage(command, prComments ? prComments() : restComments([...fields.comments, ...comments]), "[]") })],
+    ["check-runs", /^gh api 'repos\/acme\/app\/commits\/[0-9a-f]+\/check-runs\?/, (command) => {
+      const list = checkList().map(asRun);
+      return { stdout: JSON.stringify({ total_count: list.length, check_runs: firstPage(command, list, []) }) };
+    }],
+    ["status", /^gh api .*\/commits\/[0-9a-f]+\/status/, (command) => {
+      const list = statuses();
+      return { stdout: JSON.stringify({ total_count: list.length, statuses: firstPage(command, list, []) }) };
+    }],
+    ["merged-pulls", /^gh api 'repos\/acme\/app\/pulls\?state=closed/, { stdout: JSON.stringify(MERGED_PULLS) }],
+    ["merge-commits", /^gh api 'repos\/acme\/app\/commits\/merged-/, (command) => ({ stdout: JSON.stringify(MERGE_COMMITS[/merged-(\d+)/.exec(command)[1]]) })],
+    ["find-pr", /^gh api 'repos\/acme\/app\/pulls\?/, { stdout: JSON.stringify([restPull({ number: PR, headRefOid: fields.headRefOid })]) }],
+    ["comment", ISSUE_COMMENT, { stdout: "{}" }],
+    ["ready", READY_CALL, () => { readied = true; return {}; }],
+    ["merge", MERGE_CALL, () => { merged = true; return { stdout: JSON.stringify({ merged: true, sha: MERGE_SHA }) }; }],
+    ["close", CLOSE_CALL, { stdout: "{}" }],
   ];
-  return rows.filter(([pattern]) => !omit.some((prefix) => pattern.source.includes(prefix)));
+  return rows.filter(([name]) => !omit.includes(name)).map(([, pattern, answer]) => [pattern, answer]);
 };
 
 const drive = async (fx, { gh, config = CONFIG, env = {}, lockPath = join(fx.dir, "merge.lock"), ...rest } = {}) => {
@@ -182,18 +210,19 @@ test("every guardrail passes: ready, one guarded merge, the issue closes, the br
       assert.match(out, new RegExp(`^PASS ${name}: `, "m"), name);
     }
     const w = writes(gh.calls);
-    const merges = w.filter((call) => call.startsWith("gh pr merge "));
+    const merges = w.filter((call) => MERGE_CALL.test(call));
     assert.equal(merges.length, 1, w.join("\n"));
-    assert.ok(merges[0].includes(`--match-head-commit ${fx.head}`), merges[0]);
-    assert.match(merges[0], / --merge /, "two of the last three merged PRs were merge commits");
-    assert.doesNotMatch(merges[0], /--delete-branch|--admin|--auto/);
-    const ready = w.findIndex((call) => call.startsWith("gh pr ready 42"));
-    const merged = w.findIndex((call) => call.startsWith("gh pr merge "));
-    assert.ok(ready !== -1 && ready < merged, `pr ready precedes pr merge:\n${w.join("\n")}`);
-    const closes = w.filter((call) => call.startsWith("gh issue close "));
-    assert.deepEqual(closes.map((call) => call.split(" ")[3]), [EPIC, "190", "191"]);
+    assert.ok(merges[0].includes(`'sha=${fx.head}'`), merges[0]);
+    assert.match(merges[0], /'merge_method=merge'/, "two of the last three merged PRs were merge commits");
+    const ready = w.findIndex((call) => READY_CALL.test(call));
+    const merged = w.findIndex((call) => MERGE_CALL.test(call));
+    assert.ok(ready !== -1 && ready < merged, `pr ready precedes the merge:\n${w.join("\n")}`);
+    const closes = w.filter((call) => CLOSE_CALL.test(call));
+    assert.deepEqual(closes.map((call) => CLOSE_CALL.exec(call)[1]), [EPIC, "190", "191"]);
     assert.ok(w.indexOf(closes[0]) > merged);
-    assert.match(closes[0], /Shipped in #42 \(feedfac\)\./);
+    const shipped = w.filter((call) => ISSUE_COMMENT.test(call) && ISSUE_COMMENT.exec(call)[1] === EPIC);
+    assert.match(shipped[0], /Shipped in #42 \(feedfac\)\./);
+    assert.ok(w.indexOf(shipped[0]) < w.indexOf(closes[0]), "the comment lands before the close");
     assert.equal(remoteHas(fx, "feat"), false, "the remote branch was deleted");
     const rows = measureRows().slice(before);
     assert.equal(rows.length, 1);
@@ -258,11 +287,11 @@ test("the merge verb's row carries the run's builder Opus share and first-attemp
 test("the fake gh throws on a call nobody scripted, so reaching an unscripted merge fails the run", async () => {
   const fx = makeRun();
   try {
-    const gh = fakeGh(script(fx, { omit: ["pr merge"] }));
+    const gh = fakeGh(script(fx, { omit: ["merge"] }));
     const { code, out } = await drive(fx, { gh });
     assert.equal(code, 1);
-    assert.match(out, /unscripted gh call: gh pr merge 42/);
-    assert.equal(gh.calls.filter((call) => call.startsWith("gh issue close")).length, 0);
+    assert.match(out, /unscripted gh call: gh api -X PUT 'repos\/acme\/app\/pulls\/42\/merge'/);
+    assert.equal(count(gh.calls, CLOSE_CALL), 0);
   } finally {
     cleanup(fx);
   }
@@ -303,8 +332,8 @@ for (const [name, setup] of FAILURES) {
       assert.equal(code, 1, out);
       const failing = out.split("\n").filter((line) => line.startsWith("FAIL ")).map((line) => line.slice(5).split(":")[0]);
       assert.deepEqual(failing, [name], out);
-      assert.equal(gh.calls.filter((call) => call.startsWith("gh pr merge")).length, 0);
-      assert.deepEqual(writes(gh.calls).map((call) => call.split(" ").slice(0, 4).join(" ")), ["gh pr comment 42"]);
+      assert.equal(count(gh.calls, MERGE_CALL), 0);
+      assert.deepEqual(writes(gh.calls).map((call) => PR_COMMENT.test(call)), [true]);
       assert.equal(gh.comments.length, 1);
       assert.ok(gh.comments[0].startsWith(verdictMarker(EPIC)));
       assert.match(gh.comments[0], new RegExp(`failed: ${name}\\.`));
@@ -353,7 +382,7 @@ test("a merge lock held by a live pid refuses with no gh write; a dead holder is
     const dead = fakeGh(script(fx));
     const taken = await drive(fx, { gh: dead, lockPath, alive: () => false });
     assert.equal(taken.code, 0, taken.out);
-    assert.equal(dead.calls.filter((call) => call.startsWith("gh pr merge")).length, 1);
+    assert.equal(count(dead.calls, MERGE_CALL), 1);
     assert.equal(existsSync(lockPath), false, "released after the merge");
   } finally {
     cleanup(fx);
@@ -387,12 +416,12 @@ test("a red probe exits 2, comments 'merged; health probe red', closes no issue 
     const config = { ...CONFIG, merge: { healthProbe: "echo probe-said-boom; exit 3" } };
     const { code, out } = await drive(fx, { gh, config });
     assert.equal(code, 2, out);
-    assert.equal(gh.calls.filter((call) => call.startsWith("gh pr merge")).length, 1);
+    assert.equal(count(gh.calls, MERGE_CALL), 1);
     assert.equal(gh.comments.length, 1);
     assert.match(gh.comments[0], /merged; health probe red/);
     assert.match(gh.comments[0], /probe-said-boom/);
     assert.match(out, new RegExp(`git revert -m 1 ${MERGE_SHA}`));
-    assert.equal(gh.calls.filter((call) => /^gh issue (close|comment)/.test(call)).length, 0);
+    assert.equal(gh.calls.filter((call) => CLOSE_CALL.test(call) || (ISSUE_COMMENT.test(call) && !PR_COMMENT.test(call))).length, 0);
     assert.equal(remoteHas(fx, "feat"), true);
     assert.equal(measureRows().at(-1).probe.exit, 3);
   } finally {
@@ -420,7 +449,7 @@ test("a launched project with no probe declared is refused before any merge", as
     const { code, out } = await drive(fx, { gh, config });
     assert.equal(code, 1);
     assert.match(out, /^FAIL launch-status: launched, and no `merge.healthProbe` is declared/m);
-    assert.equal(gh.calls.filter((call) => call.startsWith("gh pr merge")).length, 0);
+    assert.equal(count(gh.calls, MERGE_CALL), 0);
   } finally {
     cleanup(fx);
   }
@@ -434,7 +463,7 @@ test("--dry-run prints every guardrail and the command, and records zero gh writ
     assert.equal(code, 0, out);
     assert.match(out, /^PASS pr-head: /m);
     assert.ok(out.includes(`MERGE: PR #42 https://github.com/${REPO}/pull/42 (head ${fx.head.slice(0, 12)}, base main, draft)`), out);
-    assert.ok(out.includes(`would run: gh pr ready 42 && gh pr merge 42 --merge --match-head-commit ${fx.head}`), out);
+    assert.ok(out.includes(`would run: gh pr ready 42 && gh api -X PUT 'repos/acme/app/pulls/42/merge' -f 'merge_method=merge' -f 'sha=${fx.head}'`), out);
     assert.match(out, /MERGE: dry run, nothing merged\.$/);
     assert.deepEqual(writes(gh.calls), []);
     for (const call of gh.calls) assert.match(call, READS);
@@ -460,7 +489,7 @@ test("--wait: a check pending on the first poll and green on the second merges o
     assert.equal(code, 0, out);
     assert.match(out, /^WAIT ci-green: test: pending/m);
     assert.deepEqual(slept, [5 * 60 * 1000]);
-    assert.equal(gh.calls.filter((call) => call.startsWith("gh pr merge")).length, 1);
+    assert.equal(count(gh.calls, MERGE_CALL), 1);
     assert.equal(gh.comments.filter((body) => body.startsWith(verdictMarker(EPIC))).length, 0, "no refusal comment while waiting");
   } finally {
     cleanup(fx);
@@ -477,18 +506,18 @@ test("a missing land-pr review waits like a pending check: refused without --wai
     assert.match(bare.comments[0], /waiting on land-pr-review\./);
 
     let polls = 0;
-    const view = () => {
+    const prComments = () => {
       polls += 1;
-      return { stdout: prJson(fx, polls === 1 ? { comments: [] } : {}) };
+      return restComments(polls === 1 ? [] : prFields(fx).comments);
     };
-    const gh = fakeGh([[/^gh pr view 42 .*--json number,url/, view], ...script(fx)]);
+    const gh = fakeGh(script(fx, { prComments }));
     let clock = Date.parse("2026-10-06T00:00:00Z");
     const slept = [];
     const sleep = async (ms) => { slept.push(ms); clock += ms; };
     const { code, out } = await drive(fx, { gh, wait: 8, sleep, now: () => clock });
     assert.equal(code, 0, out);
     assert.deepEqual(slept, [5 * 60 * 1000]);
-    assert.equal(gh.calls.filter((call) => call.startsWith("gh pr merge")).length, 1);
+    assert.equal(count(gh.calls, MERGE_CALL), 1);
   } finally {
     cleanup(fx);
   }
@@ -503,7 +532,7 @@ test("--wait: a fail exits at once without polling", async () => {
     assert.equal(code, 1);
     assert.match(out, /^FAIL ci-green: test: failure/m);
     assert.deepEqual(slept, []);
-    assert.equal(gh.calls.filter((call) => call.startsWith("gh pr merge")).length, 0);
+    assert.equal(count(gh.calls, MERGE_CALL), 0);
   } finally {
     cleanup(fx);
   }
@@ -517,7 +546,7 @@ test("with no PR for the branch it exits 1, says so, and makes only reads", asyn
       const { code, out } = await drive(fx, { gh, dryRun });
       assert.equal(code, 1, out);
       assert.match(out, /no PR exists for feat in acme\/app\. Nothing to merge\./);
-      assert.doesNotMatch(out, /gh pr merge/);
+      assert.doesNotMatch(out, /pulls\/42\/merge/);
       assert.deepEqual(writes(gh.calls), []);
       for (const call of gh.calls) assert.match(call, READS);
     }
@@ -560,17 +589,16 @@ const AUTHORED = {
   ...CONFIG,
   merge: { author: { name: "Deploy Owner", email: "owner@example.test" }, coAuthors: ["Pair Person <pair@example.test>"] },
 };
-const headRow = (answer) => [/^gh pr view 42 .*--json headRefOid$/, answer];
 const originLog = (fx, format, ref = "main") => git(fx.origin, "log", "-1", `--format=${format}`, ref);
 
-test("merge.author: a local --no-ff merge of the guarded head, as that author with the trailer, pushed to the base; no gh pr merge", async () => {
+test("merge.author: a local --no-ff merge of the guarded head, as that author with the trailer, pushed to the base; no merge API call", async () => {
   const fx = makeRun();
   try {
-    const gh = fakeGh([headRow({ stdout: JSON.stringify({ headRefOid: fx.head }) }), ...script(fx, { omit: ["pr merge"] })]);
+    const gh = fakeGh(script(fx, { omit: ["merge"] }));
     const { code, out } = await drive(fx, { gh, config: AUTHORED });
     assert.equal(code, 0, out);
-    assert.equal(gh.calls.filter((call) => call.startsWith("gh pr merge")).length, 0, "no gh pr merge on the configured path");
-    assert.equal(gh.calls.filter((call) => call.startsWith("gh pr ready 42")).length, 1);
+    assert.equal(count(gh.calls, MERGE_CALL), 0, "no merge API call on the configured path");
+    assert.equal(count(gh.calls, READY_CALL), 1);
     assert.equal(originLog(fx, "%an <%ae>"), "Deploy Owner <owner@example.test>");
     assert.equal(originLog(fx, "%cn <%ce>"), "Deploy Owner <owner@example.test>");
     assert.match(originLog(fx, "%B"), /^Merge pull request #42 from feat\n[\s\S]*\nCo-Authored-By: Pair Person <pair@example\.test>$/);
@@ -592,7 +620,7 @@ test("merge.author: the merge commit is pushed past the base's pre-push hook, wh
   try {
     const hook = join(fx.root, git(fx.root, "rev-parse", "--git-path", "hooks/pre-push"));
     writeFileSync(hook, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
-    const gh = fakeGh([headRow({ stdout: JSON.stringify({ headRefOid: fx.head }) }), ...script(fx, { omit: ["pr merge"] })]);
+    const gh = fakeGh(script(fx, { omit: ["merge"] }));
     const { code, out } = await drive(fx, { gh, config: AUTHORED });
     assert.equal(code, 0, out);
     assert.equal(originLog(fx, "%P").split(" ")[1], fx.head);
@@ -606,16 +634,19 @@ test("merge.author: a head that moved between the guardrails and the merge refus
   try {
     const before = git(fx.origin, "rev-parse", "main");
     let moved = null;
-    const gh = fakeGh([headRow(() => {
-      moved = commit(fx.root, { "src/late.js": "late\n" }, "late push");
-      git(fx.root, "push", "-q", "origin", "feat");
-      return { stdout: JSON.stringify({ headRefOid: moved }) };
-    }), ...script(fx, { omit: ["pr merge"] })]);
+    const headAfterReady = () => {
+      if (!moved) {
+        moved = commit(fx.root, { "src/late.js": "late\n" }, "late push");
+        git(fx.root, "push", "-q", "origin", "feat");
+      }
+      return moved;
+    };
+    const gh = fakeGh(script(fx, { omit: ["merge"], headAfterReady }));
     const { code, out } = await drive(fx, { gh, config: AUTHORED });
     assert.equal(code, 1, out);
     assert.match(out, new RegExp(`the head moved after the guardrails ran on ${fx.head.slice(0, 12)} \\(PR now ${moved.slice(0, 12)}`));
     assert.equal(git(fx.origin, "rev-parse", "main"), before, "the base was not pushed");
-    assert.equal(gh.calls.filter((call) => /^gh (pr merge|issue close)/.test(call)).length, 0);
+    assert.equal(gh.calls.filter((call) => MERGE_CALL.test(call) || CLOSE_CALL.test(call)).length, 0);
     assert.equal(remoteHas(fx, "feat"), true);
   } finally {
     cleanup(fx);
@@ -630,11 +661,11 @@ test("--dry-run names the path and the author it would use, on both paths", asyn
     assert.equal(local.code, 0, local.out);
     assert.match(local.out, /path: local merge as Deploy Owner <owner@example\.test> \(merge\.author\); Co-Authored-By: Pair Person <pair@example\.test>/);
     assert.ok(local.out.includes(`git merge --no-ff ${fx.head} into origin/main`), local.out);
-    assert.doesNotMatch(local.out, /gh pr merge/);
+    assert.doesNotMatch(local.out, /pulls\/42\/merge/);
     assert.deepEqual(writes(authored.calls), []);
     const plain = fakeGh(script(fx));
     const viaGh = await drive(fx, { gh: plain, dryRun: true });
-    assert.match(viaGh.out, /path: gh pr merge \(no merge\.author configured/);
+    assert.match(viaGh.out, /path: GitHub merge API \(no merge\.author configured/);
     assert.deepEqual(writes(plain.calls), []);
   } finally {
     cleanup(fx);
@@ -668,7 +699,7 @@ test("no coduo-land-pr review at the PR's head waits on both merge paths, names 
       assert.equal(code, 1, out);
       assert.match(out, /^WAIT land-pr-review: .*\/coduo-land-pr 42/m);
       assert.match(out, /refused — waiting on land-pr-review/);
-      assert.equal(gh.calls.some((call) => /^gh pr (merge|ready) /.test(call)), false, gh.calls.join("\n"));
+      assert.equal(gh.calls.some((call) => MERGE_CALL.test(call) || READY_CALL.test(call)), false, gh.calls.join("\n"));
       assert.equal(git(fx.root, "ls-remote", "origin", "refs/heads/main"), before, "nothing was pushed to the base");
     } finally {
       cleanup(fx);
@@ -688,8 +719,8 @@ test("a red mergeChecks status refuses on both merge paths and merges nothing", 
       const { code, out } = await drive(fx, { gh, config, wait: 8 });
       assert.equal(code, 1, out);
       assert.match(out, /^FAIL merge-checks: .*journeys: failed/m);
-      assert.match(gh.comments[0], /failed: merge-checks\./);
-      assert.equal(gh.calls.some((call) => /^gh pr (merge|ready) /.test(call)), false, gh.calls.join("\n"));
+      assert.match(gh.comments[0], /failed: (?:ci-green, )?merge-checks\./);
+      assert.equal(gh.calls.some((call) => MERGE_CALL.test(call) || READY_CALL.test(call)), false, gh.calls.join("\n"));
       assert.equal(git(fx.root, "ls-remote", "origin", "refs/heads/main"), before, "nothing was pushed to the base");
     } finally {
       cleanup(fx);
@@ -700,15 +731,15 @@ test("a red mergeChecks status refuses on both merge paths and merges nothing", 
 test("a pending mergeChecks status waits like pending CI, and merges under --wait once it is green", async () => {
   const fx = makeRun();
   try {
-    let reads = 0;
-    const statuses = () => [journeys((reads += 1) === 1 ? "pending" : "success")];
+    let polls = 0;
+    const statuses = () => [journeys(polls === 0 ? "pending" : "success")];
     const gh = fakeGh(script(fx, { mergeChecks: JOURNEYS_CHECK, statuses }));
     let clock = 0;
-    const { code, out } = await drive(fx, { gh, wait: 8, sleep: async (ms) => { clock += ms; }, now: () => clock });
+    const { code, out } = await drive(fx, { gh, wait: 8, sleep: async (ms) => { clock += ms; polls += 1; }, now: () => clock });
     assert.equal(code, 0, out);
     assert.match(out, /^WAIT merge-checks: .*journeys: pending/m);
     assert.match(out, /^PASS merge-checks: journeys green/m);
-    assert.equal(reads, 2);
+    assert.equal(polls, 1);
   } finally {
     cleanup(fx);
   }
