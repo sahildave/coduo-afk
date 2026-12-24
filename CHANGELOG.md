@@ -4,6 +4,7 @@
 
 - **A project lists its cloud repositories once, in `cloud.repositories` (2026-12-24).**
   A scheduled task attaches only the repositories it names, not its environment's, and `afk cloud` attached the project, the marketplace and whatever `--also` was typed that time, so a repository left off one command was missing from that run. New optional key in `.afk-setup/config.yaml`: `cloud:` with `repositories: [owner/name, …]` indented under it (a `.git` suffix is dropped). `afk cloud` attaches them after the marketplace, and `--also` still adds more. It reads the list only from a checkout whose `origin` is the project. A `cloud:` block that is not a mapping with that one key, or a list entry that is not `owner/name`, is a config error. `afk cloud` now reads the config, so an error anywhere in it stops `afk cloud` too. A task printed before keeps its old list: print it again and update the task.
+
 - **A long system prompt no longer stops an agent from starting on Linux (2026-12-24).**
   The direct runtime put the prompt into the agent's command, and Linux refuses a single argument of 128 KB or more, so a ticket whose paths cover many apps failed with `E2BIG`. The text now goes to `<stream file>.system-prompt.md` in the attempt's run folder, passed with `--append-system-prompt-file`. No config change.
 
