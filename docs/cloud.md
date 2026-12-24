@@ -95,7 +95,6 @@ Never use `afk start` here. It detaches the run, and an idle session's machine p
   ```
 
   - Pass `--base=<branch>` again if the first run had it.
-
   - Use it only when the other machine is gone or its run is stopped. The runner cannot check that, so
     without the flag `afk epic` refuses to start. If both do run, the second to push is refused.
   - It keeps a ticket only if the branch's progress table says it finished and the runner's own commits

@@ -72,7 +72,7 @@ ${projectIsMarketplace ? "" : `${MARKETPLACE_REPO} is there to be read: push not
 1. Check that ${marketplaceCheckout} exists. If it is missing, say so first and stop.
 2. Go into the project and check out the base: \`cd ${checkout} && git fetch origin ${base} && git checkout ${base} && git merge --ff-only origin/${base}\`. Run every later command from there.
 3. Read the epic and its tickets: \`gh api repos/${project}/issues/${epic}\` and \`gh api --paginate repos/${project}/issues/${epic}/sub_issues\`. If they name work that must already be on ${base}, check that it is there. If it is not, report what is missing and stop.
-4. Set the project up. First run its own cloud setup, if it has one: \`scripts/cloud-setup.sh\`, or what the \`SessionStart\` hook in \`.claude/settings.json\` runs. Then look at \`worktreeSetup\` in \`.afk-setup/config.yaml\`: every path under \`link\` and \`copy\` must exist in this checkout, or every builder fails. Create what is missing, for example \`node_modules\` with \`npm ci\` or the lockfile's own package manager. Then run each command under \`run\`, in order. Name in your first message anything you could not create.
+4. Set the project up. First run its own cloud setup, if it has one: \`scripts/cloud-setup.sh\`, or what the \`SessionStart\` hook in \`.claude/settings.json\` runs. Then look at \`worktreeSetup\` in \`.afk-setup/config.yaml\`: every path under \`link\` and \`copy\` must exist in this checkout, or every builder fails. Create what is missing, for example \`node_modules\` with \`npm ci\` or the lockfile's own package manager. Then run each command under \`run\`, in order. Never invent a secrets file such as \`.env.local\`. Name in your first message anything you could not create.
 5. Run \`claude plugin marketplace list\`. If \`${MARKETPLACE}\` is not in it, run \`claude plugin marketplace add ${marketplaceCheckout}\`. Add it by that path only: adding it by its GitHub name fails here with a settings conflict.
 6. In the project's committed \`.claude/settings.json\`, find each plugin under \`enabledPlugins\` that is \`true\` and ends in \`@${MARKETPLACE}\`. Install each at user scope with \`claude plugin install <name>@${MARKETPLACE}\`.
 7. If a plugin does not install, name it in your first message and go on. A missing skill is not a reason to stop.
@@ -92,7 +92,7 @@ Then wait. The session wakes when the command ends, so do not poll. If the run s
 
 ## Tickets that belong to the Mac
 
-- A \`gate: before\` ticket that needs a Mac: the run parks there. Report and stop. The Mac builds it and closes out. At any other \`gate: before\` ticket, use the owner's answer if this message holds it under "For this run". If it does not, report and wait for the owner's word.
+- A \`gate: before\` ticket that needs a Mac: the run parks there. Report and stop. The Mac builds it and closes out. At any other \`gate: before\` ticket, use the owner's answer if this message holds it under "For this run": add \`--task=<id>\` to the launch command, and when that ends, run the launch command again without it. If it does not, report and wait for the owner's word.
 - The Mac check, a \`gate: after\` ticket: when only it is left, close out with Phase 5, steps 1 to 7, of the \`coduo-afk\` skill. The epic is not closed yet and \`afk close --redo\` refuses that, so step 6 is a rerun of the launch command without \`--accept\`.
 
 If you do not have that skill, close out like this, where \`afk\` is \`node ${RUNNER_DIR}/afk.mjs\`:
