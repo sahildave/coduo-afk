@@ -1427,6 +1427,26 @@ test("a report that arrives only in the messages is the normal path, not a probl
   rmSync(root, { recursive: true, force: true });
 });
 
+test("a later message with an unrelated JSON block does not displace the report", async () => {
+  const root = workspace();
+  let spawns = 0;
+  const report = await runVerifier({
+    root,
+    config: {},
+    dag: DAG,
+    scratchReportPath: scratchPath(root),
+    runAgent: fakeAgent(() => {
+      spawns += 1;
+      return [agentText(), "Cleaned up:\n```json\n{}\n```\n"].map(streamWith).join("\n");
+    }),
+  });
+  assert.deepEqual(report.findings.map((finding) => finding.title), GOOD_BLOCK.findings.map((finding) => finding.title));
+  assert.equal(report.summary, GOOD_BLOCK.summary);
+  assert.deepEqual(report.problems, []);
+  assert.equal(spawns, 1, "a report already in hand is not nudged");
+  rmSync(root, { recursive: true, force: true });
+});
+
 test("a written report file beats the harvested text", async () => {
   const root = workspace();
   const scratch = scratchPath(root);

@@ -410,7 +410,7 @@ was doing its job the whole time and the runner was throwing the answer away.
 as an object, so widening the opener costs nothing: a ```` ```js ```` block simply
 fails JSON.parse and is skipped, which is what it was always meant to do.
 
-### `scripts/verifier.mjs`: `export const lastJsonBlock = (text) => {`
+### `scripts/verifier.mjs`: `export const lastJsonBlock = (text, accepts = () => true) => {`
 
 The last fenced block in the text that parses as a JSON object.
 
@@ -437,6 +437,13 @@ summary and findings".
 A block in the report's shape, even an empty one (#74): the keys a report
 carries, whatever their contents. Looser than `looksLikeReview`, which wants
 content, because a clean review of an epic with no criteria has none.
+
+### `scripts/verifier.mjs`: `const lastReportBlock = (text) => lastJsonBlock(text, reportShaped) ?? lastJsonBlock(text);`
+
+The report in the agent's messages: the last block in the report's shape, so a
+later message with an unrelated JSON object, even `{}`, does not replace it.
+With no such block the last object of any shape is used, as before. The parser
+and the nudge check both read through here, so they agree on what was reported.
 
 ### `scripts/verifier.mjs`: `const wholeJsonObject = (text) => {`
 
@@ -734,7 +741,8 @@ miss would cost the human the only artifact that ran.
 ### `scripts/verifier.mjs`: `file = "",`
 
 What the agent wrote to the scratch path the runner handed it, when it
-wrote anything. The file is the channel; `text` is the fallback behind it.
+wrote anything. The messages (`text`) are the normal channel (#90). A file is
+optional, and is read first when it holds a JSON object.
 
 ### `scripts/verifier.mjs`: `problems.push(`
 
@@ -748,8 +756,8 @@ The messages are the normal channel (#90): the built-in prompt asks for no
 file, because the shell check refuses a heredoc that holds JSON. A file at the
 scratch path is still read first when one is there, for a project prompt that
 asks for one. A stale timer that wakes the agent after it answers does not
-lose the report: every message is read and the last JSON block wins, so only a
-later reply that holds a JSON block of its own could displace it.
+lose the report: every message is read and the last report-shaped block wins,
+so only a later block in the report's own shape could displace it.
 The scratch file is a dedicated machine channel, so a whole-file JSON
 object is unambiguous. The transcript stays fenced-only because its prose
 may quote arbitrary JSON that is not the final report.
@@ -1297,7 +1305,7 @@ way — a review is never lost for want of a nudge.
 A report already in hand, by either channel, is never nudged: the wait is
 then chatter after the answer, and a nudge would buy a second session.
 
-### `scripts/verifier.mjs`: `return [lastJsonBlock(scratch) ?? wholeJsonObject(scratch), lastJsonBlock(reportText(raw))].some(counts);`
+### `scripts/verifier.mjs`: `return [lastJsonBlock(scratch) ?? wholeJsonObject(scratch), lastReportBlock(reportText(raw))].some(counts);`
 
 A REVIEW, not any fenced JSON: a quoted verification.json parses too.
 
@@ -1641,11 +1649,11 @@ An unknown commit or no repo at all. An unanswerable question is not evidence of
 
 ### `scripts/verifier.test.mjs`: `const scratchPath = (root) => join(root, "scratch-report.md");`
 
---------------------------------------------------------------------------- The report as a FILE, with the harvested prose as the fallback ---------------------------------------------------------------------------
+--------------------------------------------------------------------------- The report in the messages, with an optional FILE read first ---------------------------------------------------------------------------
 
-docs/failure-modes.md R1 again, one layer lower. "a report followed by post-answer chatter is still the report" above fixed the harvest by reading the whole transcript instead of the final message. It did not change the fact that the verdict travels as prose: anything that can wake an agent after it answers can still overwrite the answer, and an empty report reads as clean.
+docs/failure-modes.md R1 again, one layer lower. "a report followed by post-answer chatter is still the report" above fixed the harvest by reading the whole transcript instead of the final message. It did not change the fact that the verdict travels as prose: anything that could wake an agent after it answered could still overwrite the answer, and an empty report reads as clean.
 
-So the runner handed the agent a writable scratch path and asked for the fenced block to be written there as well. The shell check refused that heredoc on most closeouts, so since #90 the messages are the channel and the built-in prompt asks for no file. A file is still read if one is present, and is a `problem` only when it is present and unusable.
+So the runner handed the agent a writable scratch path and asked for the fenced block to be written there as well. The shell check refused that heredoc on most closeouts, so since #90 the messages are the channel and the built-in prompt asks for no file. The last report-shaped block in them wins, so a later unrelated JSON block does not overwrite the answer. A file is still read first if one is present, and is a `problem` only when it is present and unusable.
 
 ### `scripts/verifier.test.mjs`: `const root = workspace();`
 

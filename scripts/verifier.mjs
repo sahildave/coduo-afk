@@ -143,12 +143,12 @@ export const gateChecklist = (dag = {}) =>
 
 const FENCE_RE = /```[^\n]*\n([\s\S]*?)\n?```/g;
 
-export const lastJsonBlock = (text) => {
+export const lastJsonBlock = (text, accepts = () => true) => {
   const blocks = [...String(text ?? "").matchAll(FENCE_RE)].map((m) => m[1]);
   for (let i = blocks.length - 1; i >= 0; i -= 1) {
     try {
       const value = JSON.parse(blocks[i]);
-      if (value && typeof value === "object" && !Array.isArray(value)) return value;
+      if (value && typeof value === "object" && !Array.isArray(value) && accepts(value)) return value;
     } catch {
     }
   }
@@ -168,6 +168,8 @@ const reportShaped = (block) =>
     || Array.isArray(block.findings)
     || Array.isArray(block.criteria)
   );
+
+const lastReportBlock = (text) => lastJsonBlock(text, reportShaped) ?? lastJsonBlock(text);
 
 const wholeJsonObject = (text) => {
   try {
@@ -549,7 +551,7 @@ export const parseVerifierOutput = ({
   }
 
   const fileBlock = lastJsonBlock(file) ?? wholeJsonObject(file);
-  const block = fileBlock ?? lastJsonBlock(text);
+  const block = fileBlock ?? lastReportBlock(text);
   const reportChannel = meta.reportPath ? (fileBlock ? "file" : "transcript") : null;
   if (meta.reportPath && file !== null && !fileBlock) {
     problems.push(
@@ -1209,7 +1211,7 @@ export const runVerifier = async ({
     try {
       scratch = readFileSync(reportPath, "utf8");
     } catch {}
-    return [lastJsonBlock(scratch) ?? wholeJsonObject(scratch), lastJsonBlock(reportText(raw))].some(counts);
+    return [lastJsonBlock(scratch) ?? wholeJsonObject(scratch), lastReportBlock(reportText(raw))].some(counts);
   };
   let cwdHeld = true;
   const waiting = endsWaiting(raw);
