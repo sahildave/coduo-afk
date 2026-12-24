@@ -52,11 +52,25 @@ You merge the pull request on github.com.
 
 For a scheduled task, run `afk cloud <n> --environment=env_…` in the project's checkout on your machine.
 It prints the JSON body for the `RemoteTrigger` tool's `create`, with the repositories and a brief that
-covers the steps below. It starts nothing. Add `--at=<UTC time>` to start the run at a set time, and
+covers the steps below. It starts nothing.
+
+A scheduled task attaches only its own repositories, not the environment's list. So list every other
+repository the project's runs need in its `.afk-setup/config.yaml`, once, instead of typing `--also`
+each time:
+
+```yaml
+cloud:
+  repositories: [acme/api, acme/shared-kits]
+```
+
+`afk cloud` attaches the project, then the marketplace, then these, then whatever `--also=owner/name,…`
+adds for this run only. It reads the list from the checkout you run it in, and only when that checkout's
+`origin` is the project; with `--repo` naming another project, pass that project's list with `--also`. Add `--at=<UTC time>` to start the run at a set time, and
 `--note="…"` for what only this run needs to know, such as an answer already given for a gate. By hand:
 
 1. Attach two repositories to the session, always: the project, on its base branch, and the plugin
-   marketplace `sahildave/coduo-agents-marketplace`. The marketplace is private, so the run can
+   marketplace `sahildave/coduo-agents-marketplace`. Attach those in the project's `cloud.repositories`
+   too. The marketplace is private, so the run can
    read it only when it is attached, and without it the run finds none of the skills.
    - A session with several repositories attached starts in the home folder, with the checkouts side by
      side (`/home/user/<repo>`), and runs no repository's hooks. So the project's own setup (`npm ci`,

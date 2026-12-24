@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { isMainModule, parseArgv, run } from "./lib.mjs";
+import { REPO_SLUG, configPath, existsSync, isMainModule, loadConfig, parseArgv, run } from "./lib.mjs";
 
 export const MARKETPLACE_REPO = "sahildave/coduo-agents-marketplace";
 export const CLOUD_FLAGS = ["repo", "also", "environment", "base", "instructions", "note", "at"];
@@ -28,7 +28,7 @@ export const cloudRepos = (project, also = []) =>
 
 const requireSlug = (flag, value) => {
   const slug = value.replace(/\.git$/, "");
-  if (!/^[\w.-]+\/[\w.-]+$/.test(slug)) throw new Error(`--${flag} needs owner/name, and got "${value}".`);
+  if (!REPO_SLUG.test(slug)) throw new Error(`--${flag} needs owner/name, and got "${value}".`);
   return slug;
 };
 
@@ -158,10 +158,21 @@ export const cloudTask = ({ epic, project, also = [], environment, base = "main"
   };
 };
 
+const originOf = (cwd) => slugFromRemote(run("git remote get-url origin", { cwd }).stdout);
+
 const projectFromCheckout = (cwd) => {
-  const slug = slugFromRemote(run("git remote get-url origin", { cwd }).stdout);
+  const slug = originOf(cwd);
   if (!slug) throw new Error("this folder has no GitHub `origin` remote. Run it from the project's checkout, or pass --repo=owner/name.");
   return slug;
+};
+
+export const configuredRepos = (cwd, project) => {
+  const top = run("git rev-parse --show-toplevel", { cwd });
+  if (top.status !== 0) return [];
+  const checkout = top.stdout.trim();
+  const origin = originOf(checkout);
+  if (!origin || !sameRepo(origin, project) || !existsSync(configPath(checkout))) return [];
+  return (loadConfig(checkout).cloud?.repositories ?? []).map((slug) => slug.replace(/\.git$/, ""));
 };
 
 export const cloudTaskFromArgv = (argv, { cwd = process.cwd(), now = new Date() } = {}) => {
@@ -172,10 +183,12 @@ export const cloudTaskFromArgv = (argv, { cwd = process.cwd(), now = new Date() 
   if (!flags.environment) throw new Error("--environment=env_... is required: it names the cloud environment the run starts in.");
   if (!/^env_\w+$/.test(flags.environment)) throw new Error(`--environment needs an id that starts with env_, and got "${flags.environment}".`);
   if (flags.base && !/^[\w./-]+$/.test(flags.base)) throw new Error(`--base needs a branch name, and got "${flags.base}".`);
+  const project = flags.repo ? requireSlug("repo", flags.repo) : projectFromCheckout(cwd);
+  const also = (flags.also ?? "").split(",").map((slug) => slug.trim()).filter(Boolean).map((slug) => requireSlug("also", slug));
   return cloudTask({
     epic,
-    project: flags.repo ? requireSlug("repo", flags.repo) : projectFromCheckout(cwd),
-    also: (flags.also ?? "").split(",").map((slug) => slug.trim()).filter(Boolean).map((slug) => requireSlug("also", slug)),
+    project,
+    also: [...configuredRepos(cwd, project), ...also],
     environment: flags.environment,
     base: flags.base,
     instructions: flags.instructions,

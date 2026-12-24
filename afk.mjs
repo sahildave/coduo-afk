@@ -695,13 +695,16 @@ export const HELP_SECTIONS = {
                                tool's \`create\`. Calls no API and starts
                                nothing. Run it from the project's checkout. The
                                task attaches the project's repository and
-                               sahildave/coduo-agents-marketplace, always.
+                               sahildave/coduo-agents-marketplace, always, then
+                               \`cloud.repositories\` from the checkout's
+                               .afk-setup/config.yaml.
                                  --environment=<id>   required: the cloud
                                        environment, env_...
                                  --repo=<owner/name>  default: the \`origin\`
                                        remote's repository
                                  --also=<owner/name>[,<owner/name>]
-                                       attach more repositories
+                                       attach more repositories, on top
+                                       of \`cloud.repositories\`
                                  --base=<branch>      default: main
                                  --instructions="<text>"
                                        passed to \`afk epic\` in the cloud
