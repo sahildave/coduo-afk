@@ -68,6 +68,8 @@ covers the steps below. It starts nothing. Add `--at=<UTC time>` to start the ru
    - Ask Claude to install, at user scope, each plugin that the project's `.claude/settings.json` enables
      from `coduo-agents`. If `claude plugin marketplace list` does not show `coduo-agents`, add it by the
      path of the attached checkout. Adding it by its GitHub name fails there with a settings conflict.
+   - Then ask Claude to load the `coduo-afk` skill with the Skill tool. If it is not available, the run
+     goes on without it. Its check-in, `afk start` and Mac steps are for a run on a Mac; this page wins.
 2. Ask Claude to clone the runner, the public repository `sahildave/coduo-afk`, inside the session
    but outside the project's checkout.
 3. Ask Claude to run `node <path to coduo-afk>/afk.mjs epic <n> --runtime=direct` from the project
@@ -75,8 +77,15 @@ covers the steps below. It starts nothing. Add `--at=<UTC time>` to start the ru
    - `--runtime=direct` is needed because no herdr server runs in the cloud: preflight refuses a
      project whose config sets `agent.runtime: herdr`.
    - If the project's base branch is not `main`, add `--base=<branch>`. The default is `main`.
-4. Wait. The session wakes when the command ends. Do not poll: each wake re-reads the conversation
-   from cache.
+4. Ask Claude to arm a check-in right after the launch: `sleep 3000` with the Bash tool, with
+   `run_in_background: true` and `timeout: 3600000` (the default timeout would stop it after 10 minutes).
+   - When it fires, Claude reads `afk status` and the last 40 lines of `.afk/agent-auto.log`, posts at most
+     five lines (time and tally, builders in flight, what changed), and arms it again.
+   - It stops when the epic closes, parks on a gate it reported, or stops on a refusal.
+   - Why 50 minutes: a one-hour prompt cache is then still warm, so the check-in re-reads the conversation
+     cheaply and restarts the hour. After a longer gap the whole conversation is processed again at full
+     price. Do not poll in between: each check-in adds to what is re-read.
+   - The session still wakes at once when the launch command ends.
 
 Never use `afk start` here. It detaches the run, and an idle session's machine pauses after about
 5 minutes and loses detached processes.

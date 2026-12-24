@@ -2,6 +2,9 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **The brief from `afk cloud` loads the `coduo-afk` skill and checks in every 50 minutes (2026-12-24).**
+  The session loads the skill before the launch and goes on without it if it is missing. After the launch it runs `sleep 3000` in the background, posts at most five lines when that fires, and arms it again, so the conversation is re-read before a one-hour prompt cache expires. It used to wait until the run ended. A task that already exists keeps its old brief: print it again and update the task. No config change.
+
 - **The closeout verifier's report is its final message, not a file (2026-12-24).**
   The built-in prompt asked for the report in a scratch file as well, and the shell check refused that write on most runs. It now asks for the fenced `json` block only, and `problems` no longer says "nothing usable at …" when there is no file. A report file is still read if one is present, and one that cannot be used is still a problem. The prompt also tells the verifier to run one plain command per call. If your project overrides `prompts/verifier.md`, remove its report-file step; `@@AFK_REPORT_PATH@@` still works. No config change.
 

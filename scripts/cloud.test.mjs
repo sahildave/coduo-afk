@@ -95,6 +95,29 @@ test("the brief adds the marketplace by its checkout's path and never by its Git
   assert.doesNotMatch(text, /undefined/);
 });
 
+test("the brief loads the coduo-afk skill after the plugins and before the launch, and wins where they disagree", () => {
+  const text = brief(task(ENV, "--repo=acme/shop"));
+  const plugins = text.indexOf("claude plugin install");
+  const skill = text.indexOf("Load the `coduo-afk` skill with the Skill tool");
+  assert.ok(plugins > 0 && skill > plugins, "the skill is not loaded after the plugins are installed");
+  assert.ok(skill < text.indexOf("## Launch"), "the skill is not loaded before the launch");
+  assert.match(text, /If it is not available, say so in your first message and go on/);
+  assert.match(text, /Where the skill and this message disagree, this message wins/);
+});
+
+test("the brief arms a check-in after the launch that fires inside the one-hour cache and outlives its own sleep", () => {
+  const text = brief(task(ENV, "--repo=acme/shop"));
+  const checkIn = text.slice(text.indexOf("epic 167 --base=main"));
+  const [, seconds, timeout] = /`sleep (\d+)` with the Bash tool, with `run_in_background: true` and `timeout: (\d+)`/.exec(checkIn) ?? [];
+  assert.equal(seconds, "3000");
+  assert.ok(Number(timeout) > Number(seconds) * 1000, "the Bash timeout would stop the sleep before it fires");
+  assert.match(checkIn, /afk\.mjs status` and `tail -n 40 \.afk\/agent-auto\.log`/);
+  assert.match(checkIn, /at most five lines/);
+  assert.match(checkIn, /Arm it again/);
+  assert.match(checkIn, /Stop when the epic closes, when the run parks on a gate you have reported, or when it stops on a refusal/);
+  assert.match(checkIn, /wakes at once when the command ends/);
+});
+
 test("--note reaches the run's brief and stays out of the builders' launch command", () => {
   const text = brief(task(ENV, "--repo=acme/shop", "--note=The owner released #12."));
   assert.ok(text.endsWith("## For this run\n\nThe owner released #12."));
