@@ -1,5 +1,5 @@
 import { agentConfig, agentProcessName, codexOverrides, mergerProcessName, resolveBackend, root, shellQuote } from './lib.mjs';
-import { hostInventory, laneContextSettings, laneInstructions } from './lane-context.mjs';
+import { describeLaneInstructions, hostInventory, laneContextSettings, laneInstructionPlan, laneInstructions } from './lane-context.mjs';
 import { criticalModel } from './builder-routing.mjs';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -534,15 +534,24 @@ let host = null;
 const hostInstruction = () =>
   (host ??= readFileSync(defaultPromptPath('_host'), 'utf8').trim());
 
-let repoInstructionsMemo = null;
-const repoInstructions = () => (repoInstructionsMemo ??= process.env.AFK_CONTEXT_HOME
-  ? laneInstructions(process.env.AFK_CONTEXT_HOME)
-  : laneInstructions(root));
+const repoInstructionsMemo = new Map();
+const repoInstructions = (scope) => {
+  const home = process.env.AFK_CONTEXT_HOME || root;
+  const key = JSON.stringify([home, scope ?? null]);
+  if (!repoInstructionsMemo.has(key)) {
+    const plan = laneInstructionPlan(home, scope);
+    repoInstructionsMemo.set(key, { text: laneInstructions(home, scope, plan), summary: describeLaneInstructions(home, plan) });
+  }
+  return repoInstructionsMemo.get(key);
+};
 
-const appendedSystemPrompt = (role) =>
-  [role.unattended ? unattendedInstruction() : '', hostInstruction(), repoInstructions()].filter(Boolean).join('\n\n');
+const appendedSystemPrompt = (role, scope) => {
+  const repo = repoInstructions(scope);
+  console.error(`ROLES: ${role.name} ${repo.summary}`);
+  return [role.unattended ? unattendedInstruction() : '', hostInstruction(), repo.text].filter(Boolean).join('\n\n');
+};
 
-export const roleAgent = (role, config, backend = undefined, projectRoot = root, lane = null) => {
+export const roleAgent = (role, config, backend = undefined, projectRoot = root, lane = null, scope = null) => {
   const agent = agentConfig(config, backend ?? resolveBackend());
   if (agent.backend === 'codex') return codexRoleAgent(role, agent, config);
   const override = config?.roles?.[role.name] ?? {};
@@ -554,7 +563,7 @@ export const roleAgent = (role, config, backend = undefined, projectRoot = root,
     ...(reasoningEffort ? { reasoningEffort } : {}),
     ...(role.timeoutMs ? { timeoutMs: role.timeoutMs } : {}),
     settings: settingsArg(role, config, undefined, projectRoot, lane),
-    appendSystemPrompt: appendedSystemPrompt(role),
+    appendSystemPrompt: appendedSystemPrompt(role, scope),
     ...(role.permissions.bypassPermissions === false ? { bypassPermissions: false } : {}),
   };
 };

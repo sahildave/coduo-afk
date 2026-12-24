@@ -838,19 +838,22 @@ The runner's own rules about the host machine (simulators), for every Claude
 role. Lanes no longer load the operator's home CLAUDE.md, so the few of its
 rules that lanes must keep ride here instead.
 
-### `scripts/roles.mjs`: `let repoInstructionsMemo = null;`
+### `scripts/roles.mjs`: `const repoInstructionsMemo = new Map();`
 
 The repo's instruction files (AGENTS.md, CLAUDE.md, nested ones, their
-includes), read once per process. Claude Code's own CLAUDE.md loading is off
+includes), read once per process per scope (ADR 0005, `laneInstructionPlan`),
+so two lanes with different "Allowed paths" get different blocks. Claude Code's own CLAUDE.md loading is off
 for every runner agent (`laneContextSettings`), so this is how a rule the repo
 makes mandatory reaches a role. Same `AFK_CONTEXT_HOME` switch as the
 inventory, so the self-test suite never reads a real repo's files by accident.
 
-### `scripts/roles.mjs`: `const appendedSystemPrompt = (role) =>`
+### `scripts/roles.mjs`: `const appendedSystemPrompt = (role, scope) => {`
 
 What a Claude role gets through `--append-system-prompt`: the standing
 instruction for an unattended role, then the host rules and the repo's
-instruction files for every role.
+instruction files for every role, scoped to `scope`. It logs one `ROLES:` line
+on stderr naming the files inlined and pointed to; stderr, because `afk verify
+--json` prints its report on stdout.
 
 ### `scripts/roles.mjs`: `const agent = agentConfig(config, backend ?? resolveBackend());`
 
