@@ -2,6 +2,9 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **The brief from `afk cloud` loads the `coduo-afk` skill and checks in every 50 minutes (2026-12-24).**
+  The session loads the skill before the launch and goes on without it if it is missing. After the launch it runs `sleep 3000` in the background, posts at most five lines when that fires, and arms it again, so the conversation is re-read before a one-hour prompt cache expires. It used to wait until the run ended. A task that already exists keeps its old brief: print it again and update the task. No config change.
+
 - **Every `AGENTS.md` and `.afk-setup/` folder is protected, at any depth (2026-12-24).**
   Only the root ones were, so in a repository with several apps a builder could rewrite `game-blocks/AGENTS.md` and the edit was kept. The runner now reverts it, and `afk validate` refuses a ticket whose acceptance criteria name such a path, as it does for the root file. A builder cannot add a new app's `AGENTS.md` either: write it by hand. No config change. If your project overrides `prompts/implementer.md` or `prompts/integrator.md`, change its list of paths to match.
 
