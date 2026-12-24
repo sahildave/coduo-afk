@@ -647,8 +647,8 @@ Codex path is unchanged.
 
 FAIL DIRECTION: open. A file out of scope is never dropped or truncated, only
 pointed to, so a lane that wanders into another folder still learns that
-rules exist there. Unverified: whether a lane reads a pointed-to file before
-it edits under that folder.
+rules exist there. Checked with one real builder on 2026-12-24: its first tool
+call read the pointed-to file, before any edit under that folder.
 
 ### `scripts/lane-context.mjs`: `const REFERENCE_HOPS = 2;`
 
