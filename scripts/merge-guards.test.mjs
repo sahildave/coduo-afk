@@ -372,13 +372,20 @@ const CI_HEAD = "a".repeat(40);
 const CI_MIDDLE = "b".repeat(40);
 const CI_CODE = "c".repeat(40);
 const checkRun = (name, conclusion, extra = {}) => ({ name, status: "COMPLETED", conclusion, startedAt: "2026-12-23T02:00:00Z", checkSuite: { workflowRun: null }, ...extra });
-const rollup = (nodes, hasNextPage = false) => ({ data: { repository: { object: { statusCheckRollup: nodes.length ? { contexts: { pageInfo: { hasNextPage }, nodes } } : null } } } });
+const restRuns = (nodes) => ({
+  total_count: nodes.length,
+  check_runs: nodes.map(({ name, status, conclusion, startedAt }) => ({ name, status: status.toLowerCase(), conclusion: conclusion?.toLowerCase() ?? null, started_at: startedAt, check_suite: { id: 1 } })),
+});
+const restStatuses = (nodes) => ({ total_count: nodes.length, statuses: nodes.map(({ context, state }) => ({ context, state: state.toLowerCase() })) });
 const ciHistory = ({ head = [], commits, at = {} }) => fakeGh([
   readyPrList,
   checks(head),
   [/^gh api 'repos\/acme\/app\/pulls\/42'/, { stdout: JSON.stringify({ commits: commits.length + 1, head: { sha: CI_HEAD } }) }],
   ...commits.map(({ sha, files, parents }) => [new RegExp(`/commits/${sha}'`), { stdout: JSON.stringify({ files: files.map((filename) => ({ filename })), parents: parents.map((parent) => ({ sha: parent })) }) }]),
-  ...Object.entries(at).map(([sha, answer]) => [new RegExp(`graphql.*sha=${sha}`), Array.isArray(answer) ? { stdout: JSON.stringify(rollup(answer)) } : answer]),
+  ...Object.entries(at).flatMap(([sha, answer]) => [
+    [new RegExp(`/commits/${sha}/check-runs\\?`), Array.isArray(answer) ? { stdout: JSON.stringify(restRuns(answer.filter((node) => !node.context))) } : answer],
+    [new RegExp(`/commits/${sha}/status\\?`), Array.isArray(answer) ? { stdout: JSON.stringify(restStatuses(answer.filter((node) => node.context))) } : answer],
+  ]),
 ]);
 const statusCommit = { sha: CI_HEAD, files: ["docs/progress.md"], parents: [CI_CODE] };
 
@@ -472,8 +479,8 @@ test("ci-green: earlier checks that cannot all be read are not counted, and the 
   const fx = makeRepo();
   try {
     for (const [answer, reason] of [
-      [{ status: 1, stderr: "gh: Bad Gateway (HTTP 502)" }, /zero checks.*could not read the checks of cccccccccccc \(gh: Bad Gateway/],
-      [{ stdout: JSON.stringify(rollup([checkRun("check", "SUCCESS")], true)) }, /zero checks.*more than 100/],
+      [{ status: 1, stderr: "gh: Bad Gateway (HTTP 502)" }, /zero checks.*could not read the checks on cccccccccccc: gh: Bad Gateway/],
+      [{ stdout: JSON.stringify({ ...restRuns([]), total_count: 101 }) }, /zero checks.*GitHub listed 0 of 101/],
     ]) {
       const refused = guard("ci-green", fx, { gh: ciHistory({ commits: [statusCommit], at: { [CI_CODE]: answer } }) });
       assert.equal(refused.status, "fail", refused.evidence);

@@ -1,4 +1,5 @@
 import { parseYamlSubset } from "./epic-spec.mjs";
+import { readChecksAt } from "./gh-rest.mjs";
 import { isStatusFlushCommit, run, shellQuote, validateMergeChecksConfig } from "./lib.mjs";
 
 const CONFIG_PATH = ".afk-setup/config.yaml";
@@ -6,6 +7,7 @@ const HAS_MERGE_CHECKS = /^(["']?)mergeChecks\1[ \t]*:/m;
 const COMPARE_FILES_LIMIT = 300;
 const COMMIT_FILES_LIMIT = 300;
 const GH_OUTPUT_LIMIT_BYTES = 256 * 1024 * 1024;
+const PAGE_SIZE = 100;
 const FAILED_STATES = new Set(["failure", "error"]);
 
 const pass = (evidence) => ({ status: "pass", evidence });
@@ -25,7 +27,16 @@ const ghReader = (gh) => {
     const body = text(args, what);
     try { return JSON.parse(body); } catch { throw unreadable(what, "gh did not answer with JSON"); }
   };
-  const pages = (path, what) => json(["--paginate", "--slurp", `${path}?per_page=100`], what);
+  const pages = (path, what, rowsOf = (page) => page) => {
+    const found = [];
+    for (let page = 1; ; page += 1) {
+      const body = json([`${path}?per_page=${PAGE_SIZE}&page=${page}`], what);
+      const rows = rowsOf(body);
+      if (!Array.isArray(rows)) throw unreadable(what, "GitHub did not answer with a list");
+      found.push(body);
+      if (rows.length < PAGE_SIZE) return found;
+    }
+  };
   return { text, json, pages };
 };
 
@@ -91,41 +102,7 @@ const runBeforeStatusCommits = ({ head, prCommits, commitAt, runAt }) => {
 
 const commitReader = ({ json }, api) => (sha) => json([`${api}/commits/${sha}`], `the files commit ${short(sha)} changed`);
 
-const CHECKS_AT_COMMIT = `query($owner: String!, $name: String!, $sha: GitObjectID!) {
-  repository(owner: $owner, name: $name) { object(oid: $sha) { ... on Commit { statusCheckRollup { contexts(first: 100) {
-    pageInfo { hasNextPage }
-    nodes {
-      ... on CheckRun { name status conclusion startedAt checkSuite { workflowRun { event workflow { name } } } }
-      ... on StatusContext { context state }
-    }
-  } } } } }
-}`;
-
-const startOf = ({ startedAt }) => (startedAt ? Date.parse(startedAt) : Infinity);
-
-const latestRuns = (nodes) => {
-  const latest = new Map();
-  for (const node of nodes) {
-    const workflow = node.checkSuite?.workflowRun;
-    const key = JSON.stringify([node.context ?? null, node.name ?? null, workflow?.workflow?.name ?? null, workflow?.event ?? null]);
-    if (!latest.has(key) || startOf(node) > startOf(latest.get(key))) latest.set(key, node);
-  }
-  return [...latest.values()];
-};
-
-const ciChecksAt = ({ json }, repo) => (sha) => {
-  const what = `the checks of ${short(sha)}`;
-  const [owner, name] = repo.split("/");
-  const answer = json(["graphql", "-f", `owner=${owner}`, "-f", `name=${name}`, "-f", `sha=${sha}`, "-f", `query=${CHECKS_AT_COMMIT}`], what);
-  const commit = answer.data?.repository?.object;
-  if (!commit) throw unreadable(what, "GitHub does not know the commit");
-  const contexts = commit.statusCheckRollup?.contexts;
-  if (contexts?.pageInfo.hasNextPage) throw unreadable(what, "it has more than 100");
-  return latestRuns(contexts?.nodes ?? []).map((node) => ({
-    name: node.context ?? node.name,
-    state: node.state ?? (node.status === "COMPLETED" ? node.conclusion : node.status),
-  }));
-};
+const ciChecksAt = (gh, repo) => (sha) => readChecksAt({ repo, sha, exec: gh });
 
 export const checkStates = (checks) => checks.map(({ state }) => String(state ?? "").toUpperCase());
 
@@ -137,7 +114,7 @@ export const ciBeforeStatusCommits = ({ repo, number, headChecks, gh = run }) =>
     const api = `repos/${repo}`;
     const pull = reader.json([`${api}/pulls/${number}`], `PR ${number}`);
     const head = pull.head.sha;
-    const checksAt = ciChecksAt(reader, repo);
+    const checksAt = ciChecksAt(gh, repo);
     const earlier = runBeforeStatusCommits({
       head,
       prCommits: pull.commits,
@@ -194,7 +171,7 @@ const readMergeChecks = ({ repo, number, head, gh, ciRunning }) => {
   const statusesByCommit = new Map();
   const statusesAt = (sha) => {
     if (!statusesByCommit.has(sha)) {
-      statusesByCommit.set(sha, pages(`${api}/commits/${sha}/status`, `the commit statuses of ${short(sha)}`).flatMap((page) => page.statuses));
+      statusesByCommit.set(sha, pages(`${api}/commits/${sha}/status`, `the commit statuses of ${short(sha)}`, (page) => page?.statuses).flatMap((page) => page.statuses));
     }
     return statusesByCommit.get(sha);
   };

@@ -38,3 +38,72 @@ export const postIssueComment = ({ repo = CHECKOUT_REPO, number, path, exec = ru
 
 export const editIssueComment = ({ repo = CHECKOUT_REPO, commentId, path, exec = run, cwd }) =>
   exec(`gh api -X PATCH ${shellQuote(`repos/${repo}/issues/comments/${commentId}`)} -F ${shellQuote(`body=@${path}`)} --jq .html_url`, inDir(cwd));
+
+const pagedRows = ({ path, key, what, exec, cwd }) => {
+  const rows = [];
+  for (let page = 1; ; page += 1) {
+    const found = restGet({ path: `${path}?per_page=${PAGE_SIZE}&page=${page}`, what, exec, cwd });
+    const list = found?.[key];
+    if (!Array.isArray(list) || !Number.isInteger(found.total_count)) throw new Error(`gh could not ${what}: GitHub did not answer with ${key}`);
+    rows.push(...list);
+    if (rows.length >= found.total_count) return rows;
+    if (list.length === 0) throw new Error(`gh could not ${what}: GitHub listed ${rows.length} of ${found.total_count}`);
+  }
+};
+
+const startedAt = (row) => (row.started_at ? Date.parse(row.started_at) : Infinity);
+
+const latestPerSuite = (runs) => {
+  const latest = new Map();
+  for (const row of runs) {
+    const key = JSON.stringify([row.name, row.check_suite?.id ?? null]);
+    if (!latest.has(key) || startedAt(row) > startedAt(latest.get(key))) latest.set(key, row);
+  }
+  return [...latest.values()];
+};
+
+const runState = ({ status, conclusion }) => String(status === "completed" ? conclusion ?? "" : status ?? "").toUpperCase();
+
+export const readChecksAt = ({ repo, sha, exec = run, cwd }) => {
+  const what = `read the checks on ${String(sha).slice(0, 12)}`;
+  const runs = pagedRows({ path: `repos/${repo}/commits/${sha}/check-runs`, key: "check_runs", what, exec, cwd });
+  const statuses = pagedRows({ path: `repos/${repo}/commits/${sha}/status`, key: "statuses", what, exec, cwd });
+  return [
+    ...latestPerSuite(runs).map((row) => ({ name: row.name, state: runState(row) })),
+    ...statuses.map((row) => ({ name: row.context, state: String(row.state ?? "").toUpperCase() })),
+  ];
+};
+
+const asAuthor = (row) => ({ author: { login: row.user?.login ?? "unknown" }, authorAssociation: row.author_association });
+
+export const readPullRequest = ({ repo, number, exec = run, cwd }) => {
+  const pull = restGet({ path: `repos/${repo}/pulls/${number}`, what: `read ${repo}#${number}`, exec, cwd });
+  const reviews = restList({ path: `repos/${repo}/pulls/${number}/reviews`, what: `read the reviews on ${repo}#${number}`, exec, cwd });
+  const comments = restList({ path: `repos/${repo}/issues/${number}/comments`, what: `read the comments on ${repo}#${number}`, exec, cwd });
+  return {
+    number: pull.number,
+    state: pull.merged_at ? "MERGED" : String(pull.state ?? "").toUpperCase(),
+    isDraft: Boolean(pull.draft),
+    title: pull.title,
+    body: pull.body ?? "",
+    baseRefName: pull.base.ref,
+    headRefName: pull.head.ref,
+    headRefOid: pull.head.sha,
+    isCrossRepository: pull.head.repo?.full_name !== pull.base.repo.full_name,
+    author: { login: pull.user?.login ?? "unknown" },
+    reviews: reviews.map((row) => ({ ...asAuthor(row), state: row.state, body: row.body ?? "", submittedAt: row.submitted_at })),
+    comments: comments.map((row) => ({ ...asAuthor(row), body: row.body ?? "", createdAt: row.created_at })),
+  };
+};
+
+export const mergeCommand = ({ repo, number, method, head }) =>
+  `gh api -X PUT ${shellQuote(`repos/${repo}/pulls/${number}/merge`)} -f ${shellQuote(`merge_method=${method}`)} -f ${shellQuote(`sha=${head}`)}`;
+
+export const recentMergeCommits = ({ repo, count, exec = run, cwd }) => {
+  const pulls = restGet({ path: `repos/${repo}/pulls?state=closed&sort=updated&direction=desc&per_page=${PAGE_SIZE}`, what: "read the last closed PRs", exec, cwd });
+  if (!Array.isArray(pulls)) throw new Error("gh could not read the last closed PRs: GitHub did not answer with a list");
+  return pulls.filter((pull) => pull.merged_at && pull.merge_commit_sha).slice(0, count).map((pull) => {
+    const commit = restGet({ path: `repos/${repo}/commits/${pull.merge_commit_sha}`, what: `read the merge commit of #${pull.number}`, exec, cwd });
+    return { number: pull.number, mergeCommit: { messageHeadline: String(commit.commit?.message ?? "").split("\n")[0], parents: { totalCount: commit.parents?.length ?? 0 } } };
+  });
+};

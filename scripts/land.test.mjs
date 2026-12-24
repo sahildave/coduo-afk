@@ -21,42 +21,76 @@ const PR = {
 
 const REVIEWED = { author: { login: "reviewer-bot" }, body: `## Review\n\nNo findings.\n\n<!-- coduo-land-pr:reviewed ${HEAD.slice(0, 12)} -->`, createdAt: "2026-10-13T09:00:00Z" };
 
-const machine = (t, { pr = PR, checks = GREEN, checksExit = 0, reviewed = true, defaultBranchConfig = null, statuses = [], headCommitFiles = [], earlierChecks = [] } = {}) => {
+const FAKE_GH = `
+const { appendFileSync, existsSync, readFileSync } = require("node:fs");
+const { join } = require("node:path");
+const dir = process.env.FAKE_GH_DIR;
+const args = process.argv.slice(2);
+appendFileSync(join(dir, "calls.log"), "gh " + args.join(" ") + "\\n");
+const read = (name) => JSON.parse(readFileSync(join(dir, name), "utf8"));
+const say = (body) => { process.stdout.write(typeof body === "string" ? body : JSON.stringify(body)); process.exit(0); };
+const path = args.find((arg) => arg.startsWith("repos/")) ?? "";
+const [route, query = ""] = path.split("?");
+const page = Number(/(?:^|&)page=(\\d+)/.exec(query)?.[1] ?? 1);
+const fx = read("fixture.json");
+const pr = fx.pr;
+const asRun = ({ name, state }) => {
+  const lower = String(state).toLowerCase();
+  return ["queued", "in_progress", "pending", "waiting", "requested", "expected"].includes(lower) ? { name, status: lower, conclusion: null } : { name, status: "completed", conclusion: lower };
+};
+const user = (entry) => ({ user: { login: entry.author?.login }, author_association: entry.authorAssociation });
+const pageOf = (rows) => (page === 1 ? rows : []);
+if (args[0] !== "api") { process.stderr.write("unscripted: " + args.join(" ")); process.exit(1); }
+if (args.includes("PUT") && route === "repos/acme/app/pulls/42/merge") say({ merged: true });
+if (args.includes("POST") && route === "repos/acme/app/issues/42/comments") say({ html_url: "x" });
+if (args.includes("-H")) {
+  if (existsSync(join(dir, "default-config.yaml"))) say(readFileSync(join(dir, "default-config.yaml"), "utf8"));
+  process.stderr.write("gh: Not Found (HTTP 404)"); process.exit(1);
+}
+const fullName = "acme/app";
+if (route === "repos/acme/app/pulls/42") say({
+  number: pr.number, title: pr.title, body: pr.body, draft: pr.isDraft, commits: 2,
+  state: pr.state === "OPEN" ? "open" : "closed", merged_at: pr.state === "MERGED" ? "2026-10-13T12:00:00Z" : null,
+  user: { login: pr.author?.login },
+  base: { ref: pr.baseRefName, repo: { full_name: fullName, default_branch: "main" } },
+  head: { ref: pr.headRefName, sha: pr.headRefOid, repo: { full_name: pr.isCrossRepository ? "fork/app" : fullName } },
+});
+if (route === "repos/acme/app/pulls/42/reviews") say(pageOf((pr.reviews ?? []).map((r) => ({ ...user(r), state: r.state, body: r.body, submitted_at: r.submittedAt }))));
+if (route === "repos/acme/app/issues/42/comments") say(pageOf((pr.comments ?? []).map((c) => ({ ...user(c), body: c.body, created_at: c.createdAt }))));
+if (route === "repos/acme/app/pulls") say([]);
+const at = /^repos\\/acme\\/app\\/commits\\/([0-9a-f]{40})(\\/check-runs|\\/status)?$/.exec(route);
+if (at) {
+  const [, sha, what] = at;
+  if (!what && sha === fx.head) say(fx.headCommit);
+  if (what === "/check-runs" && fx.checksFail) { process.stderr.write("gh: Bad Gateway (HTTP 502)"); process.exit(1); }
+  if (what === "/check-runs") { const rows = (sha === fx.head ? fx.checks : fx.earlierChecks).map(asRun); say({ total_count: rows.length, check_runs: pageOf(rows) }); }
+  if (what === "/status") { const rows = sha === fx.head ? fx.statuses : []; say({ total_count: rows.length, statuses: pageOf(rows) }); }
+}
+process.stderr.write("unscripted: " + args.join(" ")); process.exit(1);
+`;
+
+const machine = (t, { pr = PR, checks = GREEN, reviewed = true, defaultBranchConfig = null, statuses = [], headCommitFiles = [], earlierChecks = [] } = {}) => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "afk-land-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(join(dir, "bin"));
-  writeFileSync(join(dir, "pr.json"), JSON.stringify(reviewed ? { ...pr, comments: [...(pr.comments ?? []), REVIEWED] } : pr));
-  writeFileSync(join(dir, "checks.json"), JSON.stringify(checks));
+  const shown = reviewed ? { ...pr, comments: [...(pr.comments ?? []), REVIEWED] } : pr;
+  writeFileSync(join(dir, "fixture.json"), JSON.stringify({
+    pr: shown, head: HEAD, checks, earlierChecks, statuses,
+    headCommit: { files: headCommitFiles.map((filename) => ({ filename })), parents: [{ sha: EARLIER }] },
+  }));
   if (defaultBranchConfig) writeFileSync(join(dir, "default-config.yaml"), defaultBranchConfig);
-  writeFileSync(join(dir, "pull.json"), JSON.stringify({ commits: 2, base: { ref: pr.baseRefName, repo: { default_branch: "main" } }, head: { ref: pr.headRefName, sha: HEAD } }));
-  writeFileSync(join(dir, "head-commit.json"), JSON.stringify({ files: headCommitFiles.map((filename) => ({ filename })), parents: [{ sha: EARLIER }] }));
-  writeFileSync(join(dir, "earlier-checks.json"), JSON.stringify({ data: { repository: { object: { statusCheckRollup: { contexts: { pageInfo: { hasNextPage: false }, nodes: earlierChecks } } } } } }));
-  writeFileSync(join(dir, "statuses.json"), JSON.stringify([{ statuses }]));
-  writeFileSync(join(dir, "bin", "gh"), `#!/bin/sh
-echo "gh $*" >> "${dir}/calls.log"
-case "$1 $2" in
-  "pr view") cat "${dir}/pr.json" ;;
-  "pr checks") cat "${dir}/checks.json"; exit ${checksExit} ;;
-  "pr merge") echo "merged" ;;
-  "pr comment") echo "commented" ;;
-  "api graphql") case "$*" in *sha=${EARLIER}*) cat "${dir}/earlier-checks.json"; exit 0 ;; esac; echo '{"data":{"repository":{"pullRequests":{"nodes":[]}}}}' ;;
-  "api -H") cat "${dir}/default-config.yaml" 2>/dev/null || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; } ;;
-  "api repos/acme/app/pulls/42") cat "${dir}/pull.json" ;;
-  "api repos/acme/app/commits/${HEAD}") cat "${dir}/head-commit.json" ;;
-  "api --paginate") cat "${dir}/statuses.json" ;;
-  *) echo "unscripted: $*" >&2; exit 1 ;;
-esac
-`, { mode: 0o755 });
+  writeFileSync(join(dir, "bin", "gh"), `#!${process.execPath}\n${FAKE_GH}`, { mode: 0o755 });
   const land = (...args) => spawnSync(process.execPath, [afk, "land", ...args], {
     cwd: dir,
     encoding: "utf8",
-    env: { ...process.env, PATH: `${join(dir, "bin")}:${process.env.PATH}` },
+    env: { ...process.env, FAKE_GH_DIR: dir, PATH: `${join(dir, "bin")}:${process.env.PATH}` },
   });
   const calls = () => (existsSync(join(dir, "calls.log")) ? readFileSync(join(dir, "calls.log"), "utf8") : "");
   return { land, calls, dir };
 };
 
-const merged = (calls) => /gh pr merge/.test(calls);
+const MERGE_CALL = /gh api -X PUT repos\/acme\/app\/pulls\/42\/merge/;
+const merged = (calls) => MERGE_CALL.test(calls);
 
 test("afk land merges a green, owner-approved PR that is not a push to its base", (t) => {
   const { land, calls } = machine(t);
@@ -67,7 +101,7 @@ test("afk land merges a green, owner-approved PR that is not a push to its base"
   assert.match(result.stdout, /PASS not-a-base-push/);
   assert.match(result.stdout, /PASS owner-approval/);
   assert.match(result.stdout, /PASS land-pr-review: /);
-  assert.match(calls(), new RegExp(`gh pr merge 42 --repo acme/app --merge --match-head-commit ${HEAD}`));
+  assert.match(calls(), new RegExp(`gh api -X PUT repos/acme/app/pulls/42/merge -f merge_method=merge -f sha=${HEAD}`));
   assert.match(result.stdout, /LAND: merged #42/);
 });
 
@@ -77,7 +111,7 @@ test("afk land refuses red CI, running CI and no CI, and merges nothing", (t) =>
     [[{ name: "test", state: "IN_PROGRESS" }], 8, /WAIT ci-green/],
     [[], 0, /FAIL ci-green: .*zero checks/],
   ]) {
-    const { land, calls } = machine(t, { checks, checksExit: exit });
+    const { land, calls } = machine(t, { checks });
     const result = land("42", "--repo=acme/app");
     assert.equal(result.status, 1, result.stdout);
     assert.match(result.stdout, pattern);
@@ -86,7 +120,7 @@ test("afk land refuses red CI, running CI and no CI, and merges nothing", (t) =>
 });
 
 test("afk land counts green checks from before a runner status commit, and refuses a real change with no checks", (t) => {
-  const earlierChecks = [{ context: "check", state: "SUCCESS" }];
+  const earlierChecks = [{ name: "check", state: "SUCCESS" }];
   const status = machine(t, { checks: [], headCommitFiles: ["docs/progress.md"], earlierChecks });
   const ok = status.land("42", "--repo=acme/app");
   assert.equal(ok.status, 0, ok.stdout + ok.stderr);
@@ -102,7 +136,7 @@ test("afk land counts green checks from before a runner status commit, and refus
 
 test("afk land counts green checks from before a status commit with only a skipped check, and refuses a real change with one", (t) => {
   const checks = [{ name: "Proof", state: "SKIPPED" }];
-  const earlierChecks = [{ context: "check", state: "SUCCESS" }];
+  const earlierChecks = [{ name: "check", state: "SUCCESS" }];
   const status = machine(t, { checks, headCommitFiles: ["docs/progress/104.md"], earlierChecks });
   const ok = status.land("42", "--repo=acme/app");
   assert.equal(ok.status, 0, ok.stdout + ok.stderr);
@@ -178,7 +212,7 @@ test("afk land --dry-run prints the checks and changes nothing", (t) => {
   const result = land("42", "--repo=acme/app", "--dry-run");
   assert.equal(result.status, 0, result.stdout);
   assert.match(result.stdout, /PASS ci-green/);
-  assert.match(result.stdout, /would run: gh pr merge 42/);
+  assert.match(result.stdout, /would run: gh api -X PUT 'repos\/acme\/app\/pulls\/42\/merge'/);
   assert.equal(merged(calls()), false);
 });
 
@@ -236,8 +270,8 @@ test("with land.ownerApproval: delegated, a PR with no owner approval lands and 
   const result = land("42", "--repo=acme/app");
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.match(result.stdout, /PASS owner-approval: delegated/);
-  assert.match(calls(), /gh pr merge 42/);
-  assert.match(calls(), /gh pr comment 42 --repo acme\/app --body/);
+  assert.ok(merged(calls()));
+  assert.match(calls(), /gh api -X POST repos\/acme\/app\/issues\/42\/comments -f body=<!-- afk:land-delegated -->/);
   assert.match(calls(), /under the owner's delegation/);
 });
 
@@ -281,13 +315,13 @@ test("with merge.ci: none, a PR with zero checks passes ci-green naming the conf
   const ok = none.land("42", "--repo=acme/app");
   assert.equal(ok.status, 0, ok.stdout + ok.stderr);
   assert.match(ok.stdout, /PASS ci-green: .*zero checks.*`merge\.ci: none` in \.afk-setup\/config\.yaml/);
-  assert.match(none.calls(), /gh pr merge 42/);
+  assert.ok(merged(none.calls()));
 
   for (const [checks, exit, expected] of [
     [[{ name: "test", state: "FAILURE" }], 1, /FAIL ci-green: test: failure/],
     [[{ name: "test", state: "PENDING" }], 8, /WAIT ci-green: test: pending/],
   ]) {
-    const m = withConfig({ checks, checksExit: exit });
+    const m = withConfig({ checks });
     const result = m.land("42", "--repo=acme/app");
     assert.equal(result.status, 1, result.stdout);
     assert.match(result.stdout, expected);
@@ -314,7 +348,7 @@ test("afk land refuses a review marker for an older head; a 7-character prefix o
   const short = machine(t, { reviewed: false, pr: { ...PR, comments: [...PR.comments, { body: `<!-- coduo-land-pr:reviewed ${HEAD.slice(0, 7)} -->` }] } });
   const landed = short.land("42", "--repo=acme/app");
   assert.equal(landed.status, 0, landed.stdout);
-  assert.match(short.calls(), /gh pr merge 42/);
+  assert.ok(merged(short.calls()));
 });
 
 test("with land.ownerApproval: delegated, a PR with no review marker is still refused", (t) => {
@@ -339,19 +373,19 @@ test("afk land enforces the default branch's mergeChecks, also in a dry run, wha
     const result = refused.land("42", "--repo=acme/app", ...args);
     assert.equal(result.status, 1, result.stdout);
     assert.match(result.stdout, /FAIL merge-checks: .*journeys: failed/);
-    assert.match(result.stdout, /LAND: not merged; merge-checks did not pass/);
+    assert.match(result.stdout, /LAND: not merged; .*merge-checks did not pass/);
     assert.equal(merged(refused.calls()), false);
   }
   const landed = machine(t, { defaultBranchConfig, statuses: [green] });
   const result = landed.land("42", "--repo=acme/app");
   assert.equal(result.status, 0, result.stdout);
   assert.match(result.stdout, /PASS merge-checks: journeys green/);
-  assert.match(landed.calls(), /gh pr merge 42/);
+  assert.ok(merged(landed.calls()));
 });
 
 test("afk land says wait for a missing status while its run is going, and names the command once CI has finished", (t) => {
   const defaultBranchConfig = "mergeChecks:\n  smoke:\n    statuses: [smoke/free]\n    run: start-smoke --ref <branch>\n";
-  const going = machine(t, { defaultBranchConfig, checks: [...GREEN, { name: "smoke / smoke", state: "IN_PROGRESS" }], checksExit: 8 });
+  const going = machine(t, { defaultBranchConfig, checks: [...GREEN, { name: "smoke / smoke", state: "IN_PROGRESS" }] });
   const waiting = going.land("42", "--repo=acme/app");
   assert.equal(waiting.status, 1, waiting.stdout);
   assert.match(waiting.stdout, /WAIT merge-checks: .*smoke\/free: missing/);
@@ -359,4 +393,20 @@ test("afk land says wait for a missing status while its run is going, and names 
   assert.equal(merged(going.calls()), false);
   const finished = machine(t, { defaultBranchConfig }).land("42", "--repo=acme/app");
   assert.match(finished.stdout, /FAIL merge-checks: .*smoke\/free: missing.*start-smoke --ref fix\/41-keymap/);
+});
+
+test("afk land refuses, and merges nothing, when REST cannot read the PR or its checks", (t) => {
+  const unreadablePr = machine(t);
+  writeFileSync(join(unreadablePr.dir, "fixture.json"), "not json");
+  const noPr = unreadablePr.land("42", "--repo=acme/app");
+  assert.equal(noPr.status, 1, noPr.stdout);
+  assert.equal(merged(unreadablePr.calls()), false);
+
+  const cutOff = machine(t, { checks: GREEN });
+  const fixture = JSON.parse(readFileSync(join(cutOff.dir, "fixture.json"), "utf8"));
+  writeFileSync(join(cutOff.dir, "fixture.json"), JSON.stringify({ ...fixture, checksFail: true }));
+  const noChecks = cutOff.land("42", "--repo=acme/app");
+  assert.equal(noChecks.status, 1, noChecks.stdout);
+  assert.match(noChecks.stdout, /FAIL ci-green: could not list the checks on PR #42: .*HTTP 502/);
+  assert.equal(merged(cutOff.calls()), false);
 });

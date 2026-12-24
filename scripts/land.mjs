@@ -1,9 +1,11 @@
 import { existsSync } from "node:fs";
 import { configPath, currentRepo, isMainModule, loadConfig, run, shellQuote } from "./lib.mjs";
-import { pickMergeMethod, renderGuardLine } from "./merge.mjs";
+import { renderGuardLine } from "./merge.mjs";
+import { pickMergeMethodRest } from "./merge-method.mjs";
 import { checkStates, ciBeforeStatusCommits, mergeChecksGuard, noCheckRan } from "./merge-checks.mjs";
 import { checkMainAfterMerge, startMainCheck } from "./main-check.mjs";
 import { landReviewGuard } from "./pr.mjs";
+import { mergeCommand, readChecksAt, readPullRequest } from "./gh-rest.mjs";
 
 const PASS_STATES = new Set(["SUCCESS", "SKIPPED", "NEUTRAL"]);
 const WAIT_STATES = new Set(["PENDING", "QUEUED", "IN_PROGRESS", "EXPECTED", "WAITING", "REQUESTED"]);
@@ -14,14 +16,13 @@ const APPROVAL = /^\s*(?:\/land|\/approve|lgtm|approved?\b|ship it|land it)/im;
 
 const check = (name, status, evidence) => ({ name, status, evidence });
 
-const ciGreen = ({ gh, repo, number, config }) => {
+const ciGreen = ({ gh, repo, number, head, config }) => {
   const name = "ci-green";
-  const result = gh(`gh pr checks ${number} --repo ${shellQuote(repo)} --json name,state`);
-  let checks = null;
-  try { checks = JSON.parse(String(result.stdout ?? "").trim() || "null"); } catch {}
-  if (!Array.isArray(checks)) {
-    if (/no checks reported/i.test(`${result.stderr ?? ""}${result.stdout ?? ""}`)) checks = [];
-    else return check(name, "fail", `gh could not list the checks on PR #${number}: ${String(result.stderr ?? "").trim() || "no output"}`);
+  let checks;
+  try {
+    checks = readChecksAt({ repo, sha: head, exec: gh });
+  } catch (error) {
+    return check(name, "fail", `could not list the checks on PR #${number}: ${error.message.split("\n")[0]}`);
   }
   const ciNone = config?.merge?.ci === "none";
   const earlier = ciNone || !noCheckRan(checkStates(checks)) ? null : ciBeforeStatusCommits({ repo, number, headChecks: checks, gh });
@@ -101,11 +102,11 @@ export const cli = (args = process.argv.slice(2), { root = process.cwd(), gh = r
   }
   const delegated = config.land?.ownerApproval === "delegated";
   const exec = (command) => gh(command, { cwd: root });
-  const view = exec(`gh pr view ${number} --repo ${shellQuote(repo)} --json number,state,isDraft,title,body,baseRefName,headRefName,headRefOid,isCrossRepository,author,reviews,comments`);
-  let pr = null;
-  try { pr = JSON.parse(String(view.stdout ?? "")); } catch {}
-  if (view.status !== 0 || !pr?.number) {
-    say(`LAND: gh could not read ${repo}#${number}: ${String(view.stderr || view.stdout || "no output").trim().split("\n")[0]}`);
+  let pr;
+  try {
+    pr = readPullRequest({ repo, number, exec: gh, cwd: root });
+  } catch (error) {
+    say(`LAND: ${error.message.split("\n")[0]}`);
     return 1;
   }
   say(`LAND: ${repo}#${number} ${pr.title ?? ""} (${pr.headRefName} into ${pr.baseRefName})`);
@@ -118,7 +119,7 @@ export const cli = (args = process.argv.slice(2), { root = process.cwd(), gh = r
 
   const owner = repo.split("/")[0];
   const review = landReviewGuard(pr);
-  const ci = ciGreen({ gh: exec, repo, number, config });
+  const ci = ciGreen({ gh: exec, repo, number, head: pr.headRefOid, config });
   const checks = [
     ci,
     notABasePush(pr),
@@ -131,8 +132,8 @@ export const cli = (args = process.argv.slice(2), { root = process.cwd(), gh = r
     say(`LAND: not merged; ${checks.filter((result) => result.status !== "pass").map((result) => result.name).join(", ")} did not pass.`);
     return 1;
   }
-  const { method, evidence } = pickMergeMethod({ gh, repo, root });
-  const command = `gh pr merge ${number} --repo ${shellQuote(repo)} --${method} --match-head-commit ${pr.headRefOid}`;
+  const { method, evidence } = pickMergeMethodRest({ gh, repo, root });
+  const command = mergeCommand({ repo, number, method, head: pr.headRefOid });
   if (dryRun) {
     say(`LAND: dry run, nothing changed. Method ${evidence}.`);
     say(`  would run: ${command}`);
@@ -141,7 +142,7 @@ export const cli = (args = process.argv.slice(2), { root = process.cwd(), gh = r
   }
   const merged = exec(command);
   if (merged.status !== 0) {
-    say(`LAND: gh pr merge failed: ${String(merged.stderr || merged.stdout || "no output").trim().split("\n")[0]}`);
+    say(`LAND: the merge failed: ${String(merged.stderr || merged.stdout || "no output").trim().split("\n")[0]}`);
     return 1;
   }
   say(`LAND: merged #${number} into ${pr.baseRefName} (${method}, head ${String(pr.headRefOid).slice(0, 12)}).`);
@@ -155,7 +156,7 @@ export const cli = (args = process.argv.slice(2), { root = process.cwd(), gh = r
       "",
       ...checks.map((result) => `- ${renderGuardLine(result)}`),
     ].join("\n");
-    const posted = exec(`gh pr comment ${number} --repo ${shellQuote(repo)} --body ${shellQuote(note)}`);
+    const posted = exec(`gh api -X POST ${shellQuote(`repos/${repo}/issues/${number}/comments`)} -f ${shellQuote(`body=${note}`)}`);
     if (posted.status !== 0) say(`LAND: merged, but the delegation comment did not post: ${String(posted.stderr || posted.stdout || "no output").trim().split("\n")[0]}`);
   }
   return 0;
