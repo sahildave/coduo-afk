@@ -299,6 +299,39 @@ test("an empty-but-valid block is called out rather than read as clean", () => {
   assert.match(report.problems[0], /treat it as no review, not as a clean one/);
 });
 
+test("a finding stated only in the prose is counted, named in problems and listed in the closeout", () => {
+  const prose = [
+    "## Standards findings",
+    "- **Two unfinished retry loops in the sync worker** in `src/sync.ts:12`",
+    "- **Keymap parser swallows errors** in `src/legacy/keymap.ts:4`",
+    "",
+  ].join("\n");
+  const block = { ...GOOD_BLOCK, findings: [{ axis: "standards", severity: "minor", title: "Keymap parser swallows errors", detail: "a bare catch", file: "src/parser.ts:9" }] };
+  const report = parsed({ text: agentText(block, prose) });
+  assert.equal(report.status, "ok");
+  assert.equal(report.unparsedFindings, 2, "the same title in another file is another finding");
+  assert.deepEqual(report.proseFindings.map((entry) => entry.file), ["src/sync.ts:12", "src/legacy/keymap.ts:4"]);
+  assert.equal(report.findings.length, 1, "a prose line never becomes a structured finding");
+  assert.equal(report.problems.filter((line) => /2 possible finding\(s\) stated in the prose are not in the report/.test(line)).length, 1);
+  const markdown = renderVerifierMarkdown(report);
+  assert.match(markdown, /Stated in prose, not in the report — 2/);
+  assert.match(markdown, /- Two unfinished retry loops in the sync worker \(`src\/sync\.ts:12`\)/);
+});
+
+test("prose that only restates the JSON findings drops nothing", () => {
+  const prose = [
+    "## Findings",
+    "1. **Parser errors are swallowed** — the bare catch in `src/parser.ts:9` hides them.",
+    "- Implement `DuplicateBinding` before this ships",
+    "",
+  ].join("\n");
+  const block = { ...GOOD_BLOCK, findings: [{ axis: "standards", severity: "major", title: "A bare catch swallows parser errors", detail: null, file: "src/parser.ts:9" }] };
+  const report = parsed({ text: agentText(block, prose) });
+  assert.equal(report.unparsedFindings, 0);
+  assert.deepEqual(report.problems, []);
+  assert.doesNotMatch(renderVerifierMarkdown(report), /Stated in prose/);
+});
+
 test("a skipped gate the model declares is kept in the report", () => {
   const report = parsed({
     text: agentText({

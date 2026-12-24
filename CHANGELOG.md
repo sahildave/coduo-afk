@@ -8,6 +8,9 @@
 - **The closeout totals the time spent waiting for the gate lock and a quiet host (2026-12-24).**
   At 60 seconds or more it prints one line, `Gate waits: lock <N>s over <K> gates, quiet host <N>s`. The totals are in `state.gateWaits` and a relaunch adds to them. The baseline's row in `.afk/runs/gate-events.jsonl` now has `quietWaitS` beside `lockWaitS`. No config change.
 
+- **Findings a closeout review states only in its prose are listed (2026-12-24).**
+  They used to be dropped when the review also wrote its JSON report. `report.json` now has `unparsedFindings`, the count, and `proseFindings`, up to 25 of them, and the closeout and PR body list them under "Stated in prose, not in the report". The match is by file and wording, so a few listed lines may not be real findings. The fix pass is not given them. No config change.
+
 - **`afk cloud <epic>` prints the cloud task for an epic (2026-12-24).**
   The output is the JSON body for the `RemoteTrigger` tool's `create`; the verb calls no API and starts nothing. The task always attaches the project's repository and `sahildave/coduo-agents-marketplace`, because a run that could not read the marketplace found no skills and stopped. Flags: `--environment=env_…` (required), `--repo`, `--also`, `--base`, `--instructions`, `--note` and `--at`. `docs/cloud.md` now says to attach both repositories and to run the project's setup by hand; it used to say to attach only the project. No config change.
 

@@ -117,6 +117,14 @@ The fixer runs on an `unparseable` review too, over the recovered findings, the
 or `auth_failed`. The closeout's Verifier row then says the findings came from
 the prose, rather than that nothing was reviewed.
 
+## When a finding is only in the prose
+
+A review can write its JSON report and still leave a finding in the prose around
+it. Those lines are found by the rules above, matched by file and wording
+against the findings, must-fix items and unwired exports, and the ones left over
+are counted as `unparsedFindings`. The closeout lists up to 25 of them under
+"Stated in prose, not in the report". The fix pass is not given them.
+
 ## What the fix pass leaves out
 
 The fixer gets one attempt on a merged branch, so what it is handed is narrow.

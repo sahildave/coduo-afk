@@ -349,6 +349,30 @@ export const recoverFindingsFromProse = (text) => {
   return out;
 };
 
+const titleWords = (text) => new Set(wordsOf(text).split(" ").filter((word) => word.length > 3));
+
+const RESTATED_WORD_SHARE = 0.5;
+
+const fileName = (path) => String(path).split("/").at(-1).replace(/:\d+(?:-\d+)?$/, "");
+
+const restates = (found, entry) => {
+  if (found.file && !entry.includes(fileName(found.file))) return false;
+  const words = [...titleWords(found.title)];
+  const stated = titleWords(entry);
+  return words.filter((word) => stated.has(word)).length >= words.length * RESTATED_WORD_SHARE;
+};
+
+export const findingsOnlyInProse = (text, report) => {
+  const reported = [
+    ...report.findings.map((entry) => [entry.title, entry.detail, entry.file].filter(Boolean).join(" ")),
+    ...report.mustFix,
+    ...report.unwired.map((entry) => `${entry.symbol} unwired, no non-test caller ${entry.file ?? ""}`),
+  ];
+  return recoverFindingsFromProse(text)
+    .filter((found) => !reported.some((entry) => restates(found, entry)))
+    .map(({ title, file }) => ({ title, file }));
+};
+
 const UNWIRED_PHRASE_RE =
   /\bunwired\b|\bno (?:non-test |production )?callers?\b|\bnever called\b|\bnothing (?:outside (?:a |the )?tests? )?calls\b/i;
 const BACKTICKED_SYMBOL_RE = /`([A-Za-z_$][\w$]*)(?:\(\))?`/;
@@ -578,6 +602,12 @@ export const parseVerifierOutput = ({
         }));
     }
   }
+  const onlyInProse = block ? findingsOnlyInProse(text, normalized) : [];
+  if (onlyInProse.length) {
+    problems.push(
+      `${onlyInProse.length} possible finding(s) stated in the prose are not in the report; the fix pass was not given them`,
+    );
+  }
   if (!declaresSkipped(block)) normalized.skipped = detectSkippedGates(text);
   if (status === "ok" && !normalized.summary && normalized.findings.length === 0) {
     problems.push(
@@ -597,6 +627,8 @@ export const parseVerifierOutput = ({
     reportChannel,
     outstanding: meta.outstanding ?? [],
     ...normalized,
+    unparsedFindings: onlyInProse.length,
+    proseFindings: onlyInProse.slice(0, RECOVERED_FINDINGS_CAP),
     problems,
     prose: String(text ?? "").trim(),
     artifacts: meta.artifacts ?? {},
@@ -821,6 +853,19 @@ export const renderVerifierMarkdown = (report, { heading = "## Verifier" } = {})
             `- **${entry.severity}** — ${entry.title}${entry.file ? ` (\`${entry.file}\`)` : ""}${entry.recovered ? " _(recovered from prose)_" : ""}${entry.detail ? `\n  ${entry.detail}` : ""}${entry.howToShowItFails ? `\n  Shows it fails: ${entry.howToShowItFails}` : ""}`,
           )
           .join("\n"),
+      }),
+    );
+  }
+  if (report.unparsedFindings) {
+    const unlisted = report.unparsedFindings - report.proseFindings.length;
+    lines.push(
+      "",
+      details({
+        summary: `<b>Stated in prose, not in the report — ${report.unparsedFindings}</b>`,
+        body: [
+          ...report.proseFindings.map((entry) => `- ${entry.title}${entry.file ? ` (\`${entry.file}\`)` : ""}`),
+          ...(unlisted ? [`- and ${unlisted} more in the review's full text`] : []),
+        ].join("\n"),
       }),
     );
   }
