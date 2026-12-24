@@ -58,6 +58,13 @@ has no next wave. quillnote wave-34 (2026-09-04) shipped `18cdd44` as the tip
 with the wave's five gates recorded two commits below it. After the fixer, the
 chain only re-runs when HEAD actually moved.
 
+## Gate waits
+
+When the epic's gates waited 60 seconds or more in all, the closeout says so
+under the outcome: `Gate waits: lock 3357s over 3 gates, quiet host 775s`. The
+total covers baseline, integration, fix and proof gates, across relaunches, and
+lives in `state.gateWaits`.
+
 ## When the review comes back as prose
 
 The verifier is asked for a fenced `json` block, written to a scratch file and

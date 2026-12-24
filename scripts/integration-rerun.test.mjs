@@ -183,14 +183,21 @@ test("a post-merge re-run is recorded in state with the reading of its first red
 });
 
 test("a merge conflict still gets the full integration retry with a fresh merger (#176 W1)", async (t) => {
-  const { repo } = autoRepo(t, 1);
+  const { repo, base } = autoRepo(t, 1);
+  const previousLockDir = process.env.AFK_GATE_LOCK_DIR;
+  process.env.AFK_GATE_LOCK_DIR = join(base, "gate-lock");
+  t.after(() => {
+    if (previousLockDir === undefined) delete process.env.AFK_GATE_LOCK_DIR;
+    else process.env.AFK_GATE_LOCK_DIR = previousLockDir;
+  });
   let integrations = 0;
   await runIn(repo, {
     dag: { branch: "main", tasks: [TASK] },
     explicitTaskId: "500",
     builder,
-    integrate: async ({ root, task, branch, attempt, onPid }) => {
+    integrate: async ({ root, task, branch, attempt, onPid, onGateWait }) => {
       integrations += 1;
+      onGateWait({ lockWaitS: 100 * integrations });
       const integrationBase = git(root, "rev-parse", "HEAD").trim();
       onPid(null, integrationBase);
       const failureReason = "unresolved conflicts: lane.txt";
@@ -204,6 +211,7 @@ test("a merge conflict still gets the full integration retry with a fresh merger
   assert.equal(integrations, 2, "a conflict is retried whole, as before");
   assert.match(logOf(repo), /retrying with a fresh merger/);
   assert.equal(stateOf(repo).tasks[500].lifecycle, "integration_failed");
+  assert.deepEqual(stateOf(repo).gateWaits, { lockWaitS: 300, quietWaitS: 0, gates: 2 }, "each integration gate's wait is totalled");
 });
 
 test("an integration with no Rust in its diff still runs the Rust checks (#176 W3)", async (t) => {

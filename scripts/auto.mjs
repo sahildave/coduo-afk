@@ -106,7 +106,7 @@ import { lessonCounts, partitionDeferred, partitionFixed, readCloseoutGate, rend
 import { isBaselineInertPath } from "./sweep.mjs";
 import { recordBaseline, sharedGreenBaseline } from "./baseline-record.mjs";
 import { appendCloseRow, appendLaunchRow, recordGate } from "./measure.mjs";
-import { GATE_HEARTBEAT_MS, gateWaitPath, quietHostLoad, readGateHolder, waitForQuietHost, withGateLock } from "./gate-lock.mjs";
+import { GATE_HEARTBEAT_MS, gateWaitPath, quietHostLoad, readGateHolder, recordGateWait, renderGateWaits, waitForQuietHost, withGateLock } from "./gate-lock.mjs";
 import { restoreMain, runIntegration } from "./integrate.mjs";
 import { classifyGateFailure, earnsGateRerun, recordGateRerun } from "./supervisor.mjs";
 import { infisicalBlocker, infisicalSessionMissing, usesInfisicalRun } from "./infisical.mjs";
@@ -600,6 +600,8 @@ export const renderCloseout = (dag, state, report, fixReport) => {
     `**Outcome: \`${close.outcome ?? "?"}\`** — ${close.reason ?? ""}${close.verifier?.recommendation ? `. The closeout review recommends \`${close.verifier.recommendation}\`.` : ""}`.trim(),
     "",
     `Branch \`${dag.branch ?? state.branch ?? "?"}\`. Closed ${close.closedAt ?? "?"}.`,
+    "",
+    renderGateWaits(state.gateWaits) ?? "",
     "",
     renderStageHeader(close, report, fixReport),
     "",
@@ -1607,6 +1609,10 @@ export const runAuto = async ({
       say(`AUTO: tier router: reusing the stored routing decision for ${routed.reused} task(s).`);
     saveState(state);
   }
+  const totalGateWait = (wait) => {
+    recordGateWait(state, wait);
+    saveState(state);
+  };
   try {
     appendLaunchRow({ root, dag, config, release: { task: explicitTaskId, accept }, forecast, state, say });
     const baselineChecks = baselineCommands(config);
@@ -1651,12 +1657,16 @@ export const runAuto = async ({
       { root, config, epic: normalizeId(dag.epic?.id ?? null), kind: "baseline", say },
       async ({ lockWaitS }) => {
         const greenWhileWaiting = lockWaitS ? findSharedGreen() : null;
-        if (greenWhileWaiting) return { ok: true, greenWhileWaiting };
-        await waitForQuietHost({
+        if (greenWhileWaiting) {
+          totalGateWait({ lockWaitS });
+          return { ok: true, greenWhileWaiting };
+        }
+        const quietWaitS = await waitForQuietHost({
           threshold: quietHostLoad(config), kind: "baseline", say,
           ...(hostLoad ? { load: hostLoad } : {}), ...(quietPollMs ? { pollMs: quietPollMs } : {}),
         });
-        return recordGate({ root, kind: "baseline", commands: baselineChecks, lockWaitS, say }, () => runBaselineChecks({
+        totalGateWait({ lockWaitS, quietWaitS });
+        return recordGate({ root, kind: "baseline", commands: baselineChecks, lockWaitS, quietWaitS, say }, () => runBaselineChecks({
           commands: baselineChecks,
           cwd: root,
           timeoutMs: baselineTimeoutMs,
@@ -2497,6 +2507,7 @@ export const runAuto = async ({
         state.activeIntegrator.integrationBase = recordedBase;
         saveState(state);
       },
+      onGateWait: totalGateWait,
       onCheckRerun: (command, reason) => say(
         `AUTO: integration ${taskId}: ${reason}; the merge was clean, so re-running the failed check once on the same merged tree.`,
       ),
@@ -2802,7 +2813,7 @@ export const runAuto = async ({
     let unchecked = null;
     try {
       if (fixReport && headSha(root) !== base) {
-        const settled = await fixer.settleCloseoutFix({ root, config, dag, epicId, headBefore: base, items: fixReport.items, report: fixReport, say });
+        const settled = await fixer.settleCloseoutFix({ root, config, dag, epicId, headBefore: base, items: fixReport.items, report: fixReport, say, onGateWait: totalGateWait });
         unproven = settled.unproven;
         failed = settled.failed ?? [];
         ledger = settled.ledger;

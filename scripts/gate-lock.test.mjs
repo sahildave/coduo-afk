@@ -193,15 +193,19 @@ test("the baseline, the post-merge checks and the closeout fix gate take the loc
       await holder.held;
       let ranAt = null;
       const lines = [];
+      const state = { gateWaits: { lockWaitS: 100, quietWaitS: 0, gates: 1 } };
+      let saved = null;
       const startedAt = Date.now();
       const record = await runCloseoutGate({
         root: dir, config: { baselineChecks: ["true"] }, epicId: "183", headBefore: before, reuse: false,
-        say: (line) => lines.push(line),
+        say: (line) => lines.push(line), state, saveState: (current) => { saved = structuredClone(current); },
         runChecks: async () => { ranAt = Date.now(); return { ok: true, ran: [], skipped: [] }; },
       });
       assert.equal(record.status, "passed");
       assert.ok(ranAt - startedAt >= 1000, `the closeout fix gate ran ${ranAt - startedAt}ms in, while another epic held the lock`);
       assert.match(lines.join("\n"), /fix gate waiting for the gate lock held by other-repo #928/);
+      assert.equal(saved?.gateWaits.gates, 2, "the closeout gate's wait was not added to run state");
+      assert.ok(saved.gateWaits.lockWaitS >= 101, JSON.stringify(saved.gateWaits));
       await holder.exited;
     } finally {
       if (previous === undefined) delete process.env.AFK_GATE_LOCK_DIR;

@@ -39,7 +39,7 @@ export const postMergeChecks = (task, config) => [
   ...new Set([...task.checks, ...(config.integrationChecks ?? config.baselineChecks ?? config.defaultChecks ?? [])]),
 ];
 
-export const runIntegration = async ({ root, config, epic = null, say = console.log, task, branch, baseSha, baseBranch = 'main', attempt, taskVerification, onPid = () => {}, onCheckRerun = () => {} }) => {
+export const runIntegration = async ({ root, config, epic = null, say = console.log, task, branch, baseSha, baseBranch = 'main', attempt, taskVerification, onPid = () => {}, onCheckRerun = () => {}, onGateWait = () => {} }) => {
   const baseRead = run('git rev-parse HEAD', { cwd: root });
   const tipRead = run(`git rev-parse ${shellQuote(branch)}`, { cwd: root });
   const integrationBase = baseRead.status === 0 ? baseRead.stdout.trim() : '';
@@ -182,6 +182,7 @@ export const runIntegration = async ({ root, config, epic = null, say = console.
       env: { ...process.env, PATH: `${process.execPath.replace(/\/node$/, '')}:${process.env.PATH}` },
     }), checkTimeout);
     await withGateLock({ root, config, epic, kind: 'integration', say }, async ({ lockWaitS }) => {
+      onGateWait({ lockWaitS });
       for (const commandText of commands) {
         let check = await runCheck(commandText);
         if (checkFailed(check) && !check.timedOut) {

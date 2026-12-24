@@ -34,6 +34,7 @@ import {
   salvageLines,
 } from "./auto.mjs";
 import { freePort } from "./free-port.mjs";
+import { recordGateWait } from "./gate-lock.mjs";
 
 process.setMaxListeners(60);
 
@@ -79,6 +80,17 @@ test("the closeout outcome line carries the verifier recommendation", () => {
   state.epicClose.verifier = { recommendation: "must-fix" };
   const markdown = renderCloseout(dagOf(task("204")), state, null);
   assert.match(markdown, /Outcome: `completed_with_findings`\*\* — .*recommends `must-fix`/);
+});
+
+test("the closeout totals the gate waits, and says nothing under a minute", () => {
+  const waited = (...waits) => {
+    const state = closedState();
+    for (const wait of waits) recordGateWait(state, wait);
+    return renderCloseout(dagOf(task("204")), state, null);
+  };
+  assert.match(waited({ lockWaitS: 100 }, { lockWaitS: 200 }), /^Gate waits: lock 300s over 2 gates, quiet host 0s$/m);
+  assert.match(waited({ lockWaitS: 40, quietWaitS: 20 }, { lockWaitS: 0, quietWaitS: 0 }), /^Gate waits: lock 40s over 1 gate, quiet host 20s$/m);
+  assert.equal(waited({ lockWaitS: 40, quietWaitS: 19 }), waited(), "59s of waiting leaves the closeout as it was");
 });
 
 test("a passed `gate: after` task holds the epic at awaiting_acceptance", () => {

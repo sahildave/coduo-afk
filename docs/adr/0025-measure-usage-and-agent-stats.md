@@ -592,6 +592,9 @@ files count as dirty, and the paths under `isBaselineInertPath` do not. It never
 when the caller did not say. Only on the gate's own event, never on a
 recheck row, so a sum over events counts each wait once.
 
+`quietWaitS` sits beside it on a wrapped run's event: seconds spent waiting for
+a quiet host, null for a gate that does not wait for one.
+
 ### `scripts/measure.mjs`: `export const builderMeasures = (state) => {`
 
 Two numbers off the per-attempt record `auto.mjs` keeps in

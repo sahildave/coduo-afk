@@ -325,6 +325,21 @@ export const withGateLock = async ({
   }
 };
 
+export const recordGateWait = (state, { lockWaitS = 0, quietWaitS = 0 }) => {
+  const total = state.gateWaits ?? { lockWaitS: 0, quietWaitS: 0, gates: 0 };
+  state.gateWaits = {
+    lockWaitS: total.lockWaitS + lockWaitS,
+    quietWaitS: total.quietWaitS + quietWaitS,
+    gates: total.gates + (lockWaitS + quietWaitS > 0 ? 1 : 0),
+  };
+};
+
+const GATE_WAITS_SHOWN_FROM_S = 60;
+
+export const renderGateWaits = ({ lockWaitS = 0, quietWaitS = 0, gates = 0 } = {}) =>
+  (lockWaitS + quietWaitS < GATE_WAITS_SHOWN_FROM_S ? null
+    : `Gate waits: lock ${lockWaitS}s over ${gates} gate${gates === 1 ? "" : "s"}, quiet host ${quietWaitS}s`);
+
 export const QUIET_HOST_LOAD = 20;
 export const QUIET_HOST_POLL_MS = 5_000;
 export const QUIET_HOST_MAX_WAIT_MS = 30 * 60_000;
