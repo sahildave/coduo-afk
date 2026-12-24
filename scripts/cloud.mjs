@@ -12,6 +12,8 @@ const ALLOWED_TOOLS = ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "Skill",
 const NOT_SCHEDULED_WEEKS = 4;
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 const BACKGROUND_TIMEOUT_MS = 43_200_000;
+const CHECK_IN_SECONDS = 3000;
+const CHECK_IN_TIMEOUT_MS = 3_600_000;
 const INSTRUCTIONS_END = "AFK_INSTRUCTIONS_END";
 
 const sameRepo = (a, b) => a.toLowerCase() === b.toLowerCase();
@@ -76,7 +78,8 @@ ${projectIsMarketplace ? "" : `${MARKETPLACE_REPO} is there to be read: push not
 5. Run \`claude plugin marketplace list\`. If \`${MARKETPLACE}\` is not in it, run \`claude plugin marketplace add ${marketplaceCheckout}\`. Add it by that path only: adding it by its GitHub name fails here with a settings conflict.
 6. In the project's committed \`.claude/settings.json\`, find each plugin under \`enabledPlugins\` that is \`true\` and ends in \`@${MARKETPLACE}\`. Install each at user scope with \`claude plugin install <name>@${MARKETPLACE}\`.
 7. If a plugin does not install, name it in your first message and go on. A missing skill is not a reason to stop.
-8. Clone the runner outside the project: \`git clone https://github.com/sahildave/coduo-afk.git ${RUNNER_DIR}\`. Read \`${RUNNER_DIR}/docs/cloud.md\`.
+8. Load the \`coduo-afk\` skill with the Skill tool. If it is not available, say so in your first message and go on with the steps here. Where the skill and this message disagree, this message wins: the skill's check-in, its \`afk start\` and its Mac steps are for a run on the Mac.
+9. Clone the runner outside the project: \`git clone https://github.com/sahildave/coduo-afk.git ${RUNNER_DIR}\`. Read \`${RUNNER_DIR}/docs/cloud.md\`.
 
 ## Launch
 
@@ -88,7 +91,19 @@ ${launchCommand({ epic, base, instructions })}
 
 Never use \`afk start\` or \`nohup\`: a detached run dies when this machine pauses.
 ${instructions === undefined ? "" : "Once `.afk/state.json` exists, read the instructions back from it and check that they match.\n"}The run reviews the plan first. If it refuses, report the refusal word for word and stop.
-Then wait. The session wakes when the command ends, so do not poll. If the run stops early or the machine was reclaimed, follow "If something stops" in \`docs/cloud.md\`. To take a run over, add \`--take-over\` to the launch command above and keep its other flags.
+The session wakes at once when the command ends. If the run stops early or the machine was reclaimed, follow "If something stops" in \`docs/cloud.md\`. To take a run over, add \`--take-over\` to the launch command above and keep its other flags.
+
+## Check in every ${CHECK_IN_SECONDS / 60} minutes
+
+Right after the launch, arm a check-in: run \`sleep ${CHECK_IN_SECONDS}\` with the Bash tool, with \`run_in_background: true\` and \`timeout: ${CHECK_IN_TIMEOUT_MS}\`. It wakes you before the one-hour prompt cache expires. Between check-ins, wait and do not poll.
+
+When it fires:
+
+1. From ${checkout}, run \`node ${RUNNER_DIR}/afk.mjs status\` and \`tail -n 40 .afk/agent-auto.log\`, and read nothing else.
+2. Post at most five lines: the time and the tally, the builders in flight, and what changed since the last check-in.
+3. Arm it again.
+
+Stop when the epic closes, when the run parks on a gate you have reported, when it stops on a refusal, or the run has ended and you are not relaunching it. A sleep that fires after that needs no check-in. If you launch again, arm it again, with only one sleep at a time.
 
 ## Tickets that belong to the Mac
 
