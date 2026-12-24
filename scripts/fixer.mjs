@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
-import { atomicWrite, baselineCommands, isBookkeeping, pathAllowed, run, shellQuote, buildAgentCommand, CHECK_TIMEOUT_EXIT_CODE, DEFAULT_BASELINE_TIMEOUT_MS, withTimeBudget, checkFailed, details, ensureDir, headSha, isStatusFlushPath, lifecycleOf, normalizeId, onlyStatusFlushSince, runAsync } from "./lib.mjs";
+import { atomicWrite, baselineCommands, isBookkeeping, isProtectedPath, pathAllowed, run, shellQuote, buildAgentCommand, CHECK_TIMEOUT_EXIT_CODE, DEFAULT_BASELINE_TIMEOUT_MS, withTimeBudget, checkFailed, details, ensureDir, headSha, isStatusFlushPath, lifecycleOf, normalizeId, onlyStatusFlushSince, runAsync } from "./lib.mjs";
 import { reportText } from "./agent-stats.mjs";
 import { modelCheck } from "./model-check.mjs";
 import { recordGate } from "./measure.mjs";
@@ -885,6 +885,13 @@ export const closeoutFixScope = ({ dag, items = [], report = null }) => [...new 
   ...(report?.fixed ?? []).flatMap(lessonFiles),
 ])];
 
+const isRunnerProgress = (file) => isBookkeeping(file) && isStatusFlushPath(file);
+
+const protectedUnlessNamed = (files, items) => {
+  const named = new Set(items.flatMap(namedFiles));
+  return files.filter((file) => isProtectedPath(file) && !isRunnerProgress(file) && !named.has(file));
+};
+
 const changedSince = (root, from, to) => {
   const diff = run(`git diff --no-renames --name-only ${shellQuote(from)} ${shellQuote(to)}`, { cwd: root });
   if (diff.status !== 0) throw new Error(`git diff ${from}..${to} failed: ${String(diff.stderr ?? "").trim()}`);
@@ -913,14 +920,21 @@ export const settleCloseoutFix = async ({
   if (!report || !headBefore || !head || head === headBefore) return { ok: true, problems: [], proofs: [], unproven: [], failed: [], ledger: null };
 
   const scope = closeoutFixScope({ dag, items, report });
-  const beyond = changedSince(root, headBefore, head)
+  const changed = changedSince(root, headBefore, head);
+  const guarded = protectedUnlessNamed(changed, items);
+  const beyond = changed
+    .filter((file) => !guarded.includes(file))
     .filter((file) => !isBookkeeping(file, config) && !pathAllowed(file, scope));
   const docs = standardDocs(root, headBefore, head, report, beyond);
   const outside = beyond.filter((file) => !docs.includes(file));
-  if (outside.length) {
+  const scopeProblems = [
+    ...(guarded.length ? [`the fix pass edited ${guarded.join(", ")}, protected files no finding names`] : []),
+    ...(outside.length ? [`the fix pass edited ${outside.join(", ")}, outside the paths the epic's tickets allow (${scope.join(", ") || "none"}) and the files its findings name`] : []),
+  ];
+  if (scopeProblems.length) {
     return {
       ok: false,
-      problems: [`the fix pass edited ${outside.join(", ")}, outside the paths the epic's tickets allow (${scope.join(", ") || "none"}) and the files its findings name`],
+      problems: scopeProblems,
       proofs: [],
       unproven: [],
       failed: [],

@@ -30,12 +30,15 @@ Step 2 — Fix what you can, smallest change first. Every edit traces to a numbe
 ```
 {{scope}}
 ```
- Do not refactor, do not tidy adjacent code, and do not add a feature nobody asked for: this runs after the epic's work is merged and reviewed, and an unrequested change here is one nobody reviewed.
+
+These files are protected even when a path above covers them or a lesson belongs in them: `AGENTS.md` at any depth, `.claude/`, `.afk-setup/`, `planning/`, `PLANNER.md`, `package.json` and lockfiles. Edit one only when a finding names that file by its path; otherwise defer the finding.
+
+Do not refactor, do not tidy adjacent code, and do not add a feature nobody asked for: this runs after the epic's work is merged and reviewed, and an unrequested change here is one nobody reviewed.
 
 Step 2b — End every fix in a lesson. A defect fixed once and guarded nowhere comes back, so for each finding you fixed, decide what stops the next one, and class it:
 
 - `rule` — the defect has a shape a linter can see. Write it test-first. Write the red fixture from the pre-fix code and the green fixture from your fix. Run the red fixture with no rule and show it unflagged. Then add the rule to the repo's lessons home, one rule per lesson: for ESLint, a rule under the repo's local `lessons` plugin with its fixtures in `RuleTester`; for Swift or Rust, an ast-grep rule with `valid:` and `invalid:` cases. Show the red fixture flagged and the green fixture clean. End every rule's message with the PR or finding reference it came from, so whoever trips it can find the defect it guards. Where the rule hits code that is meant to be that way, suppress it inline at the site with a reason; never add a file ignore to the rule.
-- `standard` — the lesson is real but no rule can see it. Append one line to the repo's coding-standards doc.
+- `standard` — the lesson is real but no rule can see it. Append one line to the repo's coding-standards doc. If that doc is a protected file no finding names, class the lesson `none` and give the line in its reason.
 - `none` — the fix was a one-off with nothing to generalise. Say why in one line.
 
 If the repo has no lessons home to add a rule to, do not build one here: class the lesson `standard` or `none` and set `noLessonsHome`. A lesson is an edit like any other, and it traces to its finding the same way.

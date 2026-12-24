@@ -1001,13 +1001,13 @@ const fixRepo = (t, files) => {
   return { repo, base };
 };
 
-const settle = ({ repo, base }, { fixed, allowedPaths = ["**"], runProof, onGateWait }) => settleCloseoutFix({
+const settle = ({ repo, base }, { fixed, allowedPaths = ["**"], items = [], runProof, onGateWait }) => settleCloseoutFix({
   root: repo,
   config: {},
   dag: { tasks: [{ id: "204", allowedPaths }] },
   epicId: "203",
   headBefore: base,
-  items: [],
+  items,
   report: { fixed, deferred: [] },
   runProof,
   ...(onGateWait ? { onGateWait } : {}),
@@ -1185,4 +1185,45 @@ test("a standard lesson's line added to the coding-standards doc is in scope, an
     runProof: () => ({ status: 0 }),
   });
   assert.match(strayed.problems.join("; "), /edited docs\/other\.md, outside the paths/);
+});
+
+const ticketScope = (section) => epicToDag(
+  { tasks: { 204: {} } },
+  [{ number: 204, title: "Reader", body: `## Allowed paths\n${section}\n` }],
+  { defaultChecks: ["true"] },
+  { number: 203 },
+).tasks[0].ticketPaths;
+
+const settleEdit = (t, file, { section = null, items = [], lesson = { class: "none", reason: "one-off" } } = {}) =>
+  settle(fixRepo(t, { [file]: "a rule\n" }), {
+    ...(section ? { allowedPaths: ticketScope(section) } : {}),
+    items,
+    fixed: [{ id: "F1", title: "a rule is missing", proof: "true", lesson }],
+    runProof: () => ({ status: 0 }),
+  });
+
+test("a ticket's folder or prose never lets the fix pass edit a protected file", async (t) => {
+  for (const [file, section] of [
+    ["apps/Reader/AGENTS.md", "- `apps/Reader/**`"],
+    [".claude/Skills/x", "- `src/**`\n- Do not touch `.claude/Skills/**`"],
+    ["package.json", null],
+    [".afk-setup/config.yaml", null],
+  ]) {
+    const settled = await settleEdit(t, file, { section });
+    assert.equal(settled.ok, false, `${file} was kept`);
+    assert.ok(settled.problems[0].includes(`edited ${file}, protected`), settled.problems[0]);
+  }
+});
+
+test("a standard lesson does not open a protected file to the fix pass", async (t) => {
+  const settled = await settleEdit(t, "AGENTS.md", { section: "- `src/**`", lesson: { class: "standard", line: "a rule" } });
+  assert.equal(settled.ok, false, "AGENTS.md was kept");
+});
+
+test("the fix pass may edit a protected file a finding names, and only that one", async (t) => {
+  const items = [{ id: "F1", title: "apps/Reader/AGENTS.md:3 names a dead script" }];
+  const named = await settleEdit(t, "apps/Reader/AGENTS.md", { section: "- `src/**`", items });
+  assert.equal(named.ok, true, named.problems.join("; "));
+  const other = await settleEdit(t, "apps/Calm/AGENTS.md", { section: "- `apps/Calm/**`", items });
+  assert.equal(other.ok, false, "a finding on one AGENTS.md opened another");
 });

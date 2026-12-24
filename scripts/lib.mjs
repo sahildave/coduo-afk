@@ -713,8 +713,10 @@ const claudeAgentCommand = (agent, paths) => {
     ? ` --settings ${shellQuote(agent.settings)}`
     : "";
   const resume = agent.resume ? ` --resume ${shellQuote(agent.resume)}` : "";
+  const appendPath = resolve(streamPath.replace(/\.jsonl$/, "") + ".system-prompt.md");
+  if (agent.appendSystemPrompt) atomicWrite(appendPath, agent.appendSystemPrompt);
   const append = agent.appendSystemPrompt
-    ? ` --append-system-prompt ${shellQuote(agent.appendSystemPrompt)}`
+    ? ` --append-system-prompt-file ${shellQuote(appendPath)}`
     : "";
   const isolate = ` --strict-mcp-config --no-chrome${agent.disableSlashCommands ? " --disable-slash-commands" : ""}`;
   return (

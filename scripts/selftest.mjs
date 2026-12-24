@@ -685,7 +685,7 @@ test("the herdr skill is denied to every lane agent, both delivery paths", () =>
     const command = buildAgentCommand(roleAgent(role, {}), {
       nodeBin: "/runtime/bin",
       promptPath: "prompt.md",
-      streamPath: "stream.jsonl",
+      streamPath: join(mkdtempSync(join(tmpdir(), "afk-stream-")), "stream.jsonl"),
     });
     assert.ok(command.includes("--settings "), `${role.name} passes --settings`);
     assert.ok(command.includes("Skill(herdr *)"), `${role.name} denies the skill on the command line`);

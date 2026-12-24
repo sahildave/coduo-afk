@@ -837,7 +837,7 @@ test("end to end against a fake claude: the read-only profile reaches the proces
   const argv = readFileSync(seen, "utf8").trim();
   assert.doesNotMatch(argv, /--dangerously-skip-permissions/);
   assert.match(argv, /--permission-mode default/);
-  const settings = JSON.parse(/--settings (\{.*\}) --append-system-prompt A rule from the runner/.exec(argv)?.[1] ?? "{}");
+  const settings = JSON.parse(/--settings (\{.*\}) --append-system-prompt-file \S+\.system-prompt\.md/.exec(argv)?.[1] ?? "{}");
   assert.deepEqual(settings.sandbox.filesystem.allowWrite, ["/tmp", "/private/tmp", "/var/tmp"]);
   assert.ok(settings.permissions.deny.includes("Bash(afk:*)"));
   assert.ok(!settings.permissions.deny.some((rule) => /Skill\(herdr/.test(rule)), "herdr stays");

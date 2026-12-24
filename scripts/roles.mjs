@@ -345,6 +345,7 @@ export const ROLES = {
     },
     phases: ['Read', 'Reconstruct', 'Sort', 'Write', 'Report'],
     pane: 'parent',
+    runsAwayFromRepoRoot: true,
     timeoutMs: null,
     processName: (epicId) => `agent-reflect-${epicId}`,
     laneKey: (epicId) => `reflect-${epicId}`,
@@ -373,6 +374,7 @@ export const ROLES = {
     },
     phases: ['Read', 'Judge', 'Answer'],
     pane: 'parent',
+    runsAwayFromRepoRoot: true,
     timeoutMs: SUPERVISOR_TIMEOUT_MS,
     processName: (key) => `agent-supervise-${key}`,
     laneKey: (key) => `supervise-${key}`,
@@ -535,18 +537,18 @@ const hostInstruction = () =>
   (host ??= readFileSync(defaultPromptPath('_host'), 'utf8').trim());
 
 const repoInstructionsMemo = new Map();
-const repoInstructions = (scope) => {
+const repoInstructions = (scope, absolutePointers) => {
   const home = process.env.AFK_CONTEXT_HOME || root;
-  const key = JSON.stringify([home, scope ?? null]);
+  const key = JSON.stringify([home, scope ?? null, absolutePointers]);
   if (!repoInstructionsMemo.has(key)) {
     const plan = laneInstructionPlan(home, scope);
-    repoInstructionsMemo.set(key, { text: laneInstructions(home, scope, plan), summary: describeLaneInstructions(home, plan) });
+    repoInstructionsMemo.set(key, { text: laneInstructions(home, scope, plan, { absolutePointers }), summary: describeLaneInstructions(home, plan) });
   }
   return repoInstructionsMemo.get(key);
 };
 
 const appendedSystemPrompt = (role, scope) => {
-  const repo = repoInstructions(scope);
+  const repo = repoInstructions(scope, Boolean(role.runsAwayFromRepoRoot));
   console.error(`ROLES: ${role.name} ${repo.summary}`);
   return [role.unattended ? unattendedInstruction() : '', hostInstruction(), repo.text].filter(Boolean).join('\n\n');
 };
