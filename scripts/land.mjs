@@ -101,7 +101,7 @@ export const cli = (args = process.argv.slice(2), { root = process.cwd(), gh = r
     }
   }
   const delegated = config.land?.ownerApproval === "delegated";
-  const exec = (command) => gh(command, { cwd: root });
+  const exec = (command, options = {}) => gh(command, { cwd: root, ...options });
   let pr;
   try {
     pr = readPullRequest({ repo, number, exec: gh, cwd: root });
