@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,11 +16,15 @@ const sources = (body) => body.job_config.ccr.session_context.sources.map((sourc
 const brief = (body) => body.job_config.ccr.events[0].data.message.content;
 const url = (slug) => `https://github.com/${slug}`;
 
-const inCheckout = (remote, argv) => {
+const inCheckout = (remote, argv, config) => {
   const cwd = mkdtempSync(join(tmpdir(), "afk-cloud-"));
   try {
     spawnSync("git", ["init", "-q"], { cwd });
     if (remote) spawnSync("git", ["remote", "add", "origin", remote], { cwd });
+    if (config !== undefined) {
+      mkdirSync(join(cwd, ".afk-setup"));
+      writeFileSync(join(cwd, ".afk-setup/config.yaml"), config);
+    }
     return spawnSync(process.execPath, [afk, "cloud", ...argv], { cwd, encoding: "utf8" });
   } finally {
     rmSync(cwd, { recursive: true, force: true });
@@ -130,6 +134,38 @@ test("--note reaches the run's brief and stays out of the builders' launch comma
   const text = brief(task(ENV, "--repo=acme/shop", "--note=The owner released #12."));
   assert.ok(text.endsWith("## For this run\n\nThe owner released #12."));
   assert.doesNotMatch(/```bash\n([\s\S]*?)\n```/.exec(text)[1], /released/);
+});
+
+test("the project's `cloud.repositories` are attached after the marketplace, and --also adds to them", () => {
+  const config = "cloud:\n  repositories:\n    - acme/api\n    - acme/kits\n";
+  const result = inCheckout("git@github.com:acme/shop.git", ["167", ENV, "--also=acme/kits,acme/ci"], config);
+  assert.equal(result.status, 0, result.stderr);
+  const body = JSON.parse(result.stdout);
+  assert.deepEqual(sources(body), [url("acme/shop"), url(MARKETPLACE_REPO), url("acme/api"), url("acme/kits"), url("acme/ci")]);
+  assert.match(brief(body), /- acme\/api: \/home\/user\/api/);
+});
+
+test("--repo naming another project does not take this checkout's `cloud.repositories`", () => {
+  const config = "cloud:\n  repositories: [acme/api]\n";
+  const result = inCheckout("git@github.com:acme/shop.git", ["167", ENV, "--repo=acme/other"], config);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(sources(JSON.parse(result.stdout)), [url("acme/other"), url(MARKETPLACE_REPO)]);
+  const same = inCheckout("git@github.com:acme/shop.git", ["167", ENV, "--repo=Acme/Shop"], config);
+  assert.deepEqual(sources(JSON.parse(same.stdout)), [url("Acme/Shop"), url(MARKETPLACE_REPO), url("acme/api")]);
+});
+
+test("a `cloud:` block that is not a list of owner/name refuses and prints no task", () => {
+  const cases = [
+    ["cloud:\n  repositories: [api]\n", /`cloud.repositories` must be a list of owner\/name/],
+    ["cloud:\n  repositories: acme/api\n", /`cloud.repositories` must be a list of owner\/name/],
+    ["cloud:\n  repos: [acme/api]\n", /`cloud:` must be a mapping with one key, repositories/],
+  ];
+  for (const [config, reason] of cases) {
+    const result = inCheckout("git@github.com:acme/shop.git", ["167", ENV], config);
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, "");
+    assert.match(result.stderr, reason);
+  }
 });
 
 test("a remote url yields owner/name without any credential in it", () => {

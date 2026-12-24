@@ -243,6 +243,16 @@ parser the epic's `afk:` block uses, so the runner stays dependency-free.
       paths: [app/, package.json]
       run: depot ci dispatch --repo acme/app --workflow smoke.yml --ref <branch>
   ```
+- **`cloud`** (optional) is what `afk cloud` reads. One key, `repositories`: a list of
+  `owner/name` that every cloud run of this project attaches besides the project and the plugin
+  marketplace. A scheduled task does not get the environment's repositories, so a repository the
+  run needs and this list leaves out is missing from the run. `--also` adds to it for one run.
+  See `docs/cloud.md`.
+
+  ```yaml
+  cloud:
+    repositories: [acme/api, acme/shared-kits]
+  ```
 - **`preflight`** (optional) declares the host checks only this project knows
   about. Each runs before any lane is spawned, and also on demand with
   `afk preflight`; `afk validate` checks the block's shape and runs none of
