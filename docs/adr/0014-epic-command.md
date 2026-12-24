@@ -510,7 +510,11 @@ evidence" (#145).
 a list of paths and not prose. There a `.swift` file counts, and so does a
 folder with capitals written as a glob (`apps/Reader/**`) or alone in
 backticks. `View+Extras.swift` keeps its whole name, and `Sources/Page*.swift`
-counts as its folder. Without it a Swift builder got its own app's AGENTS.md as a
+counts as its folder. An unquoted path counts when it stands alone and ends in
+`/` or a file extension, or starts lowercase and has a capital
+(`apps/CalmReader`): a missed path narrows the closeout fix pass to the rest of
+the list and sets a good fix aside. `and/or` and `Preview/Production` count
+neither quoted nor unquoted. Without it a Swift builder got its own app's AGENTS.md as a
 pointer. Other callers do not pass it: landing's one-way-door check and the
 epic clash check read prose, and their answers stay as they were.
 @returns {string[]} sorted, deduplicated

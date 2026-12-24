@@ -269,6 +269,16 @@ const SELF_CLOSING_TAGS = new Set(["br", "hr", "img", "input", "meta", "link", "
 const SWIFT_FILE = /[^/]\.swift$/i;
 const SWIFT_NAME_GLOB = /^\*[\w+*-]*\.swift/i;
 
+const STANDS_ALONE_BEFORE = /(?:^|[\s(["',])$/;
+const STANDS_ALONE_AFTER = /^(?:$|[\s)\]"',.;:])/;
+const ENDS_ITS_PHRASE = /^[ \t]*(?:$|[\n\r)\]"',.;:])/;
+const NAMED_FILE = /[^/]\.[A-Za-z]\w*$/;
+const FOLDER_WITH_CAPITALS = /^[a-z0-9._-]+\/.*[A-Z]/;
+
+const isUnquotedPath = (token, before, after) => token.includes("/")
+  && STANDS_ALONE_BEFORE.test(before) && STANDS_ALONE_AFTER.test(after)
+  && (token.endsWith("/") || NAMED_FILE.test(token) || (FOLDER_WITH_CAPITALS.test(token) && ENDS_ITS_PHRASE.test(after)));
+
 const LOWERCASE_PATH = /^[a-z0-9._-]+(?:\/[a-z0-9._-]+)*$/;
 
 export const checkPaths = (command, { declared = false } = {}) => {
@@ -282,7 +292,7 @@ export const checkPaths = (command, { declared = false } = {}) => {
     if (!path || BRANCH_SHAPED.test(`${path}/`)) continue;
     if (before === "@" || before === "\\") continue;
     const folder = path.includes("/") && before !== "/"
-      && ((token.endsWith("/") && after === "*") || (before === "`" && after === "`"));
+      && ((token.endsWith("/") && after === "*") || (before === "`" && after === "`" && (token.endsWith("/") || !isAlternatives(path.toLowerCase()))));
     const globTail = /\*\/?$/.test(text.slice(0, match.index));
     if (declared && (folder || (SWIFT_FILE.test(path) && !globTail))) {
       found.add(path);
@@ -290,6 +300,11 @@ export const checkPaths = (command, { declared = false } = {}) => {
     }
     if (declared && path.includes("/") && SWIFT_NAME_GLOB.test(text.slice(match.index + token.length))) {
       found.add(path.slice(0, path.lastIndexOf("/")));
+      continue;
+    }
+    if (declared && !isAlternatives(path.toLowerCase())
+      && isUnquotedPath(token, before, text.slice(match.index + token.length))) {
+      found.add(path);
       continue;
     }
     if (WORD_SEGMENTS.test(path)) continue;

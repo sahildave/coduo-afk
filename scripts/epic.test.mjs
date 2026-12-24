@@ -163,6 +163,28 @@ test("capitals in prose are still not paths, in a ticket's section or a check co
   assert.deepEqual(checkPaths("`apps/Reader/PageView.swift` and `apps/CalmReader/**`"), []);
 });
 
+test("a ticket's unquoted capitalised folders and files count beside its quoted ones", () => {
+  assert.deepEqual(declaredPaths("- `src/lib/**`\n- apps/CalmReader/"), ["apps/CalmReader", "src/lib"]);
+  assert.deepEqual(declaredPaths("- `src/lib/**`\n- apps/CalmReader"), ["apps/CalmReader", "src/lib"]);
+  assert.deepEqual(declaredPaths("- `src/lib/**`\n- apps/Reader2/Info.plist"), ["apps/Reader2/Info.plist", "src/lib"]);
+  assert.deepEqual(declaredPaths("src/lib/a.ts, Packages/HotReload/, Sources/App/Info.plist."), [
+    "Packages/HotReload", "Sources/App/Info.plist", "src/lib/a.ts",
+  ]);
+});
+
+test("and/or and Preview/Production are not a ticket's paths, quoted or not", () => {
+  for (const words of ["and/or", "Preview/Production"]) {
+    assert.deepEqual(declaredPaths(`- \`src/lib/**\`, ${words} the rest`), ["src/lib"], words);
+    assert.deepEqual(declaredPaths(`- \`src/lib/**\`, \`${words}\` the rest`), ["src/lib"], `quoted ${words}`);
+  }
+});
+
+test("a glob, a spaced path or a URL never leaves a cut-off capitalised path", () => {
+  assert.deepEqual(declaredPaths("- `src/lib/**`\n- apps/Reader/Page*.plist"), ["src/lib"]);
+  assert.deepEqual(declaredPaths("- `src/lib/**`\n- `apps/My Reader/Assets/`"), ["src/lib"]);
+  assert.deepEqual(declaredPaths("- `src/lib/**`, see https://example.com/Docs/Guide/"), ["src/lib"]);
+});
+
 test("epicToDag carries gate: after through as gateAfter, and never as humanGated", () => {
   const spec = blockOf(`afk:
   version: 1
