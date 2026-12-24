@@ -172,7 +172,7 @@ export const configuredRepos = (cwd, project) => {
   const checkout = top.stdout.trim();
   const origin = originOf(checkout);
   if (!origin || !sameRepo(origin, project) || !existsSync(configPath(checkout))) return [];
-  return loadConfig(checkout).cloud?.repositories ?? [];
+  return (loadConfig(checkout).cloud?.repositories ?? []).map((slug) => slug.replace(/\.git$/, ""));
 };
 
 export const cloudTaskFromArgv = (argv, { cwd = process.cwd(), now = new Date() } = {}) => {

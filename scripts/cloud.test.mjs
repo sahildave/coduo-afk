@@ -145,6 +145,14 @@ test("the project's `cloud.repositories` are attached after the marketplace, and
   assert.match(brief(body), /- acme\/api: \/home\/user\/api/);
 });
 
+test("a `.git` suffix in `cloud.repositories` attaches the repository once, under its plain name", () => {
+  const result = inCheckout("git@github.com:acme/shop.git", ["167", ENV, "--also=acme/api"], "cloud:\n  repositories: [acme/api.git]\n");
+  assert.equal(result.status, 0, result.stderr);
+  const body = JSON.parse(result.stdout);
+  assert.deepEqual(sources(body), [url("acme/shop"), url(MARKETPLACE_REPO), url("acme/api")]);
+  assert.doesNotMatch(brief(body), /api\.git/);
+});
+
 test("--repo naming another project does not take this checkout's `cloud.repositories`", () => {
   const config = "cloud:\n  repositories: [acme/api]\n";
   const result = inCheckout("git@github.com:acme/shop.git", ["167", ENV, "--repo=acme/other"], config);
