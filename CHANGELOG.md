@@ -2,6 +2,9 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **The builder and the fixer run their checks in the foreground (2026-12-27).**
+  A lane that put a long check in the background ended its turn waiting for it, with nothing left running, and stalled until its deadline. `prompts/implementer.md` and `prompts/fixer.md` now say to run each check in the foreground of the current turn and to read its exit code before ending the turn, as the verifier's prompt already said of the foreground. If your project overrides either prompt, add the same sentence. No config change.
+
 - **`afk merge` works in a cloud session too, over REST only (2026-12-24).**
   It read the epic's PR with `gh pr view`, its checks with `gh pr checks`, the repository with `gh repo view` and a walkthrough ticket with `gh issue view`, merged with `gh pr merge`, and commented and closed issues with `gh pr comment`, `gh issue comment` and `gh issue close`, all of which use GraphQL. Each now goes through REST: the merge is `PUT /pulls/<n>/merge` pinned to the guarded head, closing an issue posts its comment and then sets it closed, and a draft is marked ready with `gh pr ready`, falling back to the cloud's REST route for it. Every guardrail runs as before; a read that cannot be answered in full fails its guardrail. `ci-green` now also lists commit statuses, as `gh pr checks` did on GitHub. No config change.
 
