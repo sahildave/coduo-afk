@@ -864,8 +864,44 @@ script), and the text of the `rust:*` scripts themselves. `scriptsBefore` and
 not be read, which fails toward running when `package.json` is in the diff.
 
 Deliberately NOT folded into `isRustPath`: lanes keep their own narrower skip,
-and integration runs every check either way, which is the backstop for what
-both lists miss — a file reached only through a script's own imports.
+and integration runs every Rust check either way, which is the backstop for what
+both lists miss — a file reached only through a script's own imports. Checks in a
+declared `checkGroups` group have no such backstop (#42, below).
+
+### `scripts/check-groups.mjs`: `export const checkGroupSkip = ({ root, config, gate, base, head, since, say = () => {} }) => {`
+
+(#42) The one place a repo-wide gate decides that a diff cannot affect a check.
+A wrong skip is worse than a wasted run, so every doubt runs everything: no
+base, a diff git could not make, an empty diff, or a changed file no declared
+group claims and nothing calls inert. That last rule replaces the backstop
+integration used to be for grouped checks.
+
+The skip is sound only from a base whose own groups were green. A baseline that
+skipped a group is still such a base: the group was green at the base before it
+and nothing in it changed since.
+
+### `scripts/check-groups.mjs`: `const RUST_GROUP = {`
+
+Built in, and for the baseline only: post-merge and closeout have always run the
+Rust checks (#176 W3), and a project that wants them skipped there declares a
+group. Its `isAffected` reads `package.json`'s `rust:*` scripts, which a list of
+paths cannot say. It claims no file, so in a project with declared groups a
+`src-tauri/` change that none of them lists runs everything.
+
+### `scripts/check-groups.mjs`: `!groups.some((group) => pathMatches(file, group.paths)) && !isBaselineInertPath(file) && !pathMatches(file, inert));`
+
+`isBaselineInertPath` because the runner commits its own status and evidence
+files between a green baseline and the closeout; without it every epic would hold
+an unclaimed file. A group's `paths` win over `inert`: `docs/harvest.md` can start
+a group while `docs/**` is inert.
+
+### `scripts/check-groups.mjs`: `export const closeoutDiffBase = ({ root, state, gate, headBefore, head, commands, toolchain }) => {`
+
+`headBefore` is a base only when the last closeout gate passed on it with the same
+checks and toolchain. After a red one, a web-only fix would otherwise skip the
+broken Swift that is still on the branch. The fallback is the last green baseline,
+whose diff covers the whole epic, commits nobody gated included; it is also the
+base for a tip with no fix commit, where `headBefore..head` is empty.
 
 ### `scripts/lib.mjs`: `const rustScriptPaths = (scripts) => new Set(rustScriptEntries(scripts)`
 

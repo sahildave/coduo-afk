@@ -30,9 +30,10 @@ export const gateDefault = async ({ root, config, number, state = null, saveStat
       state,
       saveState,
       changedFiles: () => epicChangedFiles(root, epicBase ?? "main"),
-      runChecks: ({ commands, cwd }) => runBaselineChecks({
+      runChecks: ({ commands, cwd, skip }) => runBaselineChecks({
         commands,
         cwd,
+        skip,
         timeoutMs: config.baselineTimeoutMs ?? DEFAULT_BASELINE_TIMEOUT_MS,
         label: "closeout review gate check",
       }),
