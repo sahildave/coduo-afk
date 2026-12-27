@@ -1559,6 +1559,21 @@ test("the verifier row carries the skipped-gate count, so a sandboxed green cann
   const header = renderStageHeader({}, sandboxed, null);
   assert.match(header, /⚠️/);
   assert.match(header, /2 gate\(s\) did not run in the review sandbox/);
+  const blocked = renderStageHeader({}, { ...sandboxed, findings: [{ axis: "spec", severity: "blocker", title: "no renderer" }], counts: undefined }, null);
+  assert.match(blocked, /1\. Verifier \| ⚠️ `unverified` \(could not run: tests, build; judged `must-fix`/);
+  const sighted = renderStageHeader({}, { ...sandboxed, skipped: [], findings: [{ axis: "spec", severity: "blocker", title: "no renderer" }], counts: undefined }, null);
+  assert.match(sighted, /1\. Verifier \| ✅ `must-fix` \|/);
+});
+
+test("an unverified review with a must-fix item still closes the epic with findings, and state keeps both words", async () => {
+  const evidence = await epicEndedEvidence(closingEpic(), async () => report({
+    mustFix: ["restore the webhook signature check"],
+    skipped: [{ tool: "build", reason: "no node_modules" }],
+  }));
+  assert.equal(evidence.verifier.recommendation, "unverified");
+  assert.equal(evidence.verifier.judgement, "must-fix");
+  assert.deepEqual(evidence.verifier.skippedGates, ["build"]);
+  assert.match(readFileSync(evidence.closeoutPath, "utf8"), /Outcome: `completed_with_findings`.*recommends `unverified` \(could not run: build; judged `must-fix`/);
 });
 
 test("the closeout leads with the stages, before anything it concluded", () => {

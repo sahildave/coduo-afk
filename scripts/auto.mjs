@@ -34,6 +34,8 @@ import {
   builderFailureReason,
   baselineCommands,
   DEFAULT_BASELINE_TIMEOUT_MS,
+  judgementOf,
+  recommendationWords,
 } from "./lib.mjs";
 import {
   AWAITING_ACCEPTANCE,
@@ -485,7 +487,7 @@ export const renderStageHeader = (close = {}, report = null, fixReport = null) =
     rows.push(row(
       "1. Verifier",
       skipped ? "⚠️" : "✅",
-      `\`${decision.recommendation}\``,
+      recommendationWords(decision).replaceAll("|", "\\|"),
       `${counts.criteria.met}/${counts.criteriaTotal} criteria met, ${counts.findingsTotal} finding(s) `
       + `(🔴 ${counts.findings.blocker} blocker), ${counts.mustFix} must-fix — ${gateNote}`,
     ));
@@ -593,7 +595,7 @@ export const renderCloseout = (dag, state, report, fixReport) => {
     "",
     provisionalNotice(dag, state) ?? "",
     "",
-    `**Outcome: \`${close.outcome ?? "?"}\`** — ${close.reason ?? ""}${close.verifier?.recommendation ? `. The closeout review recommends \`${close.verifier.recommendation}\`.` : ""}`.trim(),
+    `**Outcome: \`${close.outcome ?? "?"}\`** — ${close.reason ?? ""}${close.verifier?.recommendation ? `. The closeout review recommends ${recommendationWords(close.verifier)}.` : ""}`.trim(),
     "",
     `Branch \`${dag.branch ?? state.branch ?? "?"}\`. Closed ${close.closedAt ?? "?"}.`,
     "",
@@ -1258,7 +1260,8 @@ export const runAuto = async ({
       if (!outcome.already) {
         close.acceptances[id].review = reviewAtHead
           ? { head: close.verifier.head, ranAt: close.verifier.ranAt ?? null,
-              recommendation: close.verifier.recommendation ?? null }
+              recommendation: close.verifier.recommendation ?? null,
+              judgement: judgementOf(close.verifier) }
           : null;
         if (!reviewAtHead) close.acceptances[id].forced = true;
       }
@@ -2769,6 +2772,8 @@ export const runAuto = async ({
     close.verifier = report
       ? {
           recommendation: decision.recommendation,
+          judgement: decision.judgement,
+          skippedGates: decision.skippedGates,
           blocking: decision.blocking,
           notes: decision.notes,
           ranAt: report.ranAt ?? null,
@@ -3185,7 +3190,7 @@ export const runAuto = async ({
     const report = await ensureCloseoutVerifier(outcome);
     await runCloseoutFixer(report);
     if (pr !== PR_OFF) await postReviewMarker(outcome.status === "complete");
-    say(`AUTO: closeout redone — review of ${String(close.verifier?.head ?? "unknown").slice(0, 12)}${close.verifier?.recommendation ? ` recommends \`${close.verifier.recommendation}\`` : ""}. \`afk merge\` now judges this head.`);
+    say(`AUTO: closeout redone — review of ${String(close.verifier?.head ?? "unknown").slice(0, 12)}${close.verifier?.recommendation ? ` recommends ${recommendationWords(close.verifier)}` : ""}. \`afk merge\` now judges this head.`);
   };
 
   const closeEpic = async (outcome) => {
@@ -3229,7 +3234,7 @@ export const runAuto = async ({
     };
     const report = storedReview() ?? await ensureCloseoutVerifier(outcome);
     const decision = report ? verifierDecision(report) : null;
-    if (outcome.status === "complete" && decision?.recommendation === "must-fix") {
+    if (outcome.status === "complete" && decision?.judgement === "must-fix") {
       const reopened = gateAfterTasks(dag).map((task) => task.id)
         .filter((id) => ["human", "delegate"].includes(close.acceptances?.[id]?.by)
           && !isSameReview(acceptanceReview(id), report));
@@ -3263,7 +3268,7 @@ export const runAuto = async ({
     }
     const fixReport = await runCloseoutFixer(report);
     close.outcome = outcome.status === "complete"
-      ? (decision && ["must-fix", "criteria-unmet"].includes(decision.recommendation)
+      ? (decision && ["must-fix", "criteria-unmet"].includes(decision.judgement)
         ? "completed_with_findings"
         : "completed")
       : "incomplete";
@@ -3307,7 +3312,7 @@ export const runAuto = async ({
     say(`AUTO: epic closed — ${close.outcome}: ${close.reason}`);
     if (close.outcome === "completed_with_findings") {
       say(
-        `AUTO: the closeout review recommends \`${close.verifier.recommendation}\` (${close.verifier.blocking.join("; ")}). These items are yours, on the branch and unmerged. See ${closeoutPath}.`,
+        `AUTO: the closeout review recommends ${recommendationWords(close.verifier)} (${close.verifier.blocking.join("; ")}). These items are yours, on the branch and unmerged. See ${closeoutPath}.`,
       );
     }
   };
@@ -3422,7 +3427,7 @@ export const runAuto = async ({
             await reapIntegratorPane();
             await prRefresh;
             say(
-              `AUTO: every task passed, but the epic cannot close: \`gate: after\` task(s) ${outcome.awaiting.join(", ")} await a human. Review them, then release with --accept=${outcome.awaiting.join(",")}.${close.verifier?.recommendation ? ` The closeout review recommends \`${close.verifier.recommendation}\` — read it before you accept.` : ""}`,
+              `AUTO: every task passed, but the epic cannot close: \`gate: after\` task(s) ${outcome.awaiting.join(", ")} await a human. Review them, then release with --accept=${outcome.awaiting.join(",")}.${close.verifier?.recommendation ? ` The closeout review recommends ${recommendationWords(close.verifier)} — read it before you accept.` : ""}`,
             );
             observe("onGateReached", {
               taskIds: outcome.awaiting,
@@ -3524,6 +3529,8 @@ export const runAuto = async ({
       ? {
           status: close.verifier.skipped ? "skipped" : "ran",
           recommendation: close.verifier.recommendation ?? null,
+          judgement: judgementOf(close.verifier),
+          skippedGates: close.verifier.skippedGates ?? [],
           blocking: close.verifier.blocking ?? [],
           ...closeoutItems(),
           reportPath: close.verifier.reportPath ?? null,

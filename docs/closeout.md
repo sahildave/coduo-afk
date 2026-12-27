@@ -34,6 +34,10 @@ the DAG in code, and the only thing an agent can move is `completed` →
    outside a test calls. `scripts/reach.mjs` builds them; the last needs the
    project to declare `reachReport` (see `docs/first-hour.md`) and is otherwise
    asked for by grep, which the prompt says on its face.
+   When a gate could not run in its sandbox, the recommendation reads
+   `unverified`, names those gates, and gives the word it would have had
+   (`must-fix`, say) after them. The prompt also lists, per task, the lane checks
+   that passed over the code under review, so the reviewer can cite them.
 2. **Fixer** — one bounded pass over that report's must-fix list, its blocker
    and major findings, and the criteria it could not call met.
    `scripts/fixer.mjs`. What it is not handed is listed below, under "What the

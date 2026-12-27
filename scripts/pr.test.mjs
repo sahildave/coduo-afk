@@ -819,6 +819,14 @@ test("the closeout posts a review marker for the PR head only when a clean revie
   const atReview = closeoutReviewMarker({ root, complete: true, verifier: { head: swept, recommendation: "clean" }, pr: pr(swept) });
   assert.equal(atReview.body, `The closeout review of ${swept.slice(0, 12)} recommends \`clean\`, and head ${swept.slice(0, 12)} is the reviewed commit.\n`);
 
+  const blind = { head: swept, recommendation: "unverified", judgement: "clean", skippedGates: ["lint"] };
+  const unverified = closeoutReviewMarker({ root, complete: true, verifier: blind, pr: pr(swept) });
+  assert.equal(unverified.marker, reviewMarker(swept), "a skipped gate alone never withheld the marker");
+  assert.match(unverified.body, /recommends `unverified` \(could not run: lint; judged `clean`/);
+  const blindMustFix = closeoutReviewMarker({ root, complete: true, verifier: { ...blind, judgement: "must-fix" }, pr: pr(swept) });
+  assert.equal(blindMustFix.body, undefined);
+  assert.match(blindMustFix.skip, /judged `must-fix`/);
+
   const fixed = commitFile("src/app.js", "2\n");
   const moved = closeoutReviewMarker({ root, complete: true, verifier: clean, pr: pr(fixed) });
   assert.equal(moved.body, undefined);
