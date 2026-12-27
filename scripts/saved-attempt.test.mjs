@@ -93,7 +93,7 @@ const fixture = (t, { redRuns = 0, output = "", hang = false, protectedEdit = fa
   const statePath = join(repo, ".afk", "state.json");
   const state = () => JSON.parse(readFileSync(statePath, "utf8"));
   return {
-    repo, state,
+    repo, state, check,
     start: git(repo, "rev-parse", "HEAD"),
     task: () => state().tasks[ID],
     log: () => readFileSync(join(repo, ".afk", "agent-auto.log"), "utf8"),
@@ -351,6 +351,27 @@ test("under pr: each work whose secret scan failed at the post-merge gate is not
   assert.equal(git(fx.repo, "show", `${fx.firstSave()}:feature.test.ts`), "89 minutes of work");
   assert.deepEqual(attemptsOn(origin.refs()), []);
   assert.match(fx.log(), new RegExp(`did not push ${fx.firstSave()} to origin.*gitleaks detect`));
+});
+
+test("under pr: each a rebuild from work whose secret scan failed post-merge is not pushed when it fails another check", async (t) => {
+  const fx = fixture(t, { pr: "each", agent: { maxBuilderRetries: 0 } });
+  const origin = fx.origin();
+  await fx.run({
+    integrate: async ({ root, onPid }) => {
+      const integrationBase = git(root, "rev-parse", "HEAD");
+      onPid(null, integrationBase);
+      return {
+        outcome: "integration_failed", integrationBase, failureReason: "check failed: gitleaks detect", checkRerun: true, removed: [],
+        verification: { passed: false, checks: [{ command: "gitleaks detect", code: 1, output: "leaks found: 1" }], checkReruns: [] },
+      };
+    },
+  });
+  git(fx.task().worktree, "commit", "-q", "--allow-empty", "-m", "a commit on top, which no verification note covers");
+  writeFileSync(fx.check, `#!/bin/sh\necho "${CODE_RED}" >&2\nexit 1\n`);
+  fx.reset();
+  await fx.run();
+  assert.ok(fx.savedRefs().length >= 2, fx.log());
+  assert.deepEqual(attemptsOn(origin.refs()), [], fx.log());
 });
 
 test("without pr: each a saved attempt stays in this clone, like the epic branch", async (t) => {

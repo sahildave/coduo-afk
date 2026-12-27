@@ -2059,6 +2059,8 @@ const runAutoUntilStop = async ({
     });
     const asked = roleAgent(roleFor("implementer"), config, route?.backend);
     const interruptedTier = resume ? taskRuntime.builderRuns?.at(-1)?.tier : null;
+    const heldScan = savedAttempt?.unpassedSecretScan
+      ?? (savedAttempt?.branch ? taskRuntime.builderRuns?.at(-1)?.unpassedSecretScan : null);
     (taskRuntime.builderRuns ??= []).push({
       attempt: taskRuntime.builderAttempt,
       dispatch: dispatchAttempt,
@@ -2066,7 +2068,7 @@ const runAutoUntilStop = async ({
       model: route?.model ?? asked.model ?? null,
       reason: route?.reason ?? null,
       ...(resolved?.tier ? { tier: route?.fallback ? "critical" : resolved.tier } : {}),
-      ...(savedAttempt?.unpassedSecretScan ? { unpassedSecretScan: savedAttempt.unpassedSecretScan } : {}),
+      ...(heldScan ? { unpassedSecretScan: heldScan } : {}),
       ...(interruptedTier ? { tier: interruptedTier } : {}),
       outcome: null,
     });

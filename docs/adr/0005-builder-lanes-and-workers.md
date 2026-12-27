@@ -199,7 +199,8 @@ kept on the dispatch as well as the save, so a save that failed on a full disk a
 later still knows it. The post-merge gate records it too: a scan listed only in `baselineChecks` or
 `integrationChecks` never runs in the lane, and a lane that failed there is saved only when it is
 rebuilt, with no result left to read. (After `afk reset` a lane whose tip still has its verification
-note is integrated again; one with a commit on top is rebuilt.) Fail direction: closed. A save wrongly
+note is integrated again; one with a commit on top is rebuilt.) A builder that continues from that kept branch
+inherits the hold from the dispatch before it, since its commits sit on top of the held work. Fail direction: closed. A save wrongly
 held back costs a rebuild if the machine is lost; a secret wrongly pushed cannot be taken back.
 
 ### `scripts/secret-scan.mjs`: `const NAMES_A_SCAN = [SCANNER, SCAN_THEN_SECRET, SECRET_THEN_SCAN];`
