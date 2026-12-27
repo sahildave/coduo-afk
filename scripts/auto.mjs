@@ -15,6 +15,7 @@ import {
   isBookkeeping,
   isMainModule,
   onlyStatusFlushSince,
+  sameGreenBaseline,
   reviewIsCurrentAt,
   headSha,
   loadConfig,
@@ -322,11 +323,7 @@ export const epicChangedFiles = (root, epicBase = "main") => {
   return null;
 };
 
-export { onlyStatusFlushSince };
-
-export const sameGreenBaseline = (record, { headSha: sha, commands }, isCurrent = (a, b) => a === b) =>
-  Boolean(record && sha && record.headSha && isCurrent(record.headSha, sha))
-  && JSON.stringify(record.commands ?? null) === JSON.stringify(commands);
+export { onlyStatusFlushSince, sameGreenBaseline };
 
 export const breakerVerdict = ({ recentFailures, consecutiveFailures, infraFailures }) => {
   if (recentFailures.length < MAX_CONSECUTIVE_FAILURES) return null;
@@ -561,7 +558,9 @@ export const renderStageHeader = (close = {}, report = null, fixReport = null) =
       "3. Fix gate",
       "✅",
       "passed",
-      `${gate.checks?.length ?? 0} check(s) re-run over ${over} \`${(gate.fixSha ?? "").slice(0, 8)}\``,
+      gate.source === "baseline"
+        ? `${gate.checks?.length ?? 0} check(s) already passed as the baseline at \`${gate.fixSha.slice(0, 8)}\`, not re-run`
+        : `${gate.checks?.length ?? 0} check(s) re-run over ${over} \`${(gate.fixSha ?? "").slice(0, 8)}\``,
     ));
   } else {
     rows.push(row(
