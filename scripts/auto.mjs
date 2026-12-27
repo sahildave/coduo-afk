@@ -108,6 +108,7 @@ import {
   verifierReportCounts,
 } from "./verifier.mjs";
 import { noteLaneDefect, recordIntegrationDefect, recordLaneDefect, renderMidRunDefects } from "./defects.mjs";
+import { renderScopeSection } from "./reach.mjs";
 import { fixedByTitle, lessonCounts, partitionDeferred, partitionFixed, provisionalNotice, readCloseoutGate, readFixerReport, renderMinorsComment, renderUnlandedTasks, renderUnpassedLanes, reviewItemsForOwner, unpassedLanes, unpassedTaskIds } from "./fixer.mjs";
 import { isBaselineInertPath } from "./sweep.mjs";
 import { LANDED_STATUS } from "./take-over.mjs";
@@ -664,6 +665,8 @@ export const renderCloseout = (dag, state, report, fixReport) => {
   if (unpassed) lines.push("", unpassed);
   const leftOpen = renderItemsLeftOpen(dag, state);
   if (leftOpen) lines.push("", leftOpen);
+  const scope = renderScopeSection(dag, state);
+  if (scope) lines.push("", scope);
   const defects = renderMidRunDefects(state);
   if (defects) lines.push("", defects);
   lines.push("", report

@@ -1422,3 +1422,31 @@ S5 (#235): two repositories cloned under the same directory name.
 ### `scripts/worktree.test.mjs`: `createTaskWorktree({ root: main, id: '9', baseSha: sha, setup: {} });`
 
 reuse path: no duplicate lines
+
+### `scripts/lib.mjs`: `export const outsideTicketPaths = (files, task) => {`
+
+Checks against `ticketPaths`, never the epic path's `allowedPaths`, which is always
+`**` (#3). A task with no `ticketPaths` (a `--dag=` file) uses its own
+`allowedPaths`. Null when nothing narrower than `**` is declared: not checked is
+not the same as clean.
+
+FAIL DIRECTION: advisory, and it prefers a file listed by mistake to one missed: a
+reader can dismiss a listed file, but cannot see an edit nobody listed. So
+`ticketPaths` keeps a glob or a bracketed path as written, never its folder.
+
+### `scripts/worker.mjs`: `const statusPaths = (cwd) =>`
+
+`--no-renames`, because `parseStatusPaths` keeps only a rename's new name: an
+uncommitted `git mv` out of a folder the ticket does not allow, or of a protected
+file, would otherwise leave no trace of the file it removed.
+
+### `scripts/worker.mjs`: `const unrunTests = unregisteredTestScripts(`
+
+Only files that still exist: the old name of a moved test is in `produced`, and
+nothing should run it.
+
+### `scripts/worker.mjs`: `const filesNotAt = (cwd, sha, files) => {`
+
+Lists the whole tree rather than passing the paths, because Linux refuses a single
+argument of 128 KB. Null when git cannot answer, which the closeout prints as "could
+not be read"; it never fails the lane.

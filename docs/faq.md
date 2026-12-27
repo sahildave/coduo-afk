@@ -189,10 +189,12 @@ unchanged; `afk-codex` runs on the direct runtime only.
 
 ## Can a builder edit files outside its task?
 
-Yes. A task's `allowedPaths` is advisory — nothing blocks the write, and the
-edit is kept. `pathAllowed` in `scripts/worker.mjs` only *records* the strays, as
-`keptOutsideDeclaredPaths` in `.afk/runs/<id>/builder-<n>/verification.json`, so
-that is the file to read when a lane's diff is bigger than its ticket.
+Yes. A ticket's "Allowed paths" section is advisory: nothing blocks the write, and
+the edit is kept. The worker only *records* the strays, as
+`keptOutsideDeclaredPaths` in `.afk/runs/<id>/builder-<n>/verification.json`, and
+the closeout lists them per task, with any new file no ticket allows. The field is
+`null` when the ticket declares no paths: nothing was checked, so do not read it as
+"stayed in scope".
 
 **The worktree is not the boundary it was documented as.** Measured on
 2026-08-19, now that `scripts/live-checks.mjs` probes the builder too: from

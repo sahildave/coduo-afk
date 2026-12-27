@@ -59,7 +59,7 @@ Step 3 — Run the project's checks and make them pass:
 
 A fix that breaks a check is not a fix. If you cannot make them pass, revert that change and defer the finding.
 
-Run them in your own shell and wait for them there; the `Task` tool is denied to you.
+Run them in your own shell, in the foreground of your current turn, and wait for them there: 5 to 7 minutes is fine, so set the command timeout to cover it. Never put one in the background, and read each exit code before you end the turn. The `Task` tool is denied to you.
 
 Step 4 — Commit your work to `{{branch}}` in one commit, message starting `fix: closeout findings for #{{epic.id}}`. If you changed nothing, do not commit.
 
