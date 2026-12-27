@@ -60,7 +60,7 @@ export const COMMAND_FLAGS = {
   ps: ["epic", "json"],
   finish: ["discard-untracked"],
   merge: ["repo", "root", "dry-run", "wait"],
-  reset: ["root"],
+  reset: ["no-op", "evidence", "root"],
   salvage: ["commit", "lesson", "root"],
   archive: ["force"],
   measure: ["project", "days", "json"],
@@ -398,7 +398,19 @@ export const HELP_SECTIONS = {
                                        WAIT guardrails stand, poll every five
                                        minutes; a FAIL exits at once`,
   reset: `  reset <id> [<id>...] [--root=]
-                               Reset tasks to pending
+  reset --no-op <id> --evidence=<url> [--root=]
+                               Reset tasks to pending, or record one task as
+                               already done elsewhere
+                                 --no-op              mark this one task no-op
+                                       instead: it is not built, and the tasks
+                                       that depend on it can run on the next
+                                       launch. Refuses a finished task, one
+                                       with verified work waiting to be merged
+                                       and a \`gate: after\` task. A plain
+                                       reset takes it back.
+                                 --evidence=<url>     required with --no-op: an
+                                       http(s) link to where the work landed.
+                                       The closeout shows it
                                  --root=<path>        run against this checkout
                                        (an --worktree epic's checkout) instead
                                        of the current directory`,

@@ -93,7 +93,7 @@ import {
 } from "./worktree.mjs";
 import { evaluateMergeGuards, guardsNotPassed, guardsPassed, mergeDelegations, renderDelegations, renderGuard } from "./merge-guards.mjs";
 import { builderRunDir, laneResponded, priorAttemptsFor, runBuilder, STAGGER_MAX_WAIT_MS, staggerGate } from "./worker.mjs";
-import { describeShapeChange, graphShapeHash } from "./epic.mjs";
+import { addedTasksOnly, describeShapeChange, graphShapeHash } from "./epic.mjs";
 import {
   gateChecklist,
   readVerifierReport,
@@ -109,7 +109,7 @@ import { recordBaseline, sharedGreenBaseline } from "./baseline-record.mjs";
 import { appendCloseRow, appendLaunchRow, recordGate } from "./measure.mjs";
 import { GATE_HEARTBEAT_MS, gateWaitPath, quietHostLoad, readGateHolder, recordGateWait, renderGateWaits, waitForQuietHost, withGateLock } from "./gate-lock.mjs";
 import { restoreMain, runIntegration } from "./integrate.mjs";
-import { classifyGateFailure, earnsGateRerun, recordGateRerun } from "./supervisor.mjs";
+import { SUPERVISOR_RETRY_TIMEOUT_MS, classifyGateFailure, earnsGateRerun, proposedArgs, recordGateRerun, renderUnrecordedVerdict } from "./supervisor.mjs";
 import { infisicalBlocker, infisicalSessionMissing, usesInfisicalRun } from "./infisical.mjs";
 import { modelSwitchLine } from "./model-check.mjs";
 import { quotaExhaustedUntil } from "./agent-stats.mjs";
@@ -118,7 +118,7 @@ import { missingSkillWarnings } from "./stack.mjs";
 import { builderRoute, checkCodexQuota, checkProviderQuotas, routingTiers, tierDispatch } from "./builder-routing.mjs";
 import { JEV_TIMEOUT_MS, routeTasks } from "./tier-router.mjs";
 import { roleAgent, roleFor } from "./roles.mjs";
-import { LEDGER_RELATIVE, readLedger, renderLedgerForPrompt } from "./ledger.mjs";
+import { LEDGER_RELATIVE, addEntry, readLedger, renderLedgerForPrompt } from "./ledger.mjs";
 import { startDashboard } from "./dashboard-process.mjs";
 import { forgetNoDashboard, recordNoDashboard, recordStartedRoot } from "./hub/runs.mjs";
 import { editIssueComment, postIssueComment, readPrComments } from "./gh-rest.mjs";
@@ -610,7 +610,9 @@ export const renderCloseout = (dag, state, report, fixReport) => {
         "| --- | --- | --- | --- | --- |",
         ...(dag.tasks ?? []).map((task) => {
           const lifecycle = lifecycleOf(task, state);
-          return `| ${mark[lifecycle] ?? "·"} | ${task.id} | ${(task.title ?? "").replace(/\|/g, "\\|")}${task.humanGated ? " 🔒" : ""}${task.gateAfter ? " 🧾" : ""} | ${lifecycle} | ${(task.dependsOn ?? []).join(", ") || "—"} |`;
+          const evidence = state.tasks?.[task.id]?.noOp?.evidence;
+          const status = evidence ? `${lifecycle}, evidence: <${evidence.replaceAll("|", "%7C")}>` : lifecycle;
+          return `| ${mark[lifecycle] ?? "·"} | ${task.id} | ${(task.title ?? "").replace(/\|/g, "\\|")}${task.humanGated ? " 🔒" : ""}${task.gateAfter ? " 🧾" : ""} | ${status} | ${(task.dependsOn ?? []).join(", ") || "—"} |`;
         }),
       ].join("\n"),
     }),
@@ -877,6 +879,7 @@ export const runAuto = async ({
   gateHolder = undefined,
   fixAgent = null,
   commentOnEpic = null,
+  commentOnIssue = postIssueComment,
   dagPath = null,
   freeDisk = freeDiskBytes,
   hostLoad = undefined,
@@ -1093,15 +1096,32 @@ export const runAuto = async ({
 
   const shapeHash = graphShapeHash(dag);
   if (state.graphShapeHash && state.graphShapeHash !== shapeHash) {
-    const changes = describeShapeChange(state.dag ?? { tasks: [] }, dag);
-    refuse(
-      [
-        "AUTO: the epic's graph has changed since this run started; refusing to continue.",
-        ...changes.map((line) => `  - ${line}`),
-        "Finish or abandon this run (reset the tasks, or remove .afk/state.json) before running the new shape.",
-      ].join("\n"),
-    );
-    return 1;
+    const added = addedTasksOnly({ recorded: state.dag, recordedHash: state.graphShapeHash, current: dag });
+    if (!added) {
+      const changes = graphShapeHash(state.dag) === state.graphShapeHash
+        ? describeShapeChange(state.dag, dag)
+        : ["the graph recorded in .afk/state.json is missing or does not match its own hash, so what changed cannot be told"];
+      refuse(
+        [
+          "AUTO: the epic's graph has changed since this run started; refusing to continue.",
+          ...changes.map((line) => `  - ${line}`),
+          "Only added tasks are accepted mid-run. Undo every other change above, or finish or abandon this run (reset the tasks, or remove .afk/state.json) before running the new shape.",
+        ].join("\n"),
+      );
+      return 1;
+    }
+    const closedAs = state.epicClose?.lifecycle;
+    if (added.length && (closedAs === "closed" || closedAs === "awaiting_acceptance")) {
+      refuse(
+        [
+          `AUTO: the epic's graph adds task(s) ${added.join(", ")}, but this run's epic is already ${closedAs === "closed" ? "closed" : "awaiting acceptance"}; refusing to continue.`,
+          "Its closeout review describes the branch without the new work, and a relaunch would not redo it.",
+          "Run the new tasks in their own epic, or remove .afk/state.json to start this one over.",
+        ].join("\n"),
+      );
+      return 1;
+    }
+    say(`AUTO: accepting the epic's new graph: it only adds task(s) ${added.join(", ")}; every recorded task keeps its state.`);
   }
   let tiers;
   try {
@@ -1145,6 +1165,7 @@ export const runAuto = async ({
   state.epic = epic ?? dag.epic ?? state.epic ?? null;
   state.claimedPaths = claimedPaths.length ? claimedPaths : (state.claimedPaths ?? []);
   state.branch = dag.branch ?? state.branch ?? null;
+  state.epicBase = epicBase ?? "main";
   state.graphShapeHash = shapeHash;
   state.dag = dagShape(dag);
 
@@ -1287,6 +1308,10 @@ export const runAuto = async ({
         closeHerdrLane(root, id).catch(() => {});
         say(`AUTO: completed interrupted cleanup for passed task ${id}${cleanup.warning ? ` — ${cleanup.warning}` : ""}.`);
       }
+      continue;
+    }
+    if (lifecycleOf(task, state) === "no-op") {
+      say(`AUTO: task ${id} is recorded no-op; its lane ${branch} is left on disk, neither merged nor rebuilt.`);
       continue;
     }
     const tip = run(`git rev-parse ${shellQuote(branch)}`, {
@@ -1763,8 +1788,47 @@ export const runAuto = async ({
     ledgerCheckFailing = false;
     return status.stdout.trim() !== "";
   };
+  const postUnrecordedVerdict = (verdict, refused) => {
+    const issue = verdict.taskId ?? supervisorEpic()?.id;
+    if (!supervisorEpic() || !/^\d+$/.test(String(issue ?? ""))) {
+      say("AUTO: WARN the supervisor's answer has no issue to go on; it is only in this log.");
+      return;
+    }
+    let problem;
+    try {
+      const path = resolve(afkDir, "supervisor", `issue-${issue}-comment.md`);
+      atomicWrite(path, renderUnrecordedVerdict(verdict, refused));
+      const posted = commentOnIssue({ number: String(issue), path, cwd: root });
+      if (posted?.status === 0) {
+        say(`AUTO: supervisor's answer posted on issue #${issue}.`);
+        return;
+      }
+      problem = posted?.stderr;
+    } catch (error) {
+      problem = error.message;
+    }
+    say(`AUTO: WARN could not post the supervisor's answer on issue #${issue} — ${String(problem || "gh gave no reason").trim().slice(0, 400)}`);
+  };
+  const recordSupervisorFindings = () => {
+    const pending = state.pendingLedgerEntries ?? [];
+    if (!pending.length) return;
+    state.pendingLedgerEntries = [];
+    for (const { entry, verdict } of pending) {
+      const { applies_to: appliesTo, ...fields } = entry;
+      try {
+        const { id } = addEntry(root, { ...fields, appliesTo, onlyIfNew: true });
+        say(`AUTO: supervisor's finding is ledger entry #${id}.`);
+      } catch (error) {
+        const refusal = { command: "ledger", why: error.message, args: entry };
+        say(`AUTO: WARN could not record the supervisor's ledger entry — ${refusal.why}; proposed arguments: ${proposedArgs(refusal)}`);
+        postUnrecordedVerdict(verdict, [refusal]);
+      }
+    }
+    saveState(state);
+  };
   const flushStatuses = () => {
     const updates = Object.entries(state.pendingStatusUpdates ?? {});
+    if (!activeIntegrator) recordSupervisorFindings();
     const ledgerPending = ledgerDirty();
     if (!updates.length && !ledgerPending) return;
     if (activeIntegrator)
@@ -2112,7 +2176,7 @@ export const runAuto = async ({
     return "tasks";
   };
 
-  const SUPERVISOR_WALL_MS = 240_000;
+  const SUPERVISOR_WALL_MS = 240_000 + SUPERVISOR_RETRY_TIMEOUT_MS;
   const supervisorMode =
     process.env.AFK_SUPERVISOR
     ?? (config.supervisor === false ? "off" : config.supervisor?.consult)
@@ -2212,10 +2276,31 @@ export const runAuto = async ({
         `AUTO: supervisor (${event}) — \`${decision.classification}\` (${decision.confidence}), recommends \`${decision.recommendation}\`.`,
       );
       if (decision.answer) say(`AUTO: supervisor says: ${decision.answer}`);
-      for (const entry of commands) {
+      if (decision.reprompted && !decision.reused) {
+        say(`AUTO: supervisor was asked once to correct ${decision.reprompted.actions.map((name) => `\`${name}\``).join(", ")}${decision.reprompted.answered ? "" : "; it gave no usable answer"}.`);
+      }
+      const verdict = {
+        taskId,
+        event: decision.event ?? event,
+        classification: decision.classification,
+        confidence: decision.confidence,
+        recommendation: decision.recommendation,
+        answer: decision.answer,
+        reasoning: decision.reasoning,
+      };
+      const findings = commands.filter((entry) => entry.ledgerEntry);
+      const proposals = commands.filter((entry) => !entry.ledgerEntry);
+      if (findings.length) {
+        state.pendingLedgerEntries = [
+          ...(state.pendingLedgerEntries ?? []),
+          ...findings.map((entry) => ({ entry: entry.ledgerEntry, verdict })),
+        ];
+        say(`AUTO: supervisor adds ${findings.length} finding(s) to the epic ledger, written once no integration is running.`);
+      }
+      for (const entry of proposals) {
         say(`AUTO: supervisor proposes \`afk ${entry.argv.join(" ")}\`${entry.why ? ` — ${entry.why}` : ""} (advisory; not run).`);
       }
-      const record = supervisorRecord(decision, commands, {
+      const record = supervisorRecord(decision, proposals, {
         taskLifecycle: state.tasks?.[taskId]?.lifecycle ?? null,
         runLifecycles: taskId ? null : runSnapshot()?.tasks ?? null,
       });
@@ -2229,10 +2314,12 @@ export const runAuto = async ({
           );
       }
       const salvaged = decision.recommendation === "salvage" && recordSalvage(decision);
-      if (record || salvaged || lifecycleChanged) saveState(state);
+      if (record || salvaged || lifecycleChanged || findings.length) saveState(state);
       for (const entry of refused) {
-        say(`AUTO: supervisor asked for \`${entry.command}\` — refused: ${entry.why}`);
+        say(`AUTO: WARN supervisor asked for \`${entry.command}\` — refused: ${entry.why}; proposed arguments: ${proposedArgs(entry)}`);
       }
+      const unrecorded = refused.filter((entry) => entry.malformed);
+      if (unrecorded.length && !decision.reused) postUnrecordedVerdict(verdict, unrecorded);
     }).catch((error) => {
       try {
         say(`AUTO: supervisor (${event}) failed; ignored — ${error?.message ?? error}`);
@@ -3347,6 +3434,7 @@ export const runAuto = async ({
       ) {
         flushStatuses();
         await supervisorChain;
+        flushStatuses();
         close.lastHalt = { reason: halted, at: new Date().toISOString() };
         saveState(state);
         say(`AUTO: stopped after ${halted}. Fix the shared cause, then rerun.`);
@@ -3529,6 +3617,11 @@ export const runAuto = async ({
     closeoutPath: close.closeout?.path && existsSync(close.closeout.path) ? close.closeout.path : null,
   });
   await supervisorChain;
+  try {
+    if (state.pendingLedgerEntries?.length) flushStatuses();
+  } catch (error) {
+    say(`AUTO: WARN the supervisor's last ledger entry was not committed — ${error.message}`);
+  }
   const leftover = stopProcessesUnder([worktreeRoot(root), isEpicCheckout(root) ? root : null]);
   if (leftover.length) say(`AUTO: stopped ${leftover.length} leftover lane process(es): ${leftover.join(", ")}.`);
   return exitCode;

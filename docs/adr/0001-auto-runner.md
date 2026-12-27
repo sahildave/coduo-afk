@@ -393,6 +393,10 @@ unlinked, or a dependency rewritten mid-run. Refuse, and say what moved — a
 silently orphaned lane is the outcome this exists to prevent. Shape only:
 ids, edges and gates, so a retitled issue cannot halt a six-hour run.
 
+A graph that only adds tasks is accepted (`addedTasksOnly`): no recorded lane
+is touched, and the only other route, `afk reset all` and `afk archive`, rebuilt
+passed tasks whose lanes were gone.
+
 ### `scripts/auto.mjs`: `let tiers;`
 
 `routing.tiers` (#294), refused here, before anything has started: a
@@ -417,6 +421,13 @@ A restart keeps the paths the first run published rather than blanking them:
 `afk auto` invoked directly supplies none, and an epic that silently stopped
 claiming anything mid-run would go invisible to the epic starting beside it.
 
+### `scripts/auto.mjs`: `state.epicBase = epicBase ?? "main";`
+
+The base this run's closeout diffs against, for the commands that run later
+without the launch flags: `afk review plan`, `afk close --redo` and
+`afk finish --push`. Written on every start from what this start was given, so
+it always names the base the run is using, never an earlier start's.
+
 ### `scripts/auto.mjs`: `const close = ensureEpicClose(state);`
 
 The epic's lifecycle record. `??=` on purpose: a `.afk/state.json` written
@@ -432,6 +443,13 @@ Recover a completed task branch even if the orchestrator died after commit but
 before state.json was updated. Never delete or reset an ahead branch blindly.
 Passed lanes this sweep already looked at, so `retryPassedCleanup` below
 does not run the same cleanup (and `finish` hook) a second time.
+
+### `scripts/auto.mjs`: `if (lifecycleOf(task, state) === "no-op") {`
+
+A no-op ruling outranks the lane left behind (#40): a failed merge keeps its
+branch, and requeuing or rebuilding it would undo `afk reset --no-op`. The lane
+is kept, not removed, because its commits are not on the base branch and a plain
+`afk reset <id>` takes the ruling back.
 
 ### `scripts/auto.mjs`: `{ const { retried, refused } = retryPassedCleanup({`
 

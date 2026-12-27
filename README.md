@@ -219,6 +219,13 @@ Reset a task's lifecycle back to pending:
 afk reset 211
 ```
 
+If a task's work already landed somewhere else, mark it no-op with a link to that work. It is not
+built, and the tasks that depend on it run on the next launch:
+
+```bash
+afk reset --no-op 211 --evidence=https://github.com/owner/repo/pull/216
+```
+
 If you fixed a lane branch by hand after its builder finished, salvage it instead. `afk reset` would
 start a new builder and drop the fix. `afk salvage` re-runs the lane's checks at the branch tip,
 writes a fresh verification note there and marks the task ready to integrate; relaunch the run to
