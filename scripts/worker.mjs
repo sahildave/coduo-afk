@@ -6,7 +6,7 @@ import {
   atomicWrite, buildAgentCommand, checkFailed, checkFailureReason, checkResult,
   checklistContinuation, checkTimeoutMs, continuationFloorMs, DEFAULT_BACKEND, MAX_CHECKLIST_CONTINUATIONS, readOpenChecklistItems, withTimeBudget, DEFAULT_PROTECTED_EDITS,
   ensureDir, globToRegExp, isBookkeeping, isProtectedPath, isRustCheck, MANIFEST_FILES,
-  parseStatusPaths, pathAllowed, run, runAsync, shellQuote, shouldSkipRustChecks,
+  nulRecords, parseStatusPaths, pathAllowed, run, runAsync, shellQuote, shouldSkipRustChecks,
 } from './lib.mjs';
 import { finalText, parseStream, sessionIdOf } from './agent-stats.mjs';
 import { lessonFromReport } from './defects.mjs';
@@ -20,7 +20,7 @@ import { BROKER_LOG_FILE } from './permission-broker.mjs';
 
 const LIMIT_RE = /(session[ _]limit|usage[ _]limit|rate[ _]limit|quota[ _]exceeded|too many requests|agent[ _]limit|resets? (at )?\d)/i;
 
-const statusPaths = (cwd) => parseStatusPaths(run('git status --porcelain -uall', { cwd }).stdout);
+const statusPaths = (cwd) => parseStatusPaths(run('git status --porcelain -z -uall', { cwd }).stdout);
 
 const EDIT_TOOLS = new Map([
   ['Write', 'file_path'], ['Edit', 'file_path'], ['MultiEdit', 'file_path'],
@@ -173,7 +173,7 @@ const bootstrapEditsInSavedAttempt = (worktree, baseSha, config) => statusPaths(
   .filter((file) => isProtectedPath(file) && !isAllowedProtectedEdit(worktree, baseSha, file, config));
 
 const restoreProtected = (worktree, baseSha, files) => {
-  const tracked = new Set(run(`git ls-tree -r --name-only ${shellQuote(baseSha)}`, { cwd: worktree }).stdout.split('\n').filter(Boolean));
+  const tracked = new Set(nulRecords(run(`git ls-tree -r -z --name-only ${shellQuote(baseSha)}`, { cwd: worktree }).stdout));
   for (const file of files) {
     if (tracked.has(file)) {
       const result = run(`git checkout ${shellQuote(baseSha)} -- ${shellQuote(file)}`, { cwd: worktree });
@@ -454,7 +454,7 @@ export const runBuilder = async ({ root, config, task, worktree, branch, baseSha
     : [];
   if (agentResult.agentStillRunning) {
     const committed = agentCommits.length
-      ? run(`git diff --name-only ${shellQuote(baseSha)}..HEAD`, { cwd: worktree }).stdout.trim().split('\n').filter(Boolean)
+      ? nulRecords(run(`git diff --name-only -z ${shellQuote(baseSha)}..HEAD`, { cwd: worktree }).stdout)
       : [];
     const produced = [...new Set([...committed, ...statusPaths(worktree)])]
       .filter((file) => !isBookkeeping(file, config));
@@ -606,7 +606,7 @@ export const runBuilder = async ({ root, config, task, worktree, branch, baseSha
   const commit = run(`git commit --no-verify -m ${shellQuote(message)}`, { cwd: worktree });
   if (commit.status !== 0) return { outcome: 'failed', verification: { ...verification, commitError: commit.stderr } };
   const commitSha = run('git rev-parse HEAD', { cwd: worktree }).stdout.trim();
-  const noteError = attachLaneVerification({ worktree, id: task.id, file: resolve(runDir, 'verification.json') });
+  const noteError = attachLaneVerification({ worktree, id: task.id, verification });
   if (noteError) {
     verification.verificationNoteError = noteError;
     say(`WORKER: task ${task.id}: could not attach verification.json to ${commitSha.slice(0, 8)} as a git note (${noteError}); a restart will give this lane to a builder again instead of integrating it.`);

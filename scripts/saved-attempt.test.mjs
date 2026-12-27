@@ -404,10 +404,8 @@ test("a protected edit on a kept branch is reverted and reported, like a builder
 test("a tip whose own note says its checks do not count is still rebuilt from a clean tree", async (t) => {
   const fx = fixture(t);
   commitByHand(fx);
-  const note = join(fx.repo, ".afk", "note.json");
-  mkdirSync(join(fx.repo, ".afk"), { recursive: true });
-  writeFileSync(note, JSON.stringify({ agentExitCode: 0, producedFiles: ["hand.txt"], checks: [], checksInvalidated: ["package.json"] }));
-  assert.equal(attachLaneVerification({ worktree: taskWorktree(fx.repo, ID), id: ID, file: note }), null);
+  const verification = { agentExitCode: 0, producedFiles: ["hand.txt"], checks: [], checksInvalidated: ["package.json"] };
+  assert.equal(attachLaneVerification({ worktree: taskWorktree(fx.repo, ID), id: ID, verification }), null);
   await fx.run();
   assert.match(fx.log(), /did not pass its checks; saved its patch, and it will be rebuilt/);
   assert.equal(fx.builds()[0].foundEarlierWork, false);

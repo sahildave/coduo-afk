@@ -341,6 +341,55 @@ test("a fake Codex builder completes the real happy path and commits the task br
   }
 });
 
+test("a builder's note carries a cut check output and says so, while verification.json keeps it whole", async () => {
+  const { repo, base, lane, restore } = codexLane();
+  try {
+    const noisy = `node -e "process.stdout.write('x'.repeat(1200000) + 'THE END')"`;
+    const built = await runBuilder({
+      root: repo, config: CODEX_CONFIG, task: { ...CODEX_TASK, checks: [noisy, ...CODEX_TASK.checks] },
+      worktree: lane.worktree, branch: lane.branch, baseSha: base, attempt: 1,
+    });
+    assert.equal(built.outcome, "ready_to_integrate");
+    const [cut, short] = readLaneVerification(repo, "204", lane.branch).checks;
+    assert.equal(cut.output.length, 4000);
+    assert.match(cut.output, /THE END$/);
+    assert.equal(cut.outputTrimmed, true);
+    assert.equal("outputTrimmed" in short, false);
+    const onDisk = JSON.parse(readFileSync(join(repo, ".afk", "runs", "204", "builder-1", "verification.json"), "utf8"));
+    assert.equal(onDisk.checks[0].output.length, 1_200_007);
+  } finally {
+    restore();
+  }
+});
+
+test("a protected file with a non-ASCII name is restored, not deleted, when a builder edits it", async () => {
+  const { repo, git, lane, restore } = codexLane();
+  const rules = "jeux/été/AGENTS.md";
+  try {
+    git(lane.worktree, "config", "core.quotePath", "true");
+    mkdirSync(join(lane.worktree, "jeux/été"), { recursive: true });
+    writeFileSync(join(lane.worktree, rules), "the project's rules\n");
+    git(lane.worktree, "add", "-A");
+    git(lane.worktree, "commit", "-m", "rules for one game");
+    const baseSha = git(lane.worktree, "rev-parse", "HEAD").stdout.trim();
+    writeFileSync(join(lane.worktree, "source.txt"), "x\n");
+
+    const built = await runBuilder({
+      root: repo,
+      config: { ...CODEX_CONFIG, agent: { ...CODEX_CONFIG.agent, runtime: "herdr" } },
+      task: CODEX_TASK, worktree: lane.worktree, branch: lane.branch, baseSha, attempt: 1,
+      runHerdr: async () => {
+        writeFileSync(join(lane.worktree, rules), "the builder's rules\n");
+        return { status: 0, timedOut: false, paneOutput: "done" };
+      },
+    });
+    assert.deepEqual(built.verification.revertedProtected, [rules]);
+    assert.equal(readFileSync(join(lane.worktree, rules), "utf8"), "the project's rules\n");
+  } finally {
+    restore();
+  }
+});
+
 test("an unproven Herdr stop leaves the lane untouched for recovery", async () => {
   const { repo, git, base, lane, restore } = codexLane();
   try {
