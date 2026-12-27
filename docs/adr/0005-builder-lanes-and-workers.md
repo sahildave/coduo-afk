@@ -176,8 +176,8 @@ is about to reset is worse than ending the run.
 
 An 89-minute build was reset away because one unrelated design test timed out
 (#23, #24). Saved under `refs/afk/attempts/`, not on `afk/task-<id>`: a tip on the
-task branch is what the restart sweep and the merger read, and unverified work
-must never be there. The dispatch number is in the ref because a rate-limit retry
+task branch is what the restart sweep and the merger read, and the runner never
+puts unverified work there itself. The dispatch number is in the ref because a rate-limit retry
 and `afk reset` both reuse the attempt number. The commit's short sha is in it because a run
 started over, here or on another machine, counts from 1 again and would overwrite the first save.
 Fail direction: closed. When the save fails the worktree is not reset.
@@ -211,6 +211,20 @@ the merger meets the newer base, as it would have if the attempt had passed.
 An attempt with a reverted protected edit retries from a clean tree. Its ignored
 `node_modules` can still hold a package whose manifest line was reverted, so a
 retry from its tree could go green without repeating the edit that blocks it.
+
+### `scripts/auto.mjs`: `else if (taskRuntime.keptBranch) taskRuntime.retryFrom = taskRuntime.keptBranch;`
+
+A retry that would start clean (a deadline, a reverted protected edit) starts from the
+kept branch instead when the task began from one. A clean tree would drop the commit
+the restart promised to keep, one failed attempt later.
+
+### `scripts/auto.mjs`: `const returnBranchToKeptTip = (taskId) => {`
+
+The worker takes the kept commits off the branch to squash them with its own work. When
+that lane then fails for good, the branch goes back to the kept tip and the files stay
+as the attempt left them, so `afk reset` and a restart find the commit again.
+Fail direction: open. The commit is also in the recovery patch, and a failed `git reset`
+must not end the run.
 
 ### `scripts/auto.mjs`: `const resetForRetry = (taskId, taskRuntime) => {`
 
@@ -1719,6 +1733,13 @@ lane writes no stream.jsonl, so this line is the only place its quota shows.
 > agent edit to a file the hook ALSO dirtied is masked. The alternative is
 > hashing every bootstrapped path on every lane, which costs more than the
 > case is worth.
+
+### `scripts/worker.mjs`: `if (savedAttempt && !savedAttempt.branch) {`
+
+A kept branch keeps its commits until the builder ends, so a crash mid-build leaves them
+on the branch for the next restart. Its protected edits get no exemption, because nothing
+has reverted them yet and nobody knows who made them. Fail direction: closed. They are
+reverted and reported like a builder's own; `afk salvage` is the way to land them.
 
 ### `scripts/worker.mjs`: `for (const file of bootstrapEditsInSavedAttempt(worktree, baseSha, config)) bootstrapped.add(file);`
 
