@@ -103,7 +103,7 @@ import {
   verifierReportCounts,
 } from "./verifier.mjs";
 import { noteLaneDefect, recordIntegrationDefect, recordLaneDefect, renderMidRunDefects } from "./defects.mjs";
-import { fixedByTitle, lessonCounts, partitionDeferred, partitionFixed, readCloseoutGate, readFixerReport, renderMinorsComment, renderUnpassedLanes, reviewItemsForOwner, unpassedLanes, unpassedTaskIds } from "./fixer.mjs";
+import { fixedByTitle, lessonCounts, partitionDeferred, partitionFixed, provisionalNotice, readCloseoutGate, readFixerReport, renderMinorsComment, renderUnpassedLanes, reviewItemsForOwner, unpassedLanes, unpassedTaskIds } from "./fixer.mjs";
 import { isBaselineInertPath } from "./sweep.mjs";
 import { recordBaseline, sharedGreenBaseline } from "./baseline-record.mjs";
 import { appendCloseRow, appendLaunchRow, recordGate } from "./measure.mjs";
@@ -590,6 +590,8 @@ export const renderCloseout = (dag, state, report, fixReport) => {
   const gates = gateAfterTasks(dag);
   const lines = [
     `# Epic closeout — ${label}`,
+    "",
+    provisionalNotice(dag, state) ?? "",
     "",
     `**Outcome: \`${close.outcome ?? "?"}\`** — ${close.reason ?? ""}${close.verifier?.recommendation ? `. The closeout review recommends \`${close.verifier.recommendation}\`.` : ""}`.trim(),
     "",
@@ -3071,7 +3073,8 @@ export const runAuto = async ({
       ?? (editUrl ? "### No minor findings remain\n\nThe latest closeout review of this epic left none.\n" : null);
     if (!body) return;
     const path = resolve(closeDir, "issue-minors.md");
-    atomicWrite(path, `<!-- afk:minors:${epicId} -->\n\n${body}`);
+    const labelled = [provisionalNotice(dag, state), body].filter(Boolean).join("\n\n");
+    atomicWrite(path, `<!-- afk:minors:${epicId} -->\n\n${labelled}`);
     close.minorsComment = { postedAt: null, path, ...(editUrl ? { editUrl } : {}) };
   };
 

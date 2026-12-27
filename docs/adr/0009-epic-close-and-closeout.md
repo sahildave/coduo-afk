@@ -225,6 +225,16 @@ No fix commit, but `integrationChecks` is lighter, so the tip was gated anyway.
 Neither report is defaulted: a nullish one is handled below, and an arity of 4
 is what tells a caller (and a probe) that this renders a RECONCILED closeout.
 
+### `scripts/fixer.mjs`: `export const provisionalNotice = (dag, state) => {`
+
+A closeout also runs when the scheduler idles on a blocked DAG. Harbour epic 318
+posted a 35-item review to its PR that way, unlabelled; the closeout after all
+five tasks passed had 7 items. It is labelled, not skipped, because a stopped run
+still needs its review. A final review that wrongly says provisional costs a
+second look, while an unlabelled partial one gets acted on, so every task that is
+not `passed` or `no-op` counts, `awaiting_acceptance` included. The PR body also
+carries the label mid-run when it shows an earlier closeout's review.
+
 ### `scripts/auto.mjs`: `renderStageHeader(close, report, fixReport),`
 
 What executed, before anything it concluded. See `renderStageHeader`.

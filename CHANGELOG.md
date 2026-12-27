@@ -2,6 +2,9 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **A closeout that runs before every task has finished is labelled provisional (2026-12-27).**
+  When the scheduler idles because a lane failed and others wait on it, the runner still reviews, fixes and posts, and the posts read like the final review. While any task is neither `passed` nor a confirmed `no-op`, including a `gate: after` task that awaits acceptance, the PR body, the PR run-account comment, the epic closeout comment and the minor-findings checklist now open with `Provisional closeout.` and name the unfinished tasks. A closeout of a finished epic reads as before. No config change.
+
 - **The epic-ended message is written from the open items, not their count (2026-12-27).**
   The supervisor's `epic_ended` evidence held only counts such as "1 must-fix item". It now holds each must-fix item's text, each unmet or partial criterion's id and text, whether the fix pass repaired it, the number of open minor findings, and the paths of the review report and `closeout.md`. In `decision.json`, `evidence.verifier.mustFix` is now a list of `{ text, fixedByFixPass }`, or null when no usable review was read; the counts it held are in `blocking`. No config change.
 

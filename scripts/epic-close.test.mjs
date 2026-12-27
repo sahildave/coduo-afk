@@ -13,7 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { fixture, ghRepoRoute, readConfig, writeConfig } from "./test-helpers.mjs";
+import { fixture, ghRepoRoute, readConfig, restPull, writeConfig } from "./test-helpers.mjs";
 import {
   acceptedGateIds,
   ensureEpicClose,
@@ -649,6 +649,70 @@ test("a failed task closes the epic incomplete and STILL gets its review", async
     readFileSync(state.epicClose.closeout.path, "utf8"),
     /Reviewed an epic that had stopped short/,
   );
+});
+
+const publishingGh = () => {
+  const dir = mkdtempSync(join(tmpdir(), "afk-close-gh-"));
+  const calls = join(dir, "calls.jsonl");
+  const pull = restPull({ number: 77, headRefOid: "0".repeat(40) });
+  writeFileSync(join(dir, "gh"), [
+    "#!/usr/bin/env node",
+    "const fs = require('node:fs');",
+    "const args = process.argv.slice(2);",
+    `const pull = ${JSON.stringify(pull)};`,
+    "const file = args.find((arg) => arg.startsWith('body=@'));",
+    "if (file) {",
+    `  fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ method: args[2], path: args[3], body: fs.readFileSync(file.slice(6), 'utf8') }) + '\\n');`,
+    "  console.log('https://github.com/owner/close/issues/1#issuecomment-1');",
+    "} else if (args[1] === 'repos/{owner}/{repo}') console.log('owner/close');",
+    "else if (/\\/pulls\\?/.test(args[1])) console.log(JSON.stringify([pull]));",
+    "else if (/\\/pulls\\/77$/.test(args[1])) console.log(JSON.stringify(pull));",
+    "else if (/\\/comments\\?/.test(args[1])) console.log('[]');",
+    "else process.exit(1);",
+  ].join("\n"), { mode: 0o755 });
+  writeFileSync(join(dir, "claude"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  const published = () => readFileSync(calls, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  return { bin: dir, published };
+};
+
+const publishCloseout = async (tasks, lifecycles) => {
+  const { repo, dag } = makeRepo(tasks, lifecycles);
+  stateBelongsToEpic(repo, "203");
+  spawnSync("git", ["branch", dag.branch], { cwd: repo });
+  const { bin, published } = publishingGh();
+  const verify = async ({ root, outstanding }) => report({ head: headOf(root), findings: minorFindings, outstanding });
+  assert.equal(await close({ repo, dag, bin, verify }), 0);
+  const all = published();
+  const last = (path, marker) => all.filter((call) => call.path === `repos/${path}` && call.body.includes(marker)).at(-1)?.body;
+  return {
+    prBody: last("owner/close/pulls/77", "afk:epic-pr 203"),
+    prComment: last("owner/close/issues/77/comments", "afk:run-account:203"),
+    epicComment: last("{owner}/{repo}/issues/203/comments", "afk:closeout:203"),
+    minorsComment: last("{owner}/{repo}/issues/203/comments", "afk:minors:203"),
+  };
+};
+
+test("a closeout of a blocked DAG is published only as provisional, naming the unfinished tasks (#21)", async () => {
+  const posts = await publishCloseout(
+    [task("321"), task("325"), task("322", { dependsOn: ["325"] }), task("323")],
+    { 321: "passed", 325: "integration_failed", 322: "pending", 323: "no-op" },
+  );
+  for (const [where, body] of Object.entries(posts)) {
+    assert.ok(body, `${where} was published`);
+    const notice = body.split("\n").find((line) => line.includes("**Provisional closeout.**"));
+    assert.ok(notice, `${where} is not labelled provisional`);
+    assert.match(notice, /325 \(`integration_failed`\), 322 \(`blocked`\)/, where);
+    assert.doesNotMatch(notice, /\b32[13]\b/, `${where} names only unfinished tasks`);
+    assert.ok(body.indexOf(notice) < 700, `${where} carries the label at the top`);
+  }
+});
+
+test("a closeout of a finished DAG is not labelled provisional (#21)", async () => {
+  const posts = await publishCloseout([task("321"), task("323")], { 321: "passed", 323: "no-op" });
+  for (const [where, body] of Object.entries(posts)) {
+    assert.ok(body, `${where} was published`);
+    assert.doesNotMatch(body, /provisional/i, where);
+  }
 });
 
 test("a failed GitHub comment is a warning, never a halt", async () => {

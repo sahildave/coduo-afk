@@ -5,6 +5,7 @@ import { atomicWrite, details, lifecycleOf, renderProgress, renderTaskGraphSecti
 import { readVerifierReport, renderVerifierMarkdown } from "./verifier.mjs";
 import { modelSwitchLine } from "./model-check.mjs";
 import { renderMidRunDefects } from "./defects.mjs";
+import { provisionalNotice } from "./fixer.mjs";
 import { ghFailure, restGet } from "./gh-rest.mjs";
 
 export const PR_OFF = "off";
@@ -105,6 +106,10 @@ const renderEpicStatus = (dag, state) => {
   return `**Epic status:** \`${lifecycle}\` — the run is still going; this body is refreshed as it moves.`;
 };
 
+const CLOSEOUT_LIFECYCLES = new Set(["awaiting_acceptance", "closed"]);
+const showsCloseout = (state, verifierReport) =>
+  Boolean(verifierReport) || CLOSEOUT_LIFECYCLES.has(state.epicClose?.lifecycle);
+
 export const renderModelSwitches = (state = {}, verifierReport = null) => {
   const lines = [];
   for (const [id, task] of Object.entries(state.tasks ?? {})) {
@@ -139,6 +144,8 @@ export const renderPrBody = ({
     prMarker(id ?? "?"),
     "",
     `**${renderPrTitle({ epic, branch })}**`,
+    "",
+    (showsCloseout(state, verifierReport) ? provisionalNotice(dag, state) : null) ?? "",
     "",
     [
       branch ? `Branch \`${branch}\`` : null,
