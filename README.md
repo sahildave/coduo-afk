@@ -219,8 +219,16 @@ Reset a task's lifecycle back to pending:
 afk reset 211
 ```
 
-If you fixed a lane branch by hand after its builder finished, salvage it instead. `afk reset` would
-start a new builder and drop the fix. `afk salvage` re-runs the lane's checks at the branch tip,
+If a task's work already landed somewhere else, mark it no-op with a link to that work. It is not
+built, and the tasks that depend on it run on the next launch:
+
+```bash
+afk reset --no-op 211 --evidence=https://github.com/owner/repo/pull/216
+```
+
+If you fixed a lane branch by hand after its builder finished, salvage it instead. Otherwise the
+next start gives the branch to a new builder, which continues from your commit and must pass the
+lane's checks. `afk salvage` re-runs the lane's checks at the branch tip,
 writes a fresh verification note there and marks the task ready to integrate; relaunch the run to
 merge it. A red check changes nothing. If the tip already carries a verified note, salvage runs no
 checks, keeps that note and only marks the task ready. Salvage refuses a task that already
@@ -498,8 +506,9 @@ a restart with the other one is not refused: passed lanes are not re-run, and ev
 pending is dispatched to whichever CLI the executable you typed names. Type the same one.
 
 On restart, coduo-afk reconciles stale workers and worktrees, restores interrupted integrations to
-their recorded base SHA, queues verified task branches again, and preserves unverified changes as
-patches before rebuilding. Integration failure never deletes the completed task branch.
+their recorded base SHA, queues verified task branches again, and keeps an unverified task branch: the
+next builder continues from its tip and must pass the lane's checks. A patch of it is also saved under
+`.afk/recovery/`. Integration failure never deletes the completed task branch.
 
 ## Planning
 

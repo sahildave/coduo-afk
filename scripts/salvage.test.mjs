@@ -291,3 +291,51 @@ test('`afk salvage` runs end to end through the CLI', (t) => {
   assert.deepEqual(fx.state().midRunDefects.map((defect) => [defect.taskId, defect.source, defect.lesson]),
     [['110', 'salvage', { class: 'standard', line: 'Read b.txt before writing it' }]]);
 });
+
+const OVER_DEFAULT_BUFFER = 'x'.repeat(1_200_000);
+const attachOversizeNote = (fx, commit) => {
+  const file = join(fx.dir, 'oversize.json');
+  writeFileSync(file, JSON.stringify({
+    taskId: '110', baseSha: fx.base, agent: { model: 'builder-model' }, agentExitCode: 0, blocked: false,
+    producedFiles: ['b.txt'], checks: [{ command: CHECK, code: 0, output: OVER_DEFAULT_BUFFER }],
+  }));
+  git(fx.repo, 'notes', `--ref=${REF}`, 'add', '-f', '-F', file, commit);
+};
+
+test('a note over 1 MiB on the tip reads back verified, and salvage takes its already-verified shortcut', async (t) => {
+  const fx = fixture(t, { fix: null });
+  attachOversizeNote(fx, fx.builder);
+  assert.equal(laneVerified(readLaneVerification(fx.repo, '110', 'afk/task-110')), true);
+  const result = await salvage(fx);
+  assert.equal(result.ok, true, result.message);
+  assert.match(result.message, /already carries a verified note; ran no checks/);
+});
+
+test('a note over 1 MiB below the tip still names the checks salvage re-runs', async (t) => {
+  const fx = fixture(t);
+  attachOversizeNote(fx, fx.builder);
+  const result = await salvage(fx);
+  assert.equal(result.ok, true, result.message);
+  assert.equal(result.verification.salvage.checksFrom, 'note');
+  assert.equal(result.verification.salvage.from, fx.builder);
+});
+
+test('salvage cuts a long check output in its note, says so, and a second salvage runs no checks', async (t) => {
+  const noisy = `node -e "process.stdout.write('x'.repeat(1200000) + 'THE END')"`;
+  const fx = fixture(t, { checks: [noisy, CHECK] });
+  const first = await salvage(fx);
+  assert.equal(first.ok, true, first.message);
+
+  const [cut, short] = readLaneVerification(fx.repo, '110', 'afk/task-110').checks;
+  assert.equal(cut.output.length, 4000);
+  assert.match(cut.output, /THE END$/);
+  assert.equal(cut.outputTrimmed, true);
+  assert.equal('outputTrimmed' in short, false);
+  assert.equal(fx.state().tasks['110'].taskVerification.checks[0].outputTrimmed, true);
+  const onDisk = JSON.parse(readFileSync(join(fx.repo, '.afk', 'runs', '110', 'salvage-verification.json'), 'utf8'));
+  assert.equal(onDisk.checks[0].output.length, 1_200_007);
+
+  const second = await salvage(fx);
+  assert.equal(second.ok, true, second.message);
+  assert.match(second.message, /already carries a verified note; ran no checks/);
+});

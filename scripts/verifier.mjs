@@ -22,7 +22,7 @@ import {
 import { finalText, reportMessages, reportText, sessionIdOf } from "./agent-stats.mjs";
 import { modelCheck } from "./model-check.mjs";
 import { preflightSettings, roleAgent, roleFor, rolePrompt, settingsArg } from "./roles.mjs";
-import { createRoleCwd, readLaneVerification, removeRoleCwd, roleCwd, taskBranch } from "./worktree.mjs";
+import { createRoleCwd, readLaneNote, removeRoleCwd, roleCwd, taskBranch } from "./worktree.mjs";
 import {
   filesByTask,
   newUnusedExports,
@@ -1050,10 +1050,13 @@ export const collectReach = ({ root, branch, baseBranch = "main", dag = { tasks:
     const seams = seamFiles(log.stdout);
     const verifications = {};
     const integrated = integratedVerifications(root);
+    const unreadableNotes = [];
     const untouched = [];
     for (const task of dag.tasks ?? []) {
-      const verification = readLaneVerification(root, task.id, taskBranch(task.id)) ?? integrated[task.id];
+      const { note, unreadable } = readLaneNote(root, task.id, taskBranch(task.id));
+      const verification = note ?? integrated[task.id];
       if (verification) verifications[task.id] = verification;
+      if (unreadable && !verification) unreadableNotes.push({ taskId: String(task.id), reason: unreadable });
       const files = byTask.get(String(task.id)) ?? [];
       if (files.length === 0) continue;
       const paths = untouchedAllowed(task.allowedPaths ?? [], files);
@@ -1063,6 +1066,7 @@ export const collectReach = ({ root, branch, baseBranch = "main", dag = { tasks:
       seams,
       undeclaredWrites: undeclaredWrites(verifications),
       scopeUnchecked: scopeUnchecked(verifications),
+      unreadableNotes,
       untouchedAllowed: untouched,
       unwired: collectUnwired({ root, branch, baseBranch, dag, config }),
     };

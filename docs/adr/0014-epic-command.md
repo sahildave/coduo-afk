@@ -358,6 +358,18 @@ A stable fingerprint of the graph's shape, recorded in `.afk/state.json` at
 run start and recomputed from the re-fetched epic on every restart.
 @returns {string} sha256 hex
 
+### `scripts/epic.mjs`: `export const addedTasksOnly = ({ recorded, recordedHash, current }) => {`
+
+The ids a changed graph adds, or null when it changes anything else. The recorded
+tasks, read out of the new graph, must still hash to what the run recorded, so a
+lost task, a changed edge or a changed gate on any of them gives null. A new task
+may depend on anything; a recorded task may not start to depend on a new one.
+
+Fails closed. A wrong refusal costs a human one look; a wrong acceptance builds on
+a passed task whose inputs changed. So a recorded graph that is missing, or that
+does not match its own hash, is null too: against no graph at all, every task
+would read as added.
+
 ### `scripts/epic.mjs`: `export const describeShapeChange = (before, after) => {`
 
 Say what changed, in the terms a human debugs in. "task 207 is no longer in
@@ -1018,6 +1030,10 @@ so this either creates it or checks out a descendant of the base.
 Where the branch actually gets checked out. `--worktree` puts it in a
 worktree of its own so this checkout keeps whatever you had open; without
 the flag the run takes the checkout over, as it always has.
+
+`worktreeSetup` then comes from the epic worktree's branch, and the run gets the same value, so
+the lanes and the epic worktree are never set up from two configs. Every other key still comes
+from the launching checkout, which is the config the epic was validated against.
 
 ### `scripts/epic.mjs`: `const { prMode, PR_EACH, ensureDraftPr, persistPrDelivery, readRunState, renderPrOutcome } = await import("./pr.mjs");`
 

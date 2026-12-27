@@ -2,7 +2,7 @@
 
 Each entry is headed by the file and the line of code the comment sat on, followed by the comment's own words, moved here when the code comments were removed.
 
-### `scripts/auto.mjs`: `const launchBuilder = (task, startGate = null, dispatchFallback = null, resolved = null) => {`
+### `scripts/auto.mjs`: `const launchBuilder = (task, startGate = null, dispatchFallback = null, resolved = null, resuming = false) => {`
 
 `dispatchFallback` is why THIS dispatch may not use Codex (a failed quota
 read). It decides this one lane only: the stored assignment is untouched,
@@ -176,8 +176,8 @@ is about to reset is worse than ending the run.
 
 An 89-minute build was reset away because one unrelated design test timed out
 (#23, #24). Saved under `refs/afk/attempts/`, not on `afk/task-<id>`: a tip on the
-task branch is what the restart sweep and the merger read, and unverified work
-must never be there. The dispatch number is in the ref because a rate-limit retry
+task branch is what the restart sweep and the merger read, and the runner never
+puts unverified work there itself. The dispatch number is in the ref because a rate-limit retry
 and `afk reset` both reuse the attempt number. The commit's short sha is in it because a run
 started over, here or on another machine, counts from 1 again and would overwrite the first save.
 Fail direction: closed. When the save fails the worktree is not reset.
@@ -212,10 +212,53 @@ An attempt with a reverted protected edit retries from a clean tree. Its ignored
 `node_modules` can still hold a package whose manifest line was reverted, so a
 retry from its tree could go green without repeating the edit that blocks it.
 
+### `scripts/auto.mjs`: `else if (taskRuntime.keptBranch) taskRuntime.retryFrom = taskRuntime.keptBranch;`
+
+A retry that would start clean (a deadline, a reverted protected edit) starts from the
+kept branch instead when the task began from one. A clean tree would drop the commit
+the restart promised to keep, one failed attempt later.
+
+### `scripts/auto.mjs`: `const returnBranchToKeptTip = (taskId) => {`
+
+The worker takes the kept commits off the branch to squash them with its own work. When
+that lane then fails for good, or waits for a retry, the branch goes back to the kept tip and
+the files stay as the attempt left them, so `afk reset` and a restart find the commit again.
+A waiting retry counts too: a stop then `afk reset` deletes `keptBranch`, and the sweep only
+finds a commit on the branch. The next dispatch resets the worktree to the kept tip anyway.
+Fail direction: open. The commit is also in the recovery patch, and a failed `git reset`
+must not end the run.
+
 ### `scripts/auto.mjs`: `const resetForRetry = (taskId, taskRuntime) => {`
 
 The two retry paths below reset the lane, which re-runs its bootstrap — the
 `npm ci` that hit ENOSPC on epic #865 was a retry's.
+
+### `scripts/auto.mjs`: `rememberSession(taskRuntime, result.outcome === "rate_limited" ? result.resume : null);`
+
+Set before anything can return, so a lane whose work could not be saved still knows its
+session. Every other outcome forgets it: only an interrupted session is worth continuing.
+The id stays while the resumed run is going, which is how a restart finds it.
+A full-disk failure never gets here and keeps it too, since that worktree is not reset.
+
+### `scripts/auto.mjs`: `const prepareResume = (task) => {`
+
+Runs before routing, because the session belongs to the backend and model it started on.
+Fail direction: a fresh builder. A resume that is wrongly refused costs a rebuild; one that is
+wrongly tried runs an agent on a tree it does not know. Setup is run again because the
+teardown hook ran when the lane stopped. It can fail on half-done work (an `npm ci` on a
+half-edited manifest), and that must not end the run.
+
+### `scripts/auto.mjs`: `if (taskRuntime.resumeSessionId) taskRuntime.retryAt = result.rateLimit.resetsAt * 1000 + LIMIT_RESET_MARGIN_MS;`
+
+`infra_failed` is runnable, so without a time the scheduler sent the lane straight back into
+the same limit, and each try would now add a turn to the kept session. The scheduler
+does not wait for an `infra_failed` task, so the run still ends. Only a lane with a stored
+session gets the time: #113 keeps Codex lanes and the herdr runtime as they were, and those
+were dispatched again by the next relaunch.
+
+### `scripts/auto.mjs`: `} else if (result.resumeFailed) {`
+
+Costs no retry: the ticket was not tried. It cannot loop, because the session is forgotten by then.
 
 ### `scripts/auto.mjs`: `failLaneOnFullDisk(taskId, error, "the retry's worktree reset");`
 
@@ -1043,7 +1086,7 @@ bash, not sh: `exec -a` in the launch prefix is not POSIX, and dash rejects it.
 ### `scripts/lane-forensics.test.mjs`: `git(fixture.repo, 'update-ref', '-d', 'refs/notes/afk-verification/204');`
 
 > Remove the read-back source and the same lane is no longer trusted: this
-> is what a restart does with it — recovery patch and rebuild, not a merge.
+> is what a restart does with it — recovery patch and a builder that continues from it, not a merge.
 
 ### `scripts/lane-forensics.test.mjs`: `const fixture = laneWith("fs.mkdirSync('.claude', { recursive: true }); fs.writeFileSync('.claude/settings.json', '{}');");`
 
@@ -1205,6 +1248,15 @@ An infra path reset the attempts to 0; the next pass is attempt 1, not a retry.
 > Reset a task's lifecycle. `.afk/state.json` is the sole owner of lifecycle,
 > so this touches exactly one file — there is no longer a manifest status to
 > keep in step with it.
+
+### `scripts/reset-task.mjs`: `const recordNoOp = (id) => {`
+
+A human's no-op ruling (#40). It fails closed: a wrong no-op builds dependants on
+work that is not there, while a refusal costs one more command. So it needs a
+link, and it refuses verified work it would drop and a `gate: after` task, which
+only an acceptance may release. The status is queued in `pendingStatusUpdates`
+because `--take-over` trusts a no-op only from the runner's own status commit,
+which the next launch writes.
 
 ### `scripts/time-budget-hook.sh`: `read start budget 2>/dev/null < "$1" || exit 0`
 
@@ -1700,7 +1752,7 @@ lane writes no stream.jsonl, so this line is the only place its quota shows.
 > THIS dir's record before it is rewritten — `priorAttemptsFor` reads only
 > attempts below this one, and it ran at launch.
 
-### `scripts/worker.mjs`: `const bootstrapped = new Set(statusPaths(worktree));`
+### `scripts/worker.mjs`: `const bootstrapped = new Set(resume ? resume.bootstrapped : statusPaths(worktree));`
 
 > What the worktree looked like BEFORE the agent ran — which is after
 > `bootstrapWorktree`, because every path into here bootstraps first: a fresh
@@ -1719,6 +1771,28 @@ lane writes no stream.jsonl, so this line is the only place its quota shows.
 > agent edit to a file the hook ALSO dirtied is masked. The alternative is
 > hashing every bootstrapped path on every lane, which costs more than the
 > case is worth.
+
+A kept worktree is dirty with the builder's own work, so the exemption for what worktree
+setup changed is the list from the first run. Reading it again would exempt a protected
+edit made by a resumed run that a restart cut short. Fail direction: closed.
+
+### `scripts/worker.mjs`: `const revertedProtected = [...new Set([...(resume?.revertedProtected ?? []), ...protectedFiles])];`
+
+A protected edit reverted before the limit is reported at the end too. The resumed agent may
+not repeat it, and a green lane would then hide it.
+
+### `scripts/worker.mjs`: `const resumeFailed = Boolean(resume) && !rateLimited && !agentResult.timedOut`
+
+Not `neverReachedApi`: that is false once files are produced, and a kept worktree always has some.
+It reads the tokens in the stream instead. A stream with no usage counts as not reached; the
+worst case is a rebuild, with the work saved under `refs/afk/attempts/`.
+
+### `scripts/worker.mjs`: `if (savedAttempt && !savedAttempt.branch) {`
+
+A kept branch keeps its commits until the builder ends, so a crash mid-build leaves them
+on the branch for the next restart. Its protected edits get no exemption, because nothing
+has reverted them yet and nobody knows who made them. Fail direction: closed. They are
+reverted and reported like a builder's own; `afk salvage` is the way to land them.
 
 ### `scripts/worker.mjs`: `for (const file of bootstrapEditsInSavedAttempt(worktree, baseSha, config)) bootstrapped.add(file);`
 
@@ -1934,12 +2008,12 @@ file still changed there came from the setup, not from the builder.
 > this lane while the file it wrote elsewhere stayed exactly where it is —
 > the evidence destroyed and the escape kept.
 
-### `scripts/worker.mjs`: `const noteError = attachLaneVerification({ worktree, id: task.id, file: resolve(runDir, 'verification.json') });`
+### `scripts/worker.mjs`: `const noteError = attachLaneVerification({ worktree, id: task.id, verification });`
 
 > The record the crash sweep and the restart path read back off this branch.
 > A note that could not be written is said out loud and recorded, not
 > thrown: the work is committed and the outcome below still stands, but a
-> restart will find no verification on the branch and rebuild the lane.
+> restart will find no verification on the branch and send it through the lane checks again.
 
 ### `scripts/worker.mjs`: `if (checksInvalidated.length) return { outcome: 'blocked', verification, commitSha };`
 

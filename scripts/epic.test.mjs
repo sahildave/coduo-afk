@@ -465,6 +465,13 @@ test("describeShapeChange says what changed, not that something changed", () => 
   assert.ok(changes.some((line) => /task 204 is now human-gated/.test(line)));
 });
 
+test("describeShapeChange names an acceptance gate that was added or removed", () => {
+  const plain = shapeDag([{ id: "204", dependsOn: [] }]);
+  const gated = shapeDag([{ id: "204", dependsOn: [], gateAfter: true }]);
+  assert.match(describeShapeChange(plain, gated).join("\n"), /task 204 now waits for acceptance/);
+  assert.match(describeShapeChange(gated, plain).join("\n"), /task 204 no longer waits for acceptance/);
+});
+
 test("describeShapeChange is empty for an unchanged shape", () => {
   const dag = shapeDag([{ id: "204", dependsOn: [] }, { id: "205", dependsOn: ["204"] }]);
   assert.deepEqual(describeShapeChange(dag, dag), []);

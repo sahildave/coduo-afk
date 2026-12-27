@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
+import { freePort } from "./free-port.mjs";
 import { writeConfig } from "./test-helpers.mjs";
 import { fakeClaudeOnPath, scratchDir } from "./test-fake-claude.mjs";
 import { finishBlockers, pruneLanes } from "./finish.mjs";
@@ -180,7 +181,7 @@ test("scope overlap is directory-prefix aware, per segment not per character", (
 
 test("porcelain parse keeps the first path intact", () => {
   const porcelain =
-    " M agent-auto.log\n M docs/progress.md\n?? src/\n?? runs/204/\n";
+    " M agent-auto.log\0 M docs/progress.md\0?? src/\0?? runs/204/\0";
   assert.deepEqual(parseStatusPaths(porcelain), [
     "agent-auto.log",
     "docs/progress.md",
@@ -189,14 +190,54 @@ test("porcelain parse keeps the first path intact", () => {
   ]);
 });
 
-test("porcelain parse handles staged, renamed and quoted paths", () => {
-  assert.deepEqual(parseStatusPaths("A  src/new.ts\n"), ["src/new.ts"]);
-  assert.deepEqual(parseStatusPaths("R  src/old.ts -> src/new.ts\n"), [
+test("porcelain parse handles staged, renamed and spaced paths", () => {
+  assert.deepEqual(parseStatusPaths("A  src/new.ts\0"), ["src/new.ts"]);
+  assert.deepEqual(parseStatusPaths("R  src/new.ts\0src/old.ts\0?? next.ts\0"), [
     "src/new.ts",
+    "next.ts",
   ]);
-  assert.deepEqual(parseStatusPaths('?? "has space.ts"\n'), ["has space.ts"]);
-  assert.deepEqual(parseStatusPaths("MM src/both.ts\n"), ["src/both.ts"]);
+  assert.deepEqual(parseStatusPaths("?? has space.ts\0"), ["has space.ts"]);
+  assert.deepEqual(parseStatusPaths("MM src/both.ts\0"), ["src/both.ts"]);
   assert.deepEqual(parseStatusPaths(""), []);
+});
+
+test("porcelain parse returns the real paths git reports for renamed, non-ASCII, spaced and quoted names", () => {
+  const repo = mkdtempSync(join(tmpdir(), "afk-status-paths-"));
+  const git = (...args) => {
+    const result = spawnSync("git", args, { cwd: repo, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  };
+  try {
+    git("init", "-q");
+    git("config", "core.quotePath", "true");
+    writeFileSync(join(repo, "ancien nom é.txt"), "renamed file\n");
+    git("add", "-A");
+    git("-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-qm", "base");
+    git("mv", "ancien nom é.txt", "nouveau nom ü.txt");
+    const untracked = ["a -> b.txt", "café.txt", "has space.txt", "日本語.txt", "🎉.txt", 'say "hi".txt', " edges .txt "];
+    for (const name of untracked) writeFileSync(join(repo, name), "x\n");
+
+    const status = git("status", "--porcelain", "-z", "-uall");
+    assert.deepEqual(parseStatusPaths(status).sort(), ["nouveau nom ü.txt", ...untracked].sort());
+    assert.deepEqual(parseStatusPaths(status, { includeUntracked: false }), ["nouveau nom ü.txt"]);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test("every module that parses status paths asks git for the NUL-separated form", () => {
+  const scripts = fileURLToPath(new URL(".", import.meta.url));
+  const callers = readdirSync(scripts)
+    .filter((name) => name.endsWith(".mjs") && !name.endsWith(".test.mjs") && name !== "selftest.mjs" && name !== "lib.mjs")
+    .map((name) => ({ name, text: readFileSync(join(scripts, name), "utf8") }))
+    .filter(({ text }) => /\b(parseStatusPaths|statusEntries)\b/.test(text));
+  const reads = callers.flatMap(({ name, text }) => text.split("\n")
+    .filter((line) => line.includes("status --porcelain"))
+    .map((line) => `${name}: ${line.trim()}`));
+  for (const name of ["auto.mjs", "finish.mjs", "integrate.mjs", "wave.mjs"])
+    assert.ok(reads.some((line) => line.startsWith(`${name}: `)), `${name} reads git status`);
+  assert.deepEqual(reads.filter((line) => !line.includes("status --porcelain -z")), []);
 });
 
 test("the runner cannot be edited by the agents it supervises", () => {
@@ -1726,7 +1767,7 @@ test("dashboard trusts a starting worker the live orchestrator has not stamped y
 
 const ORCHESTRATOR_SPAWN_TIMEOUT_MS = 60_000;
 
-test("auto starts and stops its dashboard without a package.json", () => {
+test("auto starts and stops its dashboard without a package.json", async () => {
   const fakeClaude = fakeClaudeOnPath();
   const repo = mkdtempSync(join(tmpdir(), "afk-dashboard-auto-"));
   const git = (...args) =>
@@ -1748,7 +1789,7 @@ test("auto starts and stops its dashboard without a package.json", () => {
   git("add", ".");
   git("commit", "-m", "base");
   writeFileSync(join(repo, "dag.json"), JSON.stringify({ tasks: [] }));
-  const port = 44000 + (process.pid % 1000);
+  const port = await freePort();
   const result = spawnSync(
     process.execPath,
     [fileURLToPath(new URL("./auto.mjs", import.meta.url)), "--dag=dag.json"],
@@ -1776,7 +1817,7 @@ test("auto starts and stops its dashboard without a package.json", () => {
   assert.equal(existsSync(join(repo, "package.json")), false);
 });
 
-test("--base lets the orchestrator run from a non-main branch", () => {
+test("--base lets the orchestrator run from a non-main branch", async () => {
   const fakeClaude = fakeClaudeOnPath();
   const repo = mkdtempSync(join(tmpdir(), "afk-base-branch-"));
   const git = (...args) =>
@@ -1800,7 +1841,7 @@ test("--base lets the orchestrator run from a non-main branch", () => {
   git("checkout", "-b", "feature/lane");
   writeFileSync(join(repo, "dag.json"), JSON.stringify({ tasks: [] }));
   const autoPath = fileURLToPath(new URL("./auto.mjs", import.meta.url));
-  const port = 45000 + (process.pid % 1000);
+  const port = await freePort();
   const env = { ...process.env, PATH: fakeClaude.PATH, PORT: String(port) };
   const refused = spawnSync(process.execPath, [autoPath, "--dag=dag.json"], {
     cwd: repo,

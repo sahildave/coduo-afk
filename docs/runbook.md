@@ -59,7 +59,8 @@ afk epic <n>            # or: afk auto --dag=<path>
 ```
 
 The reset returns the task to `pending` and the restart rebuilds it in a clean
-worktree. The lane's work is first saved under `refs/afk/attempts/` (section 2), so look there or at
+worktree, unless the task branch holds a commit past its base or the lane kept a stored
+Claude session: section 2 covers both. The lane's work is first saved under `refs/afk/attempts/` (section 2), so look there or at
 `~/.afk-claude/worktrees/<sanitised-project-path>/<id>/<repo>` first if you think there
 is work worth keeping.
 
@@ -70,17 +71,36 @@ you discovering it.
 
 ## 2. A lane died to "You've hit your session limit", with uncommitted work
 
-**What it means.** The lane's agent process was killed by the provider, not by
-the runner. The worktree survives with a full, uncommitted tree and no commit —
-the runner leaves it exactly as the agent left it. Nothing is lost; it is just
-somewhere nobody thinks to look.
+**What it means.** The lane's agent process was stopped by the provider, not by
+the runner. A Claude lane on the direct runtime keeps its worktree as the agent
+left it and, once the limit resets, continues the same Claude session there with
+`claude -p --resume <session id>`. Two things change in the tree: commits the
+agent made are taken off the branch with their files kept, and edits to protected
+files are reverted.
 
-Distinguish this from an ordinary rate limit. A *soft* limit puts the task back
-to `pending` with a `retryAt` and the log says `rate-limited; retrying
-independently in Nm` — that one needs nothing from you but patience, up to a 12h
-cap after which the task is marked `failed`.
+What happens next depends on how far away the reset is:
 
-**Do this.** Look at the tree before you reset anything:
+- **Within the 12h wait budget** (the 5-hour limit): the task goes back to
+  `pending` with a `retryAt`, and the log says `rate-limited; retrying
+  independently in Nm, resuming session <id> on its kept worktree`. It needs
+  nothing from you. The runner tries again at least every 20 minutes, so a long
+  wait logs that line several times. A lane that waits more than 12h in total is
+  marked `failed`.
+- **Past it** (the weekly limit): the task is `infra_failed`, and the log says
+  `quota exhausted until <time>`. The worktree and session id are kept. After the
+  reset, `afk reset <id>` and a relaunch resume the session; so does a relaunch
+  alone. To try before that time, for example on another account, run `afk reset <id>`.
+
+A runner restart keeps a waiting lane's session. If the runner died while a
+resumed lane was running, that session is resumed again, and the lane's
+`git diff` is also saved to `.afk/recovery/<id>.patch`.
+
+The runner starts a fresh builder on a clean worktree instead when the resumed
+session exits without reaching the API (`resumed session never reached the API`),
+when the lane's worktree is gone, or when worktree setup fails on it. Codex lanes
+and Herdr lanes always start fresh after a limit.
+
+**Do this.** Usually nothing. To see what the lane holds:
 
 ```bash
 git -C ~/.afk-claude/worktrees/<sanitised-project-path>/<id>/<repo> status
@@ -89,16 +109,22 @@ afk stats <id>          # the lane's last line usually says exactly where it was
 ```
 
 If the work is nearly complete, finish it by hand in that worktree, commit on
-`afk/task-<id>`, and let the run pick it up. If it is not, stop the
-runner and start the lane over:
+`afk/task-<id>`, and start the run again: the next builder continues from your
+commit and must pass the lane's checks. Commit everything, because uncommitted
+edits carry over only when the lane resumes its session. If it is not, stop the runner and
+start the lane over. A lane with a stored session resumes even after `afk reset`; to start
+it fresh, remove its worktree first with `git worktree remove --force <worktree>`.
+A task branch with commits past the base is continued even after a reset, so to
+drop them first run `git reset --hard $(git merge-base <run branch> HEAD)` in
+the lane's worktree:
 
 ```bash
 afk reset <id>
 afk epic <n>
 ```
 
-The runner saves the work of an attempt that failed, was rate limited or hit its deadline before
-it resets the worktree, and `afk reset` does not delete it. With `pr: each` it is on origin too. `afk finish`
+The runner saves the work of an attempt that failed, was rate limited or hit its deadline when
+the attempt ends, before any reset of the worktree, and `afk reset` does not delete it. With `pr: each` it is on origin too. `afk finish`
 deletes it once the ticket has passed. Find it and look at it:
 
 ```bash
@@ -531,6 +557,12 @@ names what moved:
   - task 207 is no longer in the epic — it was closed, unlinked, or removed from the `afk:` block mid-run
 ```
 
+**Added tasks are not refused.** When the new graph only adds tasks, and every
+task the run already knew keeps its edges and gates, the next `afk epic <n>`
+accepts it, says `accepting the epic's new graph`, and builds only the new
+tasks. Passed tasks stay passed. A new task may depend on any task; an existing
+task that starts to depend on a new one is a changed edge and is refused.
+
 Shape is **ids, edges and gates only**. A retitled issue is not a shape change
 and never refuses a restart. A sibling refusal has the same cause and the same
 cure: restarting with a different `--instructions=` string is a mid-run spec
@@ -545,7 +577,7 @@ afk validate <n>        # confirms the shape before you pay for anything
 afk epic <n>
 ```
 
-To adopt the new graph instead, you must abandon the old run: finish or reset
+To adopt any other new graph, you must abandon the old run: finish or reset
 its tasks, archive it, and start again. That is deliberate — there is no flag
 that waves the guard through, because the whole point of the refusal is that the
 runner cannot know which lanes the new shape invalidates.
@@ -573,9 +605,9 @@ Archiving loses the run's lifecycle, not its work: task branches, worktrees and
 **What it means.** Usually nothing is wrong. It is the reflex that is wrong.
 
 A failed lane has not thrown its work away, because the runner is built not to.
-A failed integration keeps the task branch and its worktree. An interrupted run
-saves unverified changes as patches under `.afk/recovery/` before it rebuilds
-anything. A rollback preserves untracked files it did not create. A builder that
+A failed integration keeps the task branch and its worktree. A restart
+keeps a task branch nobody has verified, continues from its tip, and saves a
+patch of it under `.afk/recovery/`. A rollback preserves untracked files it did not create. A builder that
 committed has its commits reset `--mixed`, so the work survives in the tree even
 though the history does not.
 
@@ -598,7 +630,7 @@ entries 2 and 4 cover those.
 
 **Then check the one thing no gate checks.** Diff `producedFiles` in
 `.afk/runs/<id>/builder-<n>/verification.json` (or `git notes --ref=afk-verification/<id>
-show <branch>`, the copy on the task commit) against what the ticket actually asked for, every
+show <branch>`, the copy on the task commit, with long check output cut) against what the ticket actually asked for, every
 time. Builders have repeatedly deleted a *previous* ticket's committed fixes —
 one task removed another's props twice, the second time after the spec
 explicitly forbade it. Allowed paths are advisory and would not have caught it;
@@ -626,6 +658,11 @@ is in the lane, not here:
 - A full disk during an integration leaves the lane `ready_to_integrate`
   with a `diskFull` record, and the base branch restored. Free space and
   restart; the lane is queued again.
+- A merger that never starts leaves the lane `ready_to_integrate` with a
+  `mergerLaunchFailure` record, after three launches. The log says
+  `merger never started: <reason>`; the stderr or pane text of each launch is
+  under `launchFailures` in `.afk/runs/<id>/integration-<n>/verification.json`.
+  Fix the launch and restart; the lane is queued again.
 - A worktree that would not delete after a passed merge is a
   `cleanupWarning` on the task, retried at the next start.
 - A run that starts below `diskFloorBytes` free refuses with `AUTO: disk:`

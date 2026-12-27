@@ -175,6 +175,14 @@ const shapeOf = (dag) =>
 export const graphShapeHash = (dag) =>
   createHash("sha256").update(JSON.stringify(shapeOf(dag))).digest("hex");
 
+export const addedTasksOnly = ({ recorded, recordedHash, current }) => {
+  if (graphShapeHash(recorded) !== recordedHash) return null;
+  const known = new Set(shapeOf(recorded).map((task) => task.id));
+  const survivors = (current?.tasks ?? []).filter((task) => known.has(normalizeId(task.id)));
+  if (graphShapeHash({ tasks: survivors }) !== recordedHash) return null;
+  return shapeOf(current).map((task) => task.id).filter((id) => !known.has(id));
+};
+
 export const describeShapeChange = (before, after) => {
   const left = new Map(shapeOf(before).map((task) => [task.id, task]));
   const right = new Map(shapeOf(after).map((task) => [task.id, task]));
@@ -204,6 +212,13 @@ export const describeShapeChange = (before, after) => {
         now.humanGated
           ? `task ${id} is now human-gated (\`gate: before\`), and was not`
           : `task ${id} is no longer human-gated, and was`,
+      );
+    }
+    if (Boolean(was.gateAfter) !== Boolean(now.gateAfter)) {
+      lines.push(
+        now.gateAfter
+          ? `task ${id} now waits for acceptance (\`gate: after\`), and did not`
+          : `task ${id} no longer waits for acceptance, and did`,
       );
     }
   }
@@ -947,7 +962,7 @@ const cliEpic = async ({
 
   const runRoot = useWorktree ? epicWorktree(root, report.epic.id) : root;
   if (!useWorktree || existsSync(runRoot)) {
-    const dirty = parseStatusPaths(run("git status --porcelain", { cwd: runRoot }).stdout);
+    const dirty = parseStatusPaths(run("git status --porcelain -z", { cwd: runRoot }).stdout);
     if (dirty.length) {
       for (const line of dirtyTreeLines(dirty, "EPIC", "Nothing was created."))
         console.error(line);
@@ -1057,11 +1072,11 @@ const cliEpic = async ({
     }
     console.log(`EPIC: created ${branch} from ${takenOver?.age ? "origin" : baseBranch}.`);
   }
+  let worktreeSetup = config.worktreeSetup;
   if (useWorktree) {
     try {
-      const made = createEpicWorktree({
-        root, branch, epicId: report.epic.id, setup: config.worktreeSetup,
-      });
+      const made = createEpicWorktree({ root, branch, epicId: report.epic.id });
+      worktreeSetup = made.worktreeSetup;
       console.log(
         `EPIC: ${made.reused ? "reusing" : "created"} the epic worktree at ${made.worktree}`
         + ` on ${branch}; ${root} is untouched.`,
@@ -1091,12 +1106,12 @@ const cliEpic = async ({
     });
     const prLog = renderPrOutcome(prOutcome);
     if (prLog) console.log(prLog);
-    persistPrDelivery(runRoot, prOutcome);
+    persistPrDelivery(runRoot, prOutcome, { mode: pr });
   }
 
   try {
     return await runAuto({
-      config: { ...config, maxParallel: report.effectiveMaxParallel },
+      config: { ...config, worktreeSetup, maxParallel: report.effectiveMaxParallel },
       dag: report.dag,
       root: runRoot,
       baseBranch: branch,

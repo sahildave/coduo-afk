@@ -94,13 +94,19 @@ yes. Callers for whom repo-wide means "unconstrained" — the scheduler's
 `["**"]` opt-out — must drop those claims before they get here, not hope this
 function guesses.
 
-### `scripts/lib.mjs`: `export const parseStatusPaths = (porcelain, { includeUntracked = true } = {}) =>`
+### `scripts/lib.mjs`: `export const parseStatusPaths = (porcelainZ, { includeUntracked = true } = {}) =>`
 
-Parse `git status --porcelain` into paths. Never `.trim()` the whole output
-before splitting: the first line of an unstaged modification starts with a
-space (` M path`), and trimming the blob eats it, so the first path loses its
-first character (`agent-auto.log` → `gent-auto.log`) and then looks
-out-of-scope. Split first, strip the fixed 2-char status field per line.
+Parse `git status --porcelain -z` into paths. The input must be the `-z` form:
+without it git quotes and octal-escapes any name with non-ASCII bytes, and the
+escaped text matches no file when it is used as a pathspec or compared with a
+real name. A selftest fails when a module that uses this parser runs
+`git status --porcelain` without `-z`. In that form a rename or copy is two
+records, the new path and then the original, and only the new path is returned.
+
+Never `.trim()` the output before splitting: the first record of an unstaged
+modification starts with a space (` M path`), and trimming the blob eats it, so
+the first path loses its first character (`agent-auto.log` → `gent-auto.log`)
+and then looks out-of-scope. Names are not trimmed either; a space can be part of one.
 
 THE ONLY PORCELAIN PARSER. `dirtyBlockers` grew a second one that dropped the
 `??` lines this keeps but mangled a rename into the literal `old -> new`,
@@ -651,19 +657,36 @@ never in any tree a gate reads, and needs no gitignore rule either way.
 
 One ref per task rather than one shared `refs/notes/afk` because lanes commit
 concurrently and `git notes add` takes a lock on its ref: two lanes landing in
-the same second would lose one note, and a lost note is a lane rebuilt on the
+the same second would lose one note, and a lost note is a lane re-checked on the
 next restart. Deleted with the branch (`removeTaskWorktree`, `pruneLanes`);
 an unmerged branch keeps its note, because that is its salvage record.
 
 The note is read off the branch TIP. Nothing in the runner adds a commit to
 a task branch after the builder's — keep it that way, or attach the note to
-the new tip too: a verified lane whose note sits on an ancestor is rebuilt.
+the new tip too: a verified lane whose note sits on an ancestor goes through a builder and its checks again.
 A human's fix on top is the case `afk salvage` (scripts/salvage.mjs) covers:
 it re-runs the checks at the new tip and attaches a fresh note there.
 
-### `scripts/worktree.mjs`: `export const attachLaneVerification = ({ worktree, id, file }) => {`
+### `scripts/worktree.mjs`: `const NOTE_MAX_BYTES = 256 * 1024 * 1024;`
 
-Attach `file` (the lane's verification.json) to HEAD in `worktree`. Null on success, else the reason.
+Node stops a `spawnSync` at 1 MiB of output unless told otherwise. A note holding
+a full `xcodebuild test` log is larger, so it read back as no note: the restart
+rebuilt a verified lane and salvage refused its own record. New notes are cut on
+write; this bound is for the notes written before that.
+
+### `scripts/worktree.mjs`: `export const attachLaneVerification = ({ worktree, id, verification }) => {`
+
+Attach the lane's record to HEAD in `worktree`. Null on success, else the reason.
+The note keeps the last 4000 characters of each check's output, with
+`outputTrimmed: true` on a check that was cut (`compactVerification`, the same cut
+state gets). The run folder's JSON file keeps the output whole.
+
+### `scripts/worktree.mjs`: `export const readLaneNote = (root, id, rev) => {`
+
+The one reader of these notes. `unreadable` is null when there is simply no note,
+and names the reason when git holds one that could not be read or parsed. Every
+caller fails closed on it: the restart rebuilds, salvage refuses with the reason,
+and `collectReach` lists the lane as unknown instead of as having nothing to report.
 
 ### `scripts/worktree.mjs`: `export const readLaneVerification = (root, id, branch) => {`
 
@@ -957,7 +980,20 @@ direction: closed. A missed cleanup costs disk; a wrong one costs a checkout.
 `main` is the clone's main checkout (`mainCheckout` in lib.mjs). In
 the flat layout the checkout IS the parent, and that is what is returned.
 
-### `scripts/worktree.mjs`: `export const createEpicWorktree = ({ root, branch, epicId, setup }) => {`
+### `scripts/worktree.mjs`: `const epicWorktreeSetup = ({ root, worktree }) => {`
+
+The epic worktree is set up by the `worktreeSetup` of the branch checked out in it, read after
+the checkout. The launching checkout can be on another branch: Riverbend's epic #42 was
+launched from `main` with `--base` on a branch that added `npm ci --prefix web`, so nothing
+was installed and every integration failed on a missing package. `createEpicWorktree` takes no
+setup from its caller, so no caller can pass the wrong one.
+
+A branch with no config file (a project that does not track `.afk-setup/`) falls back to the
+launching checkout's: a worktree with no setup is the worse error, and it shows only at the
+first integration. A config that is there and does not load stops the launch, named by its full
+path, because the file to fix is not the one in the launching checkout.
+
+### `scripts/worktree.mjs`: `export const createEpicWorktree = ({ root, branch, epicId }) => {`
 
 The epic's own worktree, checked out on `branch`. Idempotent: a restart finds
 the worktree from the first run and reuses it.

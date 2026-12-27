@@ -103,6 +103,7 @@ const renderReachBlock = (reach) => {
   const seams = reach.seams ?? [];
   const undeclared = reach.undeclaredWrites ?? [];
   const unchecked = reach.scopeUnchecked ?? [];
+  const unreadable = reach.unreadableNotes ?? [];
   const untouched = reach.untouchedAllowed ?? [];
   const unwired = reach.unwired;
   return [
@@ -122,6 +123,10 @@ const renderReachBlock = (reach) => {
       ? [`Out-of-scope writes were not checked for #${unchecked.join(', #')}: no Allowed paths on the ticket, or a salvaged lane.`]
       : []),
     '',
+    ...(unreadable.length
+      ? [`Lanes whose verification note could not be read, so their out-of-scope writes are unknown (${unreadable.length}):\n${unreadable
+        .map((entry) => `- #${entry.taskId}: ${entry.reason}`).join('\n')}`, '']
+      : []),
     untouched.length
       ? `Declared scope nothing touched (${untouched.length}):\n${untouched
         .map((entry) => `- #${entry.taskId}: ${entry.paths.map((p) => `\`${p}\``).join(', ')}`).join('\n')}`

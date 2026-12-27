@@ -393,6 +393,10 @@ unlinked, or a dependency rewritten mid-run. Refuse, and say what moved — a
 silently orphaned lane is the outcome this exists to prevent. Shape only:
 ids, edges and gates, so a retitled issue cannot halt a six-hour run.
 
+A graph that only adds tasks is accepted (`addedTasksOnly`): no recorded lane
+is touched, and the only other route, `afk reset all` and `afk archive`, rebuilt
+passed tasks whose lanes were gone.
+
 ### `scripts/auto.mjs`: `let tiers;`
 
 `routing.tiers` (#294), refused here, before anything has started: a
@@ -417,6 +421,13 @@ A restart keeps the paths the first run published rather than blanking them:
 `afk auto` invoked directly supplies none, and an epic that silently stopped
 claiming anything mid-run would go invisible to the epic starting beside it.
 
+### `scripts/auto.mjs`: `state.epicBase = epicBase ?? "main";`
+
+The base this run's closeout diffs against, for the commands that run later
+without the launch flags: `afk review plan`, `afk close --redo` and
+`afk finish --push`. Written on every start from what this start was given, so
+it always names the base the run is using, never an earlier start's.
+
 ### `scripts/auto.mjs`: `const close = ensureEpicClose(state);`
 
 The epic's lifecycle record. `??=` on purpose: a `.afk/state.json` written
@@ -432,6 +443,39 @@ Recover a completed task branch even if the orchestrator died after commit but
 before state.json was updated. Never delete or reset an ahead branch blindly.
 Passed lanes this sweep already looked at, so `retryPassedCleanup` below
 does not run the same cleanup (and `finish` hook) a second time.
+
+### `scripts/auto.mjs`: `const keptBranch = { branch, commits, sha: tip, baseSha: base };`
+
+A tip with no verification note is a person's commit or an interrupted builder's, and
+nothing tells the two apart. It used to be rebuilt from scratch, with its patch saved where
+nobody read it. Continuing from a crashed builder's half-finished commit is the cheaper
+error: the lane checks still stand between it and the run branch. A tip whose note says its
+checks do not count is still rebuilt, so a reverted manifest edit is reported again.
+
+### `scripts/auto.mjs`: `if (tip === state.tasks[id].keptBranch?.sha && FAILED_WITH_KEPT_BRANCH.has(state.tasks[id].lifecycle)) continue;`
+
+A lane that already failed from this very tip stays failed until `afk reset`, as any
+failed lane does. A new commit on top moves the tip and is picked up.
+
+### `scripts/auto.mjs`: `if (tipIsNew) state.tasks[id].retryAt = null;`
+
+A lane stopped by a far quota limit is `infra_failed` with `retryAt` at the reset, and the
+scheduler waits for a `pending` task. Made `pending` with that time kept, a hand commit held
+the run open for days. A new commit is a person asking for another try now, as `afk reset` is.
+Fail direction: one early try into the limit, which stops the lane again. A tip the sweep has
+already kept leaves the wait alone.
+
+### `scripts/auto.mjs`: `if (worktreeGone && (verification || tip === state.tasks[id].commitSha)) continue;`
+
+A branch whose worktree was deleted is kept too, or the next builder would reset it.
+A verified one is left to the `ready_to_integrate` block below.
+
+### `scripts/auto.mjs`: `if (lifecycleOf(task, state) === "no-op") {`
+
+A no-op ruling outranks the lane left behind (#40): a failed merge keeps its
+branch, and requeuing or rebuilding it would undo `afk reset --no-op`. The lane
+is kept, not removed, because its commits are not on the base branch and a plain
+`afk reset <id>` takes the ruling back.
 
 ### `scripts/auto.mjs`: `{ const { retried, refused } = retryPassedCleanup({`
 
@@ -450,7 +494,7 @@ commit state recorded as verified (`commitSha`, set only when the builder's
 checks passed), or failing that when its verification note says so — the
 sweep's own test. A branch that is gone or moved fails the task by name.
 
-### `scripts/auto.mjs`: `const dirty = parseStatusPaths(run("git status --porcelain", { cwd: root }).stdout);`
+### `scripts/auto.mjs`: `const dirty = parseStatusPaths(run("git status --porcelain -z", { cwd: root }).stdout);`
 
 The backstop for `afk auto` invoked directly. `cliEpic`'s hoisted preflight
 is the path an operator normally takes and refuses first; this one says the
@@ -559,6 +603,16 @@ with the fatal handler below, which used to leave them all running.
 
 The integrator's checks ran in the root checkout, not in its lane, so
 whatever they booted there is torn down where it was created.
+
+### `scripts/auto.mjs`: `export const runAuto = async (options) => {`
+
+(#28) The wrapper is the one place that sees a throw from anywhere in the
+run, including the preflight steps before the scheduler's own catch. It
+records the fatal and rethrows; a stop already recorded is left alone.
+
+### `scripts/auto.mjs`: `runStop.stopped(STOP_KINDS.signal, signal);`
+
+Before `killLanes`, which can take long enough for an impatient second kill.
 
 ### `scripts/auto.mjs`: `const signalHandlers = [];`
 
@@ -669,12 +723,19 @@ Mutually exclusive with the `before` firing above: a pending
 human-gated task makes `epicOutcome` `in_progress`, never
 `awaiting_acceptance`, so the two can never both fire in one pass.
 
-### `scripts/auto.mjs`: `const parked = dag.tasks`
+### `scripts/auto.mjs`: `} else if (result.outcome === "launch_failed") {`
+
+Parked like a full disk, but without `recordOutcome`: a merger that cannot start
+says nothing about the tickets, and even the infra counter would stop new lanes.
+FAIL DIRECTION: the lane waits for a restart rather than failing, because a failed
+integration closes the epic as incomplete over work that is verified and intact.
+
+### `scripts/auto.mjs`: `const parkedBy = (isCause) => dag.tasks`
 
 A lane parked for a disk-full restart means this run is NOT done, and a
 wrapper reading exit 0 would say it was.
 
-### `scripts/auto.mjs`: `const message = String(error?.message ?? error).split("\n")[0];`
+### `scripts/auto.mjs`: `const message = firstLineOf(error);`
 
 `agent-auto.log` exists because the runner is designed to be started and
 walked away from, so every message that ENDS a run belongs in it. Until

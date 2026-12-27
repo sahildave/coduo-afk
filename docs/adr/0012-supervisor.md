@@ -2,7 +2,7 @@
 
 Each entry is headed by the file and the line of code the comment sat on, followed by the comment's own words, moved here when the code comments were removed.
 
-### `scripts/auto.mjs`: `const SUPERVISOR_WALL_MS = 240_000;`
+### `scripts/auto.mjs`: `const SUPERVISOR_WALL_MS = 240_000 + SUPERVISOR_RETRY_TIMEOUT_MS;`
 
 The supervisor — advisory, off the critical path
 
@@ -19,15 +19,16 @@ queue, and nothing below may let it. Three properties hold that line:
     role's 180s `timeoutMs` (SIGTERM, then SIGKILL 5s later). That bound
     depends on the child's stdio reaching EOF, which an orphaned
     grandchild can delay indefinitely, so `observe` puts an outer wall
-    clock over the whole call. On expiry the observation is abandoned; the
+    clock over the whole call, with room for the one re-prompt. On expiry the observation is abandoned; the
     child is already condemned and nothing waits for it.
  3. **Never fatal.** The module is loaded lazily through a catch, every
     call is wrapped, and the chain swallows rejections. A supervisor that
     is absent, throws, hangs, or is unauthenticated costs the run exactly
     one log line and nothing else.
 
-Proposed commands are PRINTED, never executed — see docs and the report.
-Executing them would put gate release (`afk run`) and worktree destruction
+Proposed commands are PRINTED, never executed, with one exception: a `ledger`
+entry is written by the runner (#14), because a verdict that lives only in a
+pruned log cannot be corrected. Executing the others would put gate release (`afk run`) and worktree destruction
 (`afk reset`) under an LLM's discretion, which is the authority split this
 whole design exists to keep.
 
@@ -74,7 +75,23 @@ still yields the runner's own deterministic reading without a session.
 
 A cached decision is an earlier session's answer; its switch was logged then.
 
-### `scripts/auto.mjs`: `for (const entry of commands) {`
+### `scripts/auto.mjs`: `const recordSupervisorFindings = () => {`
+
+(#14) The supervisor's ledger entries wait in `state.pendingLedgerEntries` and
+are written only from `flushStatuses`, when no integration is running. Once the
+ledger is tracked, a write during an integration fails it with "merger left the
+tree dirty", and `restoreMain` would throw the entry away. The queue is in state
+so a restart keeps it.
+
+Fail direction: OPEN. A ledger that cannot be written costs a WARN and a comment
+on the task's issue, never the run.
+
+### `scripts/auto.mjs`: `const postUnrecordedVerdict = (verdict, refused) => {`
+
+(#14) The answer goes on the task's issue, or on the epic's for a run-wide event.
+Without an epic, task ids are not issue numbers, so nothing is posted.
+
+### `scripts/auto.mjs`: `for (const entry of proposals) {`
 
 Advisory only. These are printed for a human to run, never spawned.
 
@@ -283,6 +300,11 @@ Record a cross-lane finding so a later lane inherits it. Triage.
 ### `scripts/supervisor.mjs`: `status: () => ["status"],`
 
 Read-only. Both exist so "go look" is expressible without prose.
+
+### `scripts/supervisor.mjs`: `const supervisorCanCorrect = (name, args) => name !== "run" || ids(args?.taskId).length === 0;`
+
+(#14) `run` also needs the DAG path, which only the runner has. Asking the
+supervisor again cannot supply it, so that refusal costs no second session.
 
 ### `scripts/supervisor.mjs`: `const LOOP_VERBS = /^(pass|passed|fail|failed|integrate|merge|schedule|start|close|skip)$/i;`
 
@@ -607,9 +629,13 @@ name the fix, halt nothing here. This module owns no loop to halt.
 
 The runner-owned lifecycle interpretation of a blocked-lane verdict.
 
-A supervisor may only make this one narrow recommendation actionable: a
-high-confidence `no-op-ticket` with `leave` means the blocked lane is already
-satisfied. The function is pure; `auto.mjs` owns the state mutation after it
+A supervisor may only make this one narrow verdict actionable: a
+high-confidence `no-op-ticket` means the blocked lane is already satisfied.
+`recommendation` is not read (#40): the verdict and its confidence carry the
+decision, and requiring `leave` left eight tasks blocked for a night behind a
+correct verdict that said `wake-human`. The worse error is a false no-op, which
+builds dependants on work that is not there, so anything below "high" stays
+blocked and a human decides with `afk reset --no-op`. The function is pure; `auto.mjs` owns the state mutation after it
 has waited for the verdict.
 
 ### `scripts/supervisor.mjs`: `export const supervisorNotification = (decision) => {`
@@ -745,6 +771,19 @@ returns a complete decision, so none of them is a failure path.
 
 epic_ended is never replayed: its signature cannot see the head sha or the
 verifier result, so a cached end replays must-fix items already fixed.
+
+### `scripts/supervisor.mjs`: `export const SUPERVISOR_RETRY_TIMEOUT_MS = 90_000;`
+
+(#14) A malformed action gets one more session, told what was refused and what
+the action takes. Only the refused actions are replaced: the first verdict and
+its well-formed actions stand, so a second session cannot change the diagnosis.
+It is short because nothing is left to investigate, it counts against the run's
+session budget, and if it dies the first refusal stands.
+
+### `scripts/supervisor.mjs`: `const withoutPings = (text) =>`
+
+A verdict quotes import paths such as `@/lib/x` and `@tauri-apps`. On an issue,
+`@name` notifies that GitHub account.
 
 ### `scripts/supervisor.mjs`: `decision.modelCheck = modelCheck(raw);`
 
