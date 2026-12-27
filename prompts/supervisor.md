@@ -46,7 +46,7 @@ Rules for the JSON:
 - `recommendation` is one of: {{recommendations}}.
 - `answer` is for a human reading a notification at 2am: two or three sentences, no log dumps, no JSON, no restating the schema.
 - `wake` is true only if a human losing an hour is cheaper than this waiting. A retryable flake is not worth waking anyone for.
-- `actions` may only name these commands: {{actions}}. Anything else is dropped by the runner before it reaches a shell. There is no command that marks a task passed or failed; you cannot ask for one.
+- `actions` may only name these commands: {{actions}}. Anything else is dropped by the runner before it reaches a shell. There is no command that marks a task passed or failed; you cannot ask for one. The runner writes a `ledger` action to the epic ledger, where later lanes read it; every other action is only shown to a human.
 - If the failure text claims a usage limit, put the reset moment in `resetsAt` as an ISO-8601 timestamp when the text names one ("try again at Aug 16th" is a date; extract it), and null when it does not. A quota days out is not a rate limit to sleep through.
 - Emit no field the schema does not name. There is no field for a lifecycle, a state transition, or a task's status: you do not set them, and one claiming you did would be discarded.
 - If you cannot reach a conclusion, still emit the block with `classification: "unclear"` and say why in `reasoning`. A missing block leaves the runner on its own deterministic reading, which is worse than a hedged one.
