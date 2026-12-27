@@ -671,6 +671,21 @@ The one writer of `gate.json`. Exported because `auto.mjs`'s own catch has a
 record to persist and no other way to reach the path — a second `resolve(...)`
 there is the drift AGENTS.md warns about.
 
+### `scripts/fixer.mjs`: `const greenBaselineFor = ({ root, state, gate, head, commands }) => {`
+
+(#150) The green baseline that already ran this gate's chain over this tree,
+or null to run it. The baseline's own rule: the same commands, and a head that
+differs only by `isBaselineInertPath` commits. Two things are stricter here.
+A baseline that skipped a check does not count, since this is the full gate.
+Nor does one with integrated merges since (`onlyIntegratedMergesSince`, which
+a relaunch accepts): a merge is a product commit, and nothing later runs the
+full chain over it. The record names the baseline's commit and time, with
+`source: "baseline"`, so no reader takes it for a chain this gate ran.
+
+FAIL DIRECTION: closed, toward running the checks. A gate that went red over
+this tree after the baseline's green, or at a time neither record can order,
+outweighs that green.
+
 ### `scripts/fixer.mjs`: `export const runCloseoutGate = async ({`
 
 Re-run the project's check chain over whatever the fix pass committed.

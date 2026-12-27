@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
-import { atomicWrite, baselineCommands, isBookkeeping, isProtectedPath, pathAllowed, run, shellQuote, buildAgentCommand, CHECK_TIMEOUT_EXIT_CODE, DEFAULT_BASELINE_TIMEOUT_MS, withTimeBudget, checkFailed, details, ensureDir, headSha, isStatusFlushPath, lifecycleOf, normalizeId, onlyStatusFlushSince, runAsync } from "./lib.mjs";
+import { atomicWrite, baselineCommands, isBookkeeping, isProtectedPath, pathAllowed, run, shellQuote, buildAgentCommand, CHECK_TIMEOUT_EXIT_CODE, DEFAULT_BASELINE_TIMEOUT_MS, withTimeBudget, checkFailed, details, ensureDir, headSha, isReviewInertChange, isStatusFlushPath, lifecycleOf, normalizeId, onlyStatusFlushSince, runAsync, sameGreenBaseline } from "./lib.mjs";
 import { reportText } from "./agent-stats.mjs";
 import { modelCheck } from "./model-check.mjs";
 import { recordGate } from "./measure.mjs";
@@ -11,6 +11,7 @@ import { findingId, readFates } from "./fate.mjs";
 import { lastJsonBlock, readVerifierReport, verifierReportCounts } from "./verifier.mjs";
 import { gitMetadataDirs, taskBranch } from "./worktree.mjs";
 import { changedPaths } from "./lane-context.mjs";
+import { isBaselineInertPath } from "./sweep.mjs";
 
 export const FIXER_REPORT_VERSION = 1;
 
@@ -69,6 +70,7 @@ const dedupeItems = (entries) => {
     group.file = group.file ?? entry.file;
     group.howToShowItFails = group.howToShowItFails ?? entry.howToShowItFails;
     if (group.checkOnly && !entry.checkOnly) delete group.checkOnly;
+    if (entry.criterionIds) group.criterionIds = [...(group.criterionIds ?? []), ...entry.criterionIds];
     group.variants.push(entry);
     if (target) group.targets.add(target);
     for (const k of keys) if (!byKey.has(k)) byKey.set(k, group);
@@ -199,12 +201,12 @@ export const fixerItems = (report, { skipTasks = [] } = {}) => {
         `the verifier could not run this check: ${criterion.evidence}`,
         null,
         null,
-        { checkOnly: true, criterionId: criterion.id },
+        { checkOnly: true, criterionId: criterion.id, criterionIds: [String(criterion.id)] },
       );
       continue;
     }
     if (criterion.verdict !== "unmet" && criterion.verdict !== "partial") continue;
-    push(`acceptance criterion ${criterion.id} (${criterion.verdict})`, criterion.text);
+    push(`acceptance criterion ${criterion.id} (${criterion.verdict})`, criterion.text, null, null, null, { criterionIds: [String(criterion.id)] });
   }
   return dedupeItems(entries);
 };
@@ -314,6 +316,48 @@ export const partitionDeferred = (report) => {
 
 export const needsHuman = (report) => partitionDeferred(report).open;
 
+export const fixedByTitle = (fixReport) => {
+  const fixed = new Map();
+  for (const entry of Array.isArray(fixReport?.fixed) ? fixReport.fixed : []) {
+    if (!entry || typeof entry.title !== "string") continue;
+    for (const key of [entry.title, ...(Array.isArray(entry.aliases) ? entry.aliases : [])])
+      if (typeof key === "string" && !fixed.has(key)) fixed.set(key, entry);
+  }
+  return fixed;
+};
+
+const mustFixReasons = (report) => {
+  const lines = [...(report.mustFix ?? [])];
+  for (const item of fixerItems(report)) {
+    const blocker = item.sources.some((source) => source.startsWith("blocker finding"));
+    if (blocker && !item.sources.includes("must-fix")) lines.push(item.title);
+  }
+  const named = (name) => {
+    const token = new RegExp(`(?<![\\w$])${String(name).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w$])`);
+    return lines.some((line) => token.test(line));
+  };
+  for (const entry of report.unwired ?? []) {
+    if (!named(entry.symbol)) lines.push(`\`${entry.symbol}\`${entry.file ? ` (\`${entry.file}\`)` : ""} has no non-test caller`);
+  }
+  for (const seam of report.seams ?? []) {
+    if (!seam.read && !named(seam.file)) lines.push(`\`${seam.file}\` was written by two or more lanes and this review did not open it`);
+  }
+  return lines;
+};
+
+export const reviewItemsForOwner = (report, fixReport = null) => {
+  if (report?.status !== "ok") return { mustFix: null, unmetCriteria: null, openMinorFindings: null };
+  const fixed = fixedByTitle(fixReport);
+  const fixedCriteria = new Set((fixReport?.fixed ?? []).flatMap((entry) => entry?.criterionIds ?? []));
+  return {
+    mustFix: mustFixReasons(report).map((text) => ({ text, fixedByFixPass: fixed.has(text) })),
+    unmetCriteria: (report.criteria ?? [])
+      .filter((entry) => entry.verdict === "unmet" || entry.verdict === "partial")
+      .map(({ id, text, verdict }) => ({ id, text, verdict, fixedByFixPass: fixedCriteria.has(String(id)) })),
+    openMinorFindings: unqueuedFindings(report),
+  };
+};
+
 export const LESSON_FIELDS = { rule: ["id", "file", "redOn"], standard: ["line"], none: ["reason"] };
 
 export const coerceLesson = (value) => {
@@ -367,6 +411,7 @@ export const normalizeFixerReport = (value, items = []) => {
         id: item.id,
         title: item.title,
         ...(item.aliases?.length ? { aliases: item.aliases } : {}),
+        ...(item.criterionIds?.length ? { criterionIds: item.criterionIds } : {}),
         detail: pickString(hit.detail),
         files: (Array.isArray(hit.files) ? hit.files : []).map((f) => pickString(f)).filter(Boolean),
         ...(pickString(hit.proof) ? { proof: pickString(hit.proof) } : {}),
@@ -723,6 +768,15 @@ const readGateFailure = (outcome, changedFiles) => classifyGateFailure({
   changedFiles: changedFiles(),
 });
 
+const greenBaselineFor = ({ root, state, gate, head, commands }) => {
+  const baseline = state?.lastGreenBaseline;
+  const sameTree = (from, to) => onlyStatusFlushSince(root, from, to, isBaselineInertPath);
+  if (baseline?.skipped?.length || !sameGreenBaseline(baseline, { headSha: head, commands }, sameTree)) return null;
+  const redSinceBaseline = gate?.status === "failed" && sameTree(gate.fixSha, head)
+    && !(Date.parse(baseline.at) > Date.parse(gate.ranAt));
+  return redSinceBaseline ? null : baseline;
+};
+
 export const runCloseoutGate = async ({
   root,
   config,
@@ -741,13 +795,13 @@ export const runCloseoutGate = async ({
   const head = headSha(root);
   const commands = baselineCommands(config);
   const integration = config?.integrationChecks;
+  const existing = reuse ? readCloseoutGate(root, id) : null;
   const tipUngated = Array.isArray(integration) && commands.some((command) => !integration.includes(command));
-  if (reuse) {
-    const existing = readCloseoutGate(root, id);
-    if (existing && (existing.head ?? null) === (head ?? null)) return existing;
-    if (existing?.status === "passed" && existing.fixSha
+  if (existing) {
+    if ((existing.head ?? null) === (head ?? null)) return existing;
+    if (existing.status === "passed" && existing.fixSha
       && JSON.stringify(existing.checks ?? null) === JSON.stringify(commands)
-      && onlyStatusFlushSince(root, existing.fixSha, head ?? null, isStatusFlushPath)) {
+      && onlyStatusFlushSince(root, existing.fixSha, head ?? null, isReviewInertChange)) {
       say(`AUTO: closeout fix gate reused the green pass at ${existing.fixSha.slice(0, 12)} — only runner status commits since, up to ${String(head).slice(0, 12)}; not re-running its ${commands.length} check(s).`);
       const { setAside: _setAside, ...reused } = existing;
       return { ...reused, reusedAt: head };
@@ -770,7 +824,17 @@ export const runCloseoutGate = async ({
     problem: null,
   };
   if (headBefore && head && (force || head !== headBefore || tipUngated)) {
-    if (!commands.length) {
+    const baseline = reuse ? greenBaselineFor({ root, state, gate: existing, head, commands }) : null;
+    if (commands.length && baseline) {
+      record.ranAt = baseline.at ?? record.ranAt;
+      record.fixSha = baseline.headSha;
+      record.status = "passed";
+      record.checks = [...commands];
+      record.source = "baseline";
+      record.reusedAt = head;
+      const since = baseline.headSha === head ? "the same head" : `only runner status commits since, up to ${head.slice(0, 12)}`;
+      say(`AUTO: closeout fix gate reused the green baseline at ${baseline.headSha.slice(0, 12)} — ${since}; not re-running its ${commands.length} check(s).`);
+    } else if (!commands.length) {
       record.fixSha = head;
       record.status = "unavailable";
       record.problem = "this project declares no checks to re-run";
@@ -998,13 +1062,24 @@ export const reopenSetAsideReport = (report, setAside, { unproven = [], unchecke
   if (!report) return report;
   const failedProof = (entry) => failed.find((proof) => proof.id === entry.id)
     ?? (entry.duplicateOf ? failed.find((proof) => proof.id === entry.duplicateOf) : null);
+  const byId = declarantsById(report);
+  const hasNoProof = (entry) => {
+    const seen = new Set();
+    let current = entry;
+    while (current && !current.proof && !seen.has(String(current.id))) {
+      if (unproven.includes(current.id)) return true;
+      seen.add(String(current.id));
+      current = byId.get(String(current.duplicateOf));
+    }
+    return false;
+  };
   const proofReason = (proof) => (proof.broken
     ? `the proof \`${proof.command}\` exited ${proof.exit ?? "before it ran"}, which reads as a broken check rather than an unfixed finding; look at the check before trusting either the fix or the finding`
     : `the proof \`${proof.command}\` exited ${proof.exit ?? "non-zero"}, so the fix did not hold; the rest of the pass was kept`);
   const reason = (entry) => (setAside
     ? `set aside: ${setAside.why}; the commit is kept on ${setAside.ref}, not on the branch`
     : unchecked ? `the fix commit could not be checked or set aside: ${unchecked}`
-    : unproven.includes(entry.id) ? "claimed fixed with no proof command, so the runner could not re-run it"
+    : hasNoProof(entry) ? "claimed fixed with no proof command, so the runner could not re-run it"
     : failedProof(entry) ? proofReason(failedProof(entry)) : null);
   const reopened = report.fixed.filter((entry) => reason(entry));
   if (!reopened.length) return report;
@@ -1015,6 +1090,7 @@ export const reopenSetAsideReport = (report, setAside, { unproven = [], unchecke
       title: entry.title,
       reason: reason(entry),
       kind: "needs_human",
+      ...(!setAside && !unchecked && entry.duplicateOf && hasNoProof(entry) ? { duplicateOf: entry.duplicateOf } : {}),
       ...(proof?.broken ? { brokenProof: proof.command } : {}),
     };
   });
