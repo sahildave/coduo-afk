@@ -9,6 +9,14 @@ epic **stops** — not when it succeeds. An epic that ends `incomplete` gets the
 same closeout as one that ends `completed`, because the runs that most need a
 review are the ones that did not finish.
 
+A closeout that starts while any task is neither `passed` nor a confirmed `no-op`
+is **provisional**, for example when the scheduler idles because one lane failed
+and another waits on it, or when a `gate: after` task awaits a human. It still
+runs, but the PR body, the run-account comment, the epic issue's closeout comment
+and the minors checklist each open with a `Provisional closeout.` line that names
+the unfinished tasks (`provisionalNotice` in `scripts/fixer.mjs`). Posts without
+that line come from a closeout with nothing left to finish.
+
 Everything below is advisory. Nothing in the closeout can mark a task passed,
 change the epic's outcome, or halt the runner. `close.outcome` is computed from
 the DAG in code, and the only thing an agent can move is `completed` →

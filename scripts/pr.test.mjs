@@ -873,3 +873,19 @@ test("the closeout posts its marker over the runner's own evidence sweep, not ov
     assert.match(result.skip, /more than the runner's bookkeeping/, name);
   }
 });
+
+test("a PR body that shows a closeout with work unfinished is provisional; one from mid-run is not (#21)", () => {
+  const dag = { tasks: [{ id: "1", title: "a", dependsOn: [] }, { id: "2", title: "b", dependsOn: ["1"] }] };
+  const bodyOf = (second, lifecycle, verifierReport = null) => renderPrBody({
+    dag,
+    state: { tasks: { 1: { lifecycle: "passed" }, 2: { lifecycle: second } }, epicClose: { lifecycle } },
+    verifierReport,
+    renderedAt: AT,
+  });
+  const review = { status: "ok", criteria: [], findings: [], mustFix: [], problems: [] };
+  assert.match(bodyOf("awaiting_acceptance", "awaiting_acceptance"), /Provisional closeout\.\*\* Not finished: 2 \(`awaiting_acceptance`\)/);
+  assert.match(bodyOf("blocked", "closed"), /Provisional closeout\.\*\* Not finished: 2 \(`blocked`\)/);
+  assert.match(bodyOf("running", "open", review), /Provisional closeout\.\*\* Not finished: 2 \(`running`\)/);
+  assert.doesNotMatch(bodyOf("running", "open"), /Provisional/);
+  assert.doesNotMatch(bodyOf("passed", "closed", review), /Provisional/);
+});

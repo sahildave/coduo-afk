@@ -147,6 +147,13 @@ const LANDED = new Set(["passed", "no-op"]);
 export const unpassedTaskIds = (dag, state) =>
   (dag?.tasks ?? []).filter((task) => !LANDED.has(lifecycleOf(task, state))).map((task) => String(task.id));
 
+export const provisionalNotice = (dag, state) => {
+  const unfinished = unpassedTaskIds(dag, state);
+  if (!unfinished.length) return null;
+  const named = unfinished.map((id) => `${id} (\`${lifecycleOf(id, state)}\`)`).join(", ");
+  return `> ⚠️ **Provisional closeout.** Not finished: ${named}. This is not the final review: it covers only what has integrated so far.`;
+};
+
 export const neverQueuedFindings = (report) =>
   (report?.findings ?? []).filter((finding) => !FIXABLE_SEVERITIES.has(finding?.severity));
 
