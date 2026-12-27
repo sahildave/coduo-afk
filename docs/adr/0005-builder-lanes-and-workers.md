@@ -221,8 +221,10 @@ the restart promised to keep, one failed attempt later.
 ### `scripts/auto.mjs`: `const returnBranchToKeptTip = (taskId) => {`
 
 The worker takes the kept commits off the branch to squash them with its own work. When
-that lane then fails for good, the branch goes back to the kept tip and the files stay
-as the attempt left them, so `afk reset` and a restart find the commit again.
+that lane then fails for good, or waits for a retry, the branch goes back to the kept tip and
+the files stay as the attempt left them, so `afk reset` and a restart find the commit again.
+A waiting retry counts too: a stop then `afk reset` deletes `keptBranch`, and the sweep only
+finds a commit on the branch. The next dispatch resets the worktree to the kept tip anyway.
 Fail direction: open. The commit is also in the recovery patch, and a failed `git reset`
 must not end the run.
 
@@ -1772,9 +1774,10 @@ edit made by a resumed run that a restart cut short. Fail direction: closed.
 A protected edit reverted before the limit is reported at the end too. The resumed agent may
 not repeat it, and a green lane would then hide it.
 
-### `scripts/worker.mjs`: `const resumeFailed = Boolean(resume) && !rateLimited && !agentResult.timedOut`
+### `scripts/worker.mjs`: `const resumeFailed = Boolean(resume) && !rateLimited && !authFailure && !agentResult.timedOut`
 
-Not `neverReachedApi`: that is false once files are produced, and a kept worktree always has some.
+An expired login is not a lost session: it halts the run, and the session resumes after the
+login. Counted as a failed resume, it would reset the kept worktree first. Not `neverReachedApi`: that is false once files are produced, and a kept worktree always has some.
 It reads the tokens in the stream instead. A stream with no usage counts as not reached; the
 worst case is a rebuild, with the work saved under `refs/afk/attempts/`.
 

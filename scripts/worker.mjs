@@ -442,7 +442,7 @@ export const runBuilder = async ({ root, config, task, worktree, branch, baseSha
     || (firstRaw.length <= 600 && LIMIT_RE.test(firstRaw));
   const quotaRejected = codexFailure === 'quota';
   const authFailure = agentResult.authFailure === true || codexFailure === 'auth';
-  const resumeFailed = Boolean(resume) && !rateLimited && !agentResult.timedOut
+  const resumeFailed = Boolean(resume) && !rateLimited && !authFailure && !agentResult.timedOut
     && agentResult.status !== 0 && !spentTokens(firstStats);
   const models = modelCheck(raw);
   const switchLine = modelSwitchLine(`builder ${task.id} (attempt ${attempt})`, models);

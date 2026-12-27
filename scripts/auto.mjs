@@ -2571,7 +2571,7 @@ const runAutoUntilStop = async ({
         branch: taskRuntime.branch ?? null,
       });
     }
-    if (FAILED_WITH_KEPT_BRANCH.has(taskRuntime.lifecycle) && !result.commitSha) returnBranchToKeptTip(taskId);
+    if ((FAILED_WITH_KEPT_BRANCH.has(taskRuntime.lifecycle) || taskRuntime.lifecycle === "pending") && !result.commitSha) returnBranchToKeptTip(taskId);
     saveState(state);
   };
 
