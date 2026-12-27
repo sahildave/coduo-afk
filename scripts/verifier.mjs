@@ -1103,7 +1103,7 @@ const holdsSameCode = (root, laneCommit, reviewedHead) =>
 
 const laneRecordOf = (root, id, taskRecords) => {
   const branch = taskBranch(id);
-  const note = readLaneVerification(root, id, branch);
+  const note = readLaneNote(root, id, branch).note;
   if (note) return { verification: note, ref: branch };
   const runtime = taskRecords?.[String(id)];
   if (!runtime?.taskVerification) return null;
