@@ -15,6 +15,7 @@ import {
   isBookkeeping,
   isMainModule,
   onlyStatusFlushSince,
+  sameGreenBaseline,
   reviewIsCurrentAt,
   headSha,
   loadConfig,
@@ -103,7 +104,7 @@ import {
   verifierReportCounts,
 } from "./verifier.mjs";
 import { noteLaneDefect, recordIntegrationDefect, recordLaneDefect, renderMidRunDefects } from "./defects.mjs";
-import { lessonCounts, partitionDeferred, partitionFixed, readCloseoutGate, renderMinorsComment, renderUnpassedLanes, unpassedLanes, unpassedTaskIds } from "./fixer.mjs";
+import { fixedByTitle, lessonCounts, partitionDeferred, partitionFixed, readCloseoutGate, readFixerReport, renderMinorsComment, renderUnpassedLanes, reviewItemsForOwner, unpassedLanes, unpassedTaskIds } from "./fixer.mjs";
 import { isBaselineInertPath } from "./sweep.mjs";
 import { recordBaseline, sharedGreenBaseline } from "./baseline-record.mjs";
 import { appendCloseRow, appendLaunchRow, recordGate } from "./measure.mjs";
@@ -323,11 +324,7 @@ export const epicChangedFiles = (root, epicBase = "main") => {
   return null;
 };
 
-export { onlyStatusFlushSince };
-
-export const sameGreenBaseline = (record, { headSha: sha, commands }, isCurrent = (a, b) => a === b) =>
-  Boolean(record && sha && record.headSha && isCurrent(record.headSha, sha))
-  && JSON.stringify(record.commands ?? null) === JSON.stringify(commands);
+export { onlyStatusFlushSince, sameGreenBaseline };
 
 export const breakerVerdict = ({ recentFailures, consecutiveFailures, infraFailures }) => {
   if (recentFailures.length < MAX_CONSECUTIVE_FAILURES) return null;
@@ -392,12 +389,7 @@ const dagShape = (dag) => ({
 });
 
 const tickFixedMustFix = (markdown, fixReport) => {
-  const fixed = new Map();
-  for (const entry of Array.isArray(fixReport?.fixed) ? fixReport.fixed : []) {
-    if (!entry || typeof entry.title !== "string") continue;
-    for (const key of [entry.title, ...(Array.isArray(entry.aliases) ? entry.aliases : [])])
-      if (typeof key === "string" && !fixed.has(key)) fixed.set(key, entry);
-  }
+  const fixed = fixedByTitle(fixReport);
   if (!fixed.size) return markdown;
   return markdown
     .split("\n")
@@ -552,7 +544,9 @@ export const renderStageHeader = (close = {}, report = null, fixReport = null) =
       "3. Fix gate",
       "✅",
       "passed",
-      `${gate.checks?.length ?? 0} check(s) re-run over ${over} \`${(gate.fixSha ?? "").slice(0, 8)}\``,
+      gate.source === "baseline"
+        ? `${gate.checks?.length ?? 0} check(s) already passed as the baseline at \`${gate.fixSha.slice(0, 8)}\`, not re-run`
+        : `${gate.checks?.length ?? 0} check(s) re-run over ${over} \`${(gate.fixSha ?? "").slice(0, 8)}\``,
     ));
   } else {
     rows.push(row(
@@ -2729,6 +2723,18 @@ export const runAuto = async ({
     }
   };
 
+  let reviewedThisRun = null;
+  const reviewOnDisk = () => {
+    const stored = readVerifierReport(root, normalizeId(dag.epic?.id ?? state.epic?.id ?? null));
+    return stored && isSameReview({ head: close.verifier?.head ?? null, ranAt: close.verifier?.ranAt ?? null }, stored) ? stored : null;
+  };
+  const closeoutItems = () => {
+    const report = reviewedThisRun ?? reviewOnDisk();
+    const fixReport = readFixerReport(root, normalizeId(dag.epic?.id ?? null));
+    const answersReview = report && (fixReport?.reviewHead ?? null) === (report.head ?? null);
+    return reviewItemsForOwner(report, answersReview ? fixReport : null);
+  };
+
   const outstandingWork = (outcome) => [
     ...(outcome.failed ?? []).map((id) => `${id} did not pass`),
     ...(outcome.pending ?? []).map((id) => `${id} never ran`),
@@ -2751,6 +2757,7 @@ export const runAuto = async ({
       report = null;
       skipped = `the verifier could not run: ${error.message}`;
     }
+    reviewedThisRun = report;
     close.verifier = report
       ? {
           recommendation: decision.recommendation,
@@ -3206,8 +3213,8 @@ export const runAuto = async ({
     }
     const storedReview = () => {
       if (!reviewIsCurrent()) return null;
-      const stored = readVerifierReport(root, normalizeId(dag.epic?.id ?? state.epic?.id ?? null));
-      if (!stored || !isSameReview({ head: close.verifier.head, ranAt: close.verifier.ranAt ?? null }, stored)) return null;
+      const stored = reviewOnDisk();
+      if (!stored) return null;
       say(`AUTO: the closeout review of ${String(stored.head).slice(0, 12)} still describes the branch (only the runner's status commits since); using it rather than re-running it.`);
       return { ...stored, reused: true };
     };
@@ -3514,9 +3521,12 @@ export const runAuto = async ({
       ? {
           status: close.verifier.skipped ? "skipped" : "ran",
           recommendation: close.verifier.recommendation ?? null,
-          mustFix: close.verifier.blocking ?? [],
+          blocking: close.verifier.blocking ?? [],
+          ...closeoutItems(),
+          reportPath: close.verifier.reportPath ?? null,
         }
       : null,
+    closeoutPath: close.closeout?.path && existsSync(close.closeout.path) ? close.closeout.path : null,
   });
   await supervisorChain;
   const leftover = stopProcessesUnder([worktreeRoot(root), isEpicCheckout(root) ? root : null]);
