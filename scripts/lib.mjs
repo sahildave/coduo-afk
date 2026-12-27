@@ -866,7 +866,18 @@ export const isStatusFlushPath = (f) =>
   f.startsWith("runs/") ||
   f.startsWith(".afk/");
 
-export const isStatusFlushCommit = (files, inert = isStatusFlushPath) => files.length > 0 && files.every(inert);
+export const EVIDENCE_PREFIX = ".agents/evidence/";
+
+export const isReviewInertChange = (path, deleted) =>
+  isStatusFlushPath(path) || (deleted === true && path.startsWith(EVIDENCE_PREFIX));
+
+export const isStatusFlushCommit = (changes, inert = isStatusFlushPath) =>
+  changes.length > 0 && changes.every(({ path, deleted }) => inert(path, deleted));
+
+const parseNameStatus = (line) => {
+  const [status, path] = line.split("\t");
+  return { path, deleted: status === "D" };
+};
 
 export const onlyStatusFlushSince = (root, recorded, head, inert = isStatusFlushPath, exec = run) => {
   if (!recorded || !head) return false;
@@ -874,15 +885,15 @@ export const onlyStatusFlushSince = (root, recorded, head, inert = isStatusFlush
   if (exec(`git merge-base --is-ancestor ${shellQuote(recorded)} ${shellQuote(head)}`, { cwd: root }).status !== 0) {
     return false;
   }
-  const listed = exec(`git log --no-renames --format=tformat:@commit --name-only ${shellQuote(`${recorded}..${head}`)}`, { cwd: root });
+  const listed = exec(`git -c core.quotePath=false log --no-renames --format=tformat:@commit --name-status ${shellQuote(`${recorded}..${head}`)}`, { cwd: root });
   if (listed.status !== 0) return false;
-  const commits = listed.stdout.split("@commit").slice(1)
-    .map((chunk) => chunk.split("\n").map((line) => line.trim()).filter(Boolean));
-  return commits.length > 0 && commits.every((files) => isStatusFlushCommit(files, inert));
+  const commits = listed.stdout.split(/^@commit$/m).slice(1)
+    .map((chunk) => chunk.split("\n").filter(Boolean).map(parseNameStatus));
+  return commits.length > 0 && commits.every((changes) => isStatusFlushCommit(changes, inert));
 };
 
 export const reviewIsCurrentAt = (root, verifier, head, exec = run) => Boolean(verifier && !verifier.skipped
-  && onlyStatusFlushSince(root, verifier.head ?? null, head ?? null, isStatusFlushPath, exec));
+  && onlyStatusFlushSince(root, verifier.head ?? null, head ?? null, isReviewInertChange, exec));
 
 export const isRustPath = (file) =>
   file.startsWith("src-tauri/") || /(^|\/)Cargo\.(toml|lock)$/.test(file);

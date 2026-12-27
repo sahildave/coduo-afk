@@ -1,6 +1,6 @@
-import { isStatusFlushPath, run, shellQuote } from "./lib.mjs";
+import { EVIDENCE_PREFIX, isStatusFlushPath, run, shellQuote } from "./lib.mjs";
 
-export const ARTEFACT_PREFIXES = [".afk-runs/", ".agents/evidence/"];
+export const ARTEFACT_PREFIXES = [".afk-runs/", EVIDENCE_PREFIX];
 
 export const isBaselineInertPath = (file) =>
   isStatusFlushPath(file) || ARTEFACT_PREFIXES.some((prefix) => file.startsWith(prefix));

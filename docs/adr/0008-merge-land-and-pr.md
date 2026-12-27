@@ -586,7 +586,7 @@ A check that only needs time (pending, or missing with no `run` command) is a WA
 
 ### `scripts/merge-checks.mjs`: `const runBeforeStatusCommits = ({ head, prCommits, commitAt, runAt }) => {`
 
-Accepting a gate adds a commit that changes only the progress table, and a paid run on the commit before it still describes the same code. When every status a check needs that is not green is missing from the head, this walks back one commit at a time and stops at the first commit that is not a runner status commit. The rule for one commit is `isStatusFlushCommit` in scripts/lib.mjs, the same one the closeout review and gate reuse apply.
+Accepting a gate adds a commit that changes only the progress table, and a paid run on the commit before it still describes the same code. When every status a check needs that is not green is missing from the head, this walks back one commit at a time and stops at the first commit that is not a runner status commit. The rule for one commit is `isStatusFlushCommit` with `isReviewInertChange` in scripts/lib.mjs, the same one the closeout review and the merge guards apply, so a commit that only deletes files under `.agents/evidence/` (the closeout sweep) is passed too (#151).
 
 It asks GitHub, not git, because the coduo-gate hook and `afk land` may run with no clone that has the PR's commits. It reads each commit rather than one comparison, so a change that a later commit undoes, and a merge, are both seen. `prCommits` keeps it inside the PR.
 
