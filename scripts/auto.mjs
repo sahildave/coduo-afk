@@ -102,6 +102,7 @@ import {
   verifierReportCounts,
 } from "./verifier.mjs";
 import { noteLaneDefect, recordIntegrationDefect, recordLaneDefect, renderMidRunDefects } from "./defects.mjs";
+import { renderScopeSection } from "./reach.mjs";
 import { lessonCounts, partitionDeferred, partitionFixed, readCloseoutGate, renderMinorsComment, renderUnpassedLanes, unpassedLanes, unpassedTaskIds } from "./fixer.mjs";
 import { isBaselineInertPath } from "./sweep.mjs";
 import { recordBaseline, sharedGreenBaseline } from "./baseline-record.mjs";
@@ -651,6 +652,8 @@ export const renderCloseout = (dag, state, report, fixReport) => {
   }
   const unpassed = renderUnpassedLanes(close.unpassedLanes);
   if (unpassed) lines.push("", unpassed);
+  const scope = renderScopeSection(dag, state);
+  if (scope) lines.push("", scope);
   const defects = renderMidRunDefects(state);
   if (defects) lines.push("", defects);
   lines.push("", report

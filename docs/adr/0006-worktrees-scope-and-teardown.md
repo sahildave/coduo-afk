@@ -1356,3 +1356,20 @@ S5 (#235): two repositories cloned under the same directory name.
 ### `scripts/worktree.test.mjs`: `createTaskWorktree({ root: main, id: '9', baseSha: sha, setup: {} });`
 
 reuse path: no duplicate lines
+
+### `scripts/lib.mjs`: `export const outsideTicketPaths = (files, task) => {`
+
+Checks against `ticketPaths`, never the epic path's `allowedPaths`, which is always
+`**` (#3). A task with no `ticketPaths` (a `--dag=` file) uses its own
+`allowedPaths`. Null when nothing narrower than `**` is declared: not checked is
+not the same as clean.
+
+FAIL DIRECTION: advisory, and it prefers a file listed by mistake to one missed. A
+name glob such as `scripts/foo*.mjs` reaches here as `scripts/foo`, so its files
+are listed; a reader can dismiss that, but cannot see an edit nobody listed.
+
+### `scripts/worker.mjs`: `const filesNotAt = (cwd, sha, files) => {`
+
+Lists the whole tree rather than passing the paths, because Linux refuses a single
+argument of 128 KB. Null when git cannot answer, which the closeout prints as "could
+not be read"; it never fails the lane.

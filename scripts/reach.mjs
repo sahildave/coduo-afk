@@ -1,4 +1,4 @@
-import { globToRegExp } from "./lib.mjs";
+import { declaredTicketPaths, globToRegExp, pathAllowed } from "./lib.mjs";
 
 const TASK_SUBJECT = /^(?:Merge )?task (\d+)(?::|$)/;
 
@@ -52,6 +52,48 @@ export const undeclaredWrites = (verifications) =>
       paths: (verification?.keptOutsideDeclaredPaths ?? []).filter(Boolean),
     }))
     .filter((entry) => entry.paths.length > 0);
+
+export const scopeUnchecked = (verifications) =>
+  Object.entries(verifications ?? {})
+    .filter(([, verification]) => !Array.isArray(verification?.keptOutsideDeclaredPaths))
+    .map(([taskId]) => String(taskId));
+
+const unclaimedNewFiles = (dag, verifications) => {
+  const claimed = (dag?.tasks ?? []).flatMap((task) => declaredTicketPaths(task) ?? []);
+  const lanes = new Map();
+  for (const [taskId, verification] of Object.entries(verifications)) {
+    for (const file of verification.newFilesOutsideDeclaredPaths ?? []) {
+      if (!pathAllowed(file, claimed)) lanes.set(file, [...(lanes.get(file) ?? []), taskId]);
+    }
+  }
+  return [...lanes].map(([file, taskIds]) => `\`${file}\` (${taskIds.join(", ")})`);
+};
+
+const LISTED_PATHS_MAX = 25;
+
+const listed = (entries) => entries.slice(0, LISTED_PATHS_MAX).join(", ")
+  + (entries.length > LISTED_PATHS_MAX ? ` and ${entries.length - LISTED_PATHS_MAX} more` : "");
+
+export const renderScopeSection = (dag, state) => {
+  const verifications = Object.fromEntries((dag?.tasks ?? [])
+    .map((task) => [task.id, state?.tasks?.[task.id]?.taskVerification])
+    .filter(([, verification]) => verification));
+  const outside = undeclaredWrites(verifications);
+  const unchecked = scopeUnchecked(verifications);
+  if (!outside.length && !unchecked.length) return "";
+  const created = unclaimedNewFiles(dag, verifications);
+  const unread = outside.map(({ taskId }) => taskId)
+    .filter((taskId) => !Array.isArray(verifications[taskId].newFilesOutsideDeclaredPaths));
+  return [
+    "## Files outside a ticket's Allowed paths",
+    "",
+    ...(outside.length ? ["Advisory: these edits were kept, and nothing failed because of them.", ""] : []),
+    ...outside.map(({ taskId, paths }) => `- **${taskId}**: ${listed(paths.map((path) => `\`${path}\``))}`),
+    ...(created.length ? ["", `New files no ticket allows: ${listed(created)}`] : []),
+    ...(unread.length ? ["", `New files could not be read for: ${unread.join(", ")}`] : []),
+    ...(unchecked.length ? ["", `Not checked (no Allowed paths on the ticket, or a salvaged lane): ${unchecked.join(", ")}`] : []),
+  ].join("\n");
+};
 
 export const untouchedAllowed = (allowedPaths, changedFiles) =>
   (allowedPaths ?? []).filter((pattern) => {

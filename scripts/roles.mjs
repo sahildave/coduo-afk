@@ -101,6 +101,7 @@ const renderReachBlock = (reach) => {
   }
   const seams = reach.seams ?? [];
   const undeclared = reach.undeclaredWrites ?? [];
+  const unchecked = reach.scopeUnchecked ?? [];
   const untouched = reach.untouchedAllowed ?? [];
   const unwired = reach.unwired;
   return [
@@ -115,8 +116,10 @@ const renderReachBlock = (reach) => {
     undeclared.length
       ? `Lanes that kept an edit outside their declared paths (${undeclared.length}):\n${undeclared
         .map((entry) => `- #${entry.taskId}: ${entry.paths.map((p) => `\`${p}\``).join(', ')}`).join('\n')}`
-      : 'Out-of-scope writes: none recorded. An empty list means nothing was reverted, which is'
-        + ' not the same as a lane having stayed in scope — check the shared files above anyway.',
+      : 'Out-of-scope writes: none recorded.',
+    ...(unchecked.length
+      ? [`Out-of-scope writes were not checked for #${unchecked.join(', #')}: no Allowed paths on the ticket, or a salvaged lane.`]
+      : []),
     '',
     untouched.length
       ? `Declared scope nothing touched (${untouched.length}):\n${untouched
