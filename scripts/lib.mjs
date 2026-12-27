@@ -463,13 +463,24 @@ export const ownsOverlap = (left, right) => {
   return a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
 };
 
-export const parseStatusPaths = (porcelain, { includeUntracked = true } = {}) =>
-  porcelain
-    .split("\n")
-    .filter((line) => line.length > 3 && (includeUntracked || !line.startsWith("??")))
-    .map((line) =>
-      line.slice(2).trim().split(" -> ").pop().replace(/^"|"$/g, ""),
-    );
+export const nulRecords = (output) => output.split("\0").filter(Boolean);
+
+export const statusEntries = (porcelainZ) => {
+  const records = nulRecords(porcelainZ);
+  const entries = [];
+  for (let index = 0; index < records.length; index += 1) {
+    const code = records[index].slice(0, 2);
+    entries.push({ code, path: records[index].slice(3) });
+    const originalPathFollows = /[RC]/.test(code);
+    if (originalPathFollows) index += 1;
+  }
+  return entries;
+};
+
+export const parseStatusPaths = (porcelainZ, { includeUntracked = true } = {}) =>
+  statusEntries(porcelainZ)
+    .filter(({ code }) => includeUntracked || code !== "??")
+    .map(({ path }) => path);
 
 export const dirtyTreeLines = (dirty, prefix, note = "") => {
   const setup = dirty.filter((path) => path.startsWith(".afk-setup/"));

@@ -1405,7 +1405,7 @@ export const runAuto = async ({
     }
   }
 
-  const dirty = parseStatusPaths(run("git status --porcelain", { cwd: root }).stdout);
+  const dirty = parseStatusPaths(run("git status --porcelain -z", { cwd: root }).stdout);
   if (dirty.length) {
     for (const line of dirtyTreeLines(dirty, "AUTO")) refuse(line);
     return 1;
@@ -1757,7 +1757,7 @@ export const runAuto = async ({
   let ledgerCheckFailing = false;
   const ledgerDirty = () => {
     if (!existsSync(resolve(root, LEDGER_RELATIVE))) return false;
-    const status = run(`git status --porcelain --ignored -- ${shellQuote(LEDGER_RELATIVE)}`, {
+    const status = run(`git status --porcelain -z --ignored -- ${shellQuote(LEDGER_RELATIVE)}`, {
       cwd: root,
     });
     if (status.error) {

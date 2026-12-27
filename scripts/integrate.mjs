@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import {
   atomicWrite, buildAgentCommand, checkFailed, checkFailureReason, checkResult,
   checkTimeoutMs, ensureDir,
-  parseStatusPaths, run, runAsync, shellQuote,
+  nulRecords, parseStatusPaths, run, runAsync, shellQuote,
 } from './lib.mjs';
 import { agentEvidence } from './worker.mjs';
 import { changedPaths } from './lane-context.mjs';
@@ -21,8 +21,7 @@ const DIFF_CHAR_BUDGET = 400_000;
 const MERGE_LEFTOVER_RE = /\.(orig|rej|BACKUP\.\d+|BASE\.\d+|LOCAL\.\d+|REMOTE\.\d+)$/;
 
 export const untrackedPaths = (root) =>
-  run('git ls-files --others --exclude-standard', { cwd: root })
-    .stdout.split('\n').filter(Boolean);
+  nulRecords(run('git ls-files -z --others --exclude-standard', { cwd: root }).stdout);
 
 const restoreMain = (root, integrationBase, preserved) => {
   if (!integrationBase) throw new Error('Refusing to restore main: no integration base was recorded.');
@@ -142,7 +141,7 @@ export const runIntegration = async ({ root, config, epic = null, say = console.
     const head = run('git rev-parse HEAD', { cwd: root }).stdout.trim();
     const parents = head ? run(`git rev-list --parents -n 1 ${shellQuote(head)}`, { cwd: root }).stdout.trim().split(/\s+/).slice(1) : [];
     const containsTask = taskTip && run(`git merge-base --is-ancestor ${shellQuote(taskTip)} HEAD`, { cwd: root }).status === 0;
-    const dirtyBeforeChecks = parseStatusPaths(run('git status --porcelain -uall', { cwd: root }).stdout)
+    const dirtyBeforeChecks = parseStatusPaths(run('git status --porcelain -z -uall', { cwd: root }).stdout)
       .filter((file) => !preexisting.has(file));
     return { conflicts, head, parents, containsTask, dirtyBeforeChecks };
   };
@@ -202,7 +201,7 @@ export const runIntegration = async ({ root, config, epic = null, say = console.
       }
       await recordGate({ root, kind: 'integration', taskId: task.id, attempt, commands, checks, checkReruns, lockWaitS });
     });
-    const dirtyAfterChecks = parseStatusPaths(run('git status --porcelain -uall', { cwd: root }).stdout)
+    const dirtyAfterChecks = parseStatusPaths(run('git status --porcelain -z -uall', { cwd: root }).stdout)
       .filter((file) => !preexisting.has(file));
     if (ok && dirtyAfterChecks.length) {
       ok = false;

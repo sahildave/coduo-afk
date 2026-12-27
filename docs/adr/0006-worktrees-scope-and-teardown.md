@@ -94,13 +94,19 @@ yes. Callers for whom repo-wide means "unconstrained" — the scheduler's
 `["**"]` opt-out — must drop those claims before they get here, not hope this
 function guesses.
 
-### `scripts/lib.mjs`: `export const parseStatusPaths = (porcelain, { includeUntracked = true } = {}) =>`
+### `scripts/lib.mjs`: `export const parseStatusPaths = (porcelainZ, { includeUntracked = true } = {}) =>`
 
-Parse `git status --porcelain` into paths. Never `.trim()` the whole output
-before splitting: the first line of an unstaged modification starts with a
-space (` M path`), and trimming the blob eats it, so the first path loses its
-first character (`agent-auto.log` → `gent-auto.log`) and then looks
-out-of-scope. Split first, strip the fixed 2-char status field per line.
+Parse `git status --porcelain -z` into paths. The input must be the `-z` form:
+without it git quotes and octal-escapes any name with non-ASCII bytes, and the
+escaped text matches no file when it is used as a pathspec or compared with a
+real name. A selftest fails when a module that uses this parser runs
+`git status --porcelain` without `-z`. In that form a rename or copy is two
+records, the new path and then the original, and only the new path is returned.
+
+Never `.trim()` the output before splitting: the first record of an unstaged
+modification starts with a space (` M path`), and trimming the blob eats it, so
+the first path loses its first character (`agent-auto.log` → `gent-auto.log`)
+and then looks out-of-scope. Names are not trimmed either; a space can be part of one.
 
 THE ONLY PORCELAIN PARSER. `dirtyBlockers` grew a second one that dropped the
 `??` lines this keeps but mangled a rename into the literal `old -> new`,

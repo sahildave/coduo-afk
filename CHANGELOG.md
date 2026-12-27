@@ -2,6 +2,9 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **A file with a non-ASCII name no longer fails an integration (2026-12-27).**
+  Git quotes such a name in its plain output, and the runner compared or used the quoted text as if it were the path. An untracked `café.txt` from before the merge failed the integration as "merger left the tree dirty", and an edited one stopped a wave at its boundary. The runner now reads these lists NUL-separated, so verification records, blockers and messages show the real name. A rollback now also removes a non-ASCII file that the integration itself wrote, which it used to leave behind. No config change.
+
 - **`afk merge` works in a cloud session too, over REST only (2026-12-24).**
   It read the epic's PR with `gh pr view`, its checks with `gh pr checks`, the repository with `gh repo view` and a walkthrough ticket with `gh issue view`, merged with `gh pr merge`, and commented and closed issues with `gh pr comment`, `gh issue comment` and `gh issue close`, all of which use GraphQL. Each now goes through REST: the merge is `PUT /pulls/<n>/merge` pinned to the guarded head, closing an issue posts its comment and then sets it closed, and a draft is marked ready with `gh pr ready`, falling back to the cloud's REST route for it. Every guardrail runs as before; a read that cannot be answered in full fails its guardrail. `ci-green` now also lists commit statuses, as `gh pr checks` did on GitHub. No config change.
 

@@ -86,6 +86,32 @@ test("the first merge onto an untouched epic branch is a real merge, not integra
   }
 });
 
+test("files with non-ASCII names from before the merge neither fail the integration nor go in its rollback", async () => {
+  const { root, git, base } = repoWithFirstLane();
+  const names = ["café.txt", "日本語 notes.md", "🎉.txt"];
+  const integrate = (attempt, checks) => runIntegration({
+    root, config: CONFIG, task: { ...TASK, checks }, branch: "task/300",
+    baseSha: base, attempt, taskVerification: {},
+  });
+  try {
+    git("config", "core.quotePath", "true");
+    for (const name of names) writeFileSync(join(root, name), "the user's own\n");
+
+    const failed = await integrate(1, ["printf x > 'écrit.txt'"]);
+    assert.equal(failed.failureReason, "checks left the tree dirty: écrit.txt");
+    assert.deepEqual(failed.removed, ["écrit.txt"], "the rollback removes only what this integration wrote");
+    assert.equal(existsSync(join(root, "écrit.txt")), false);
+
+    const result = await integrate(2, ["true"]);
+    assert.equal(result.outcome, "passed", result.failureReason);
+    assert.deepEqual(result.verification.dirtyBeforeChecks, []);
+    assert.deepEqual([...result.verification.preexistingUntracked].sort(), [...names].sort());
+    for (const name of names) assert.equal(readFileSync(join(root, name), "utf8"), "the user's own\n");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("a fast-forward merge spends no agent session, so there is nothing to retry", async () => {
   const { root, base } = repoWithFirstLane();
   try {
