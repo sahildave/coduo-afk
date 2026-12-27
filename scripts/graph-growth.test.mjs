@@ -149,3 +149,17 @@ test("a grown graph is refused when the recorded one is missing or is not the on
     rmSync(join(repo, ".afk", "agent-auto.log"));
   }
 });
+
+test("a task added to an epic whose closeout already ran is refused, and state is left alone", async (t) => {
+  const repo = await startedRun(t);
+  const recorded = stateOf(repo);
+  for (const lifecycle of ["closed", "awaiting_acceptance"]) {
+    const closed = JSON.stringify({ ...recorded, epicClose: { ...recorded.epicClose, lifecycle } });
+    writeFileSync(statePath(repo), closed);
+    const { code, built } = await launch(repo, dagOf(FIRST, SECOND, WAITING, ADDED));
+    assert.equal(code, 1, lifecycle);
+    assert.deepEqual(built, [], lifecycle);
+    assert.match(logOf(repo), /adds task\(s\) 124, but this run's epic is already/, lifecycle);
+    assert.equal(readFileSync(statePath(repo), "utf8"), closed, lifecycle);
+  }
+});

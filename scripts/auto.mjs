@@ -1110,6 +1110,17 @@ export const runAuto = async ({
       );
       return 1;
     }
+    const closedAs = state.epicClose?.lifecycle;
+    if (added.length && (closedAs === "closed" || closedAs === "awaiting_acceptance")) {
+      refuse(
+        [
+          `AUTO: the epic's graph adds task(s) ${added.join(", ")}, but this run's epic is already ${closedAs === "closed" ? "closed" : "awaiting acceptance"}; refusing to continue.`,
+          "Its closeout review describes the branch without the new work, and a relaunch would not redo it.",
+          "Run the new tasks in their own epic, or remove .afk/state.json to start this one over.",
+        ].join("\n"),
+      );
+      return 1;
+    }
     say(`AUTO: accepting the epic's new graph: it only adds task(s) ${added.join(", ")}; every recorded task keeps its state.`);
   }
   let tiers;
