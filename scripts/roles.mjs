@@ -172,7 +172,7 @@ const renderGateBlock = (gate) => {
 };
 
 export const fixerPrompt = ({
-  epic = {}, branch = null, baseBranch = 'main', findingsBlock = '', scope = '(none)', checks = '', schema = '',
+  epic = {}, branch = null, baseBranch = 'main', findingsBlock = '', scope = '(none)', checks = '', schema = '', unlanded = '',
   skills = null, projectRoot = null, backend = resolveBackend(),
 }) => promptFor('fixer', projectRoot, {
   ...backendSections(backend),
@@ -185,6 +185,7 @@ export const fixerPrompt = ({
   scope,
   checks,
   schema,
+  unlanded,
   skills,
 }, [...REQUIRES_LAST_JSON_BLOCK, ...REQUIRES_PHASES]);
 

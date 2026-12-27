@@ -35,6 +35,14 @@ These files are protected even when a path above covers them or a lesson belongs
 
 Do not refactor, do not tidy adjacent code, and do not add a feature nobody asked for: this runs after the epic's work is merged and reviewed, and an unrequested change here is one nobody reviewed.
 
+{{#unlanded}}
+These tasks built and passed in their own lane, but their merge failed, so their work is not on this branch:
+
+{{unlanded}}
+
+Do not go looking for them: applying one is right only when it is how you fix a finding above. When you do apply one, apply all of it, and name it in that finding's `landed`. A fix that only repairs the check a task failed on, or applies part of its work, does not land the task: leave `landed` out.
+
+{{/unlanded}}
 Step 2b — End every fix in a lesson. A defect fixed once and guarded nowhere comes back, so for each finding you fixed, decide what stops the next one, and class it:
 
 - `rule` — the defect has a shape a linter can see. Write it test-first. Write the red fixture from the pre-fix code and the green fixture from your fix. Run the red fixture with no rule and show it unflagged. Then add the rule to the repo's lessons home, one rule per lesson: for ESLint, a rule under the repo's local `lessons` plugin with its fixtures in `RuleTester`; for Swift or Rust, an ast-grep rule with `valid:` and `invalid:` cases. Show the red fixture flagged and the green fixture clean. End every rule's message with the PR or finding reference it came from, so whoever trips it can find the defect it guards. Where the rule hits code that is meant to be that way, suppress it inline at the site with a reason; never add a file ignore to the rule.
@@ -66,6 +74,7 @@ Rules for the JSON:
 - Every finding above appears exactly once, in `fixed` or in `deferred`, by its `id`.
 - `fixed[].files` lists the paths you actually changed for that finding.
 - `fixed[].proof` is the one local command that failed before your fix and exits 0 now. The runner re-runs it, and every proof from earlier fix passes on this epic, on your commit. Your proof exiting non-zero reopens that one finding and keeps your other fixes; an earlier pass's proof exiting non-zero sets the whole commit aside. A proof that exits 2, 126 or 127 is read as a broken check and left for a person, so make it fail by exit 1 on a missing fix: `grep` exits 2 on a missing file even with `-q`, so check the file first (`test -f f && grep -q x f`). A fix with no proof stays open.
+- `fixed[].landed` names each failed task whose builder commit this fix applied in full: `task`, its `builderCommit`, and `sha`, your commit that carries it. The runner checks all three in Git, and marks the task passed only when the fix gate passes over that commit. Leave it out otherwise.
 - `deferred[].reason` is one line saying why — too large for this pass, the finding is wrong and here is the evidence, it needs a decision only a human can make. "Ran out of time" is an honest reason; a vague one is not.
 - Set `duplicateOf` to another id above whenever this item is the same underlying defect as that one, worded twice — so that one change resolves both. It applies in `fixed` too: if one edit fixed F1 and F3 because they are one defect, F3 goes in `fixed` with `"duplicateOf": "F1"`. Set it on every restatement, pointing at the primary. Do not set it merely because two items touch the same file: two findings about `src/format.js` where one was fixed by adding a test and the other still needs a product decision are two items, not one.
 - Every `fixed` entry carries a `lesson` from Step 2b, in one of the three shapes the schema shows. `rule` names the rule's id, its file, and the red fixture it flags (`redOn`); `standard` quotes the line you appended; `none` gives the reason. A restatement may leave `lesson` out: it shows its primary's. A lesson in any other shape is recorded as missing.

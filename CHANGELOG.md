@@ -2,6 +2,9 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **A task whose work the closeout fixer landed is now `passed`, not `integration_failed` (2026-12-27).**
+  When a task built but failed to integrate and the fix pass then applied its builder commit, the state still said `integration_failed`, the epic closed `incomplete`, and a relaunch rebuilt work already on the branch. The fixer's report may now name the landing: `fixed[].landed` with `task`, `builderCommit` and `sha`. The runner marks the task `passed` with `landedBy: "fixer"` and `landedSha` only when the fix gate passed, the commit was made by that fix pass and is on the branch, and it covers every file the builder changed. A fix for only the failing check, or a claim that fails any of these, leaves the task `integration_failed`; the log says why a claim was refused. After a landing the scheduler goes on: tasks that waited on it run, and the branch is reviewed again before the epic closes. A later `afk epic` keeps the task as passed, also after `afk archive` and with `--take-over`, unless you `afk reset` it first. If your project overrides `prompts/fixer.md`, add its `{{#unlanded}}` section and its `fixed[].landed` rule. No config change.
+
 - **A closeout that runs before every task has finished is labelled provisional (2026-12-27).**
   When the scheduler idles because a lane failed and others wait on it, the runner still reviews, fixes and posts, and the posts read like the final review. While any task is neither `passed` nor a confirmed `no-op`, including a `gate: after` task that awaits acceptance, the PR body, the PR run-account comment, the epic closeout comment and the minor-findings checklist now open with `Provisional closeout.` and name the unfinished tasks. A closeout of a finished epic reads as before. No config change.
 

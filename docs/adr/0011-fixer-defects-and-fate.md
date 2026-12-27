@@ -1131,3 +1131,25 @@ A rule has to say where it came from, or the next reader cannot find the defect 
 ### `scripts/mid-run-defects.test.mjs`: `const real = { command: "npm run build:web", passed: false, classification: "ticket", confidence: "medium" };`
 
 > Unknown lane checks are not "lacks": no log line is owed.
+
+### `scripts/fixer.mjs`: `export const fixerLandings = ({ root, config = {}, dag, state, report, gate, passBase }) => {`
+
+Which `integration_failed` tasks the fix pass really landed (#20). The fixer
+names a landing; the runner proves it in Git. The two cases this separates both
+happened: a fixer that applied a task's whole builder commit as a new commit,
+and a fixer that repaired only the check the task had failed on while its diff
+of about 100 files never merged.
+
+Fail direction: CLOSED. A task wrongly left `integration_failed` costs a human a
+look or a rebuild. A task wrongly marked `passed` hides work that never merged
+and starts the tasks that depend on it. So the claim must be the structured
+`landed` field (a sentence can name both commits and say the work was not
+applied), the fix gate must have passed over the commit, and an unreadable
+answer from Git refuses.
+
+### `scripts/fixer.mjs`: `const missing = built.filter((file) => differs.has(file) && !appliedByPass.has(file));`
+
+A file counts as carried when it equals the builder's version or the fix pass
+changed it. Patch equality would refuse a landing that resolved a conflict. This
+does not prove that a file the pass changed holds all of the builder's lines;
+the new review of the branch is what reads that.
