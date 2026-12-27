@@ -46,6 +46,12 @@ File what you find as `findings` with `axis: "reach"`, alongside the two lists.
 {{gateBlock}}
 {{/gateBlock}}
 
+{{laneChecksBlock}}
+
+{{#leftOpenBlock}}
+{{leftOpenBlock}}
+{{/leftOpenBlock}}
+
 Step 1d — Journeys, only if the repo has a feature map: `docs/feature-map.md`, or one per package at `<dir>/docs/feature-map.md`. If none exists, skip this step and say so in `summary`.
 
 - Read the map's header for what a proof is and how it is checked. Pick the journey IDs (such as `ACT-01`) whose proofs test code this diff touches, and every row the diff adds or edits. Their result is the gate record above, where the gate's commands run those proofs; do not run the suites again. With no gate record, their result is `unknown`.

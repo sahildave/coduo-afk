@@ -218,7 +218,7 @@ boundary, so this is the only thing that crosses one.
       "headSha": "<main after the fast-forward, or null>",
       "maxParallel": 3,
       "tasks": { "task-07-repo-picker": { "outcome": "passed", "attempts": 1 } },
-      "verifier": "clean | disputed | unavailable",
+      "verifier": "clean | disputed | unverified | unavailable",
       "digest": "docs/afk-runs/wave-03.md",
       "outcome": "merged | failed | halted"
     }
@@ -483,6 +483,10 @@ advisory — it is recorded in the digest and leads the morning report with the
 exact `git revert -m 1 <sha>`, but it does not hold the wave off `main`. Holding
 would make one disputed criterion at 1am cost the rest of the night, and the
 checkpoint sha makes it reversible.
+
+`unverified` means a gate could not run in the review sandbox, so the review
+rests partly on reading. It says nothing about whether the review also objected:
+the digest lists the objections and the gates under it.
 
 ### Failure
 

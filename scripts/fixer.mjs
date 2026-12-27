@@ -12,6 +12,7 @@ import { lastJsonBlock, readVerifierReport, verifierReportCounts } from "./verif
 import { gitMetadataDirs, taskBranch } from "./worktree.mjs";
 import { changedPaths } from "./lane-context.mjs";
 import { isBaselineInertPath } from "./sweep.mjs";
+import { commitsLandedSince, passFileName, renderLandedSince, startPass } from "./pass-reports.mjs";
 
 export const FIXER_REPORT_VERSION = 1;
 
@@ -21,6 +22,8 @@ export const FIXER_JSON_SCHEMA = `{
               "files": ["path/one.ts"],
               "proof": "the command that failed before this fix and exits 0 now",
               "duplicateOf": "F0 — optional, only if this IS another item restated",
+              "landed": [{ "task": "<task id> — optional, only if this fix applied a failed task's whole builder commit",
+                           "builderCommit": "<its builder commit>", "sha": "<your commit that carries it>" }],
               "lesson": { "class": "rule", "id": "<rule id>", "file": "<rule file>", "redOn": "<fixture path>" }
                      | { "class": "standard", "line": "<the line appended to the coding-standards doc>" }
                      | { "class": "none", "reason": "<one line>" } }],
@@ -147,6 +150,13 @@ const LANDED = new Set(["passed", "no-op"]);
 export const unpassedTaskIds = (dag, state) =>
   (dag?.tasks ?? []).filter((task) => !LANDED.has(lifecycleOf(task, state))).map((task) => String(task.id));
 
+export const provisionalNotice = (dag, state) => {
+  const unfinished = unpassedTaskIds(dag, state);
+  if (!unfinished.length) return null;
+  const named = unfinished.map((id) => `${id} (\`${lifecycleOf(id, state)}\`)`).join(", ");
+  return `> ⚠️ **Provisional closeout.** Not finished: ${named}. This is not the final review: it covers only what has integrated so far.`;
+};
+
 export const neverQueuedFindings = (report) =>
   (report?.findings ?? []).filter((finding) => !FIXABLE_SEVERITIES.has(finding?.severity));
 
@@ -234,6 +244,16 @@ const pickString = (value, fallback = null) =>
 
 const isNoLessonsHome = (value) =>
   value === true || (typeof value === "string" && value.trim().toLowerCase() === "true");
+
+const FULL_OR_SHORT_SHA = /^[0-9a-f]{7,64}$/;
+
+const coerceLandings = (value) => (Array.isArray(value) ? value : [])
+  .map((entry) => ({
+    task: String(entry?.task ?? "").trim().replace(/^#/, ""),
+    builderCommit: String(entry?.builderCommit ?? "").trim().toLowerCase(),
+    sha: String(entry?.sha ?? "").trim().toLowerCase(),
+  }))
+  .filter((entry) => entry.task && FULL_OR_SHORT_SHA.test(entry.builderCommit) && FULL_OR_SHORT_SHA.test(entry.sha));
 
 const NO_OP_REASONS = [
   /\balready\s+(met|fixed|done|satisfied|addressed|handled|resolved|correct|present|implemented|in place|true|the case)\b/,
@@ -416,6 +436,7 @@ export const normalizeFixerReport = (value, items = []) => {
         files: (Array.isArray(hit.files) ? hit.files : []).map((f) => pickString(f)).filter(Boolean),
         ...(pickString(hit.proof) ? { proof: pickString(hit.proof) } : {}),
         ...(pickString(hit.duplicateOf) ? { duplicateOf: pickString(hit.duplicateOf) } : {}),
+        ...(coerceLandings(hit.landed).length ? { landed: coerceLandings(hit.landed) } : {}),
         ...(coerceLesson(hit.lesson) ? { lesson: coerceLesson(hit.lesson) } : {}),
       });
       continue;
@@ -547,11 +568,13 @@ export const lessonCounts = (report) => {
 export const renderFixerMarkdown = (report, { heading = "## Closeout fixes" } = {}) => {
   if (!report) return `${heading}\n\n_No fix pass ran._`;
   const unattempted = unattemptedNote(report);
+  const landed = renderLandedSince(report.landedSince);
   if (report.status === "nothing_to_do")
     return `${heading}\n\n_The review found nothing a fix pass is allowed to change._${
       unattempted ? `\n\n_Not attempted — ${unattempted}._` : ""
-    }`;
+    }${landed ? `\n\n${landed}` : ""}`;
   const lines = [heading, ""];
+  if (landed) lines.push(landed, "");
   if (report.summary) lines.push(report.summary, "");
   for (const problem of report.problems ?? []) lines.push(`> ⚠️ ${problem}`, "");
   const fixedParts = partitionFixed(report);
@@ -688,6 +711,7 @@ export const unpassedLanes = ({ root, dag, state }) =>
         ...(check.skipped ? { skipped: true } : {}),
       })),
       failureReason: pickString(record?.failureReason),
+      ...(record?.openChecklistItems?.length ? { openChecklistItems: record.openChecklistItems } : {}),
     };
   });
 
@@ -733,6 +757,12 @@ export const fixerStateRecord = (report) => {
 export const fixerDir = (root, epicId) => resolve(root, ".afk", "fixer", String(epicId ?? "epic"));
 export const fixerReportPath = (root, epicId) => resolve(fixerDir(root, epicId), "report.json");
 
+export const writeFixerReport = (root, epicId, report) => {
+  const body = `${JSON.stringify(report, null, 2)}\n`;
+  if (report.pass) atomicWrite(resolve(fixerDir(root, epicId), passFileName("report.json", report.pass)), body);
+  atomicWrite(fixerReportPath(root, epicId), body);
+};
+
 export const readFixerReport = (root, epicId) => {
   const path = fixerReportPath(root, epicId);
   if (!existsSync(path)) return null;
@@ -746,6 +776,7 @@ export const readFixerReport = (root, epicId) => {
 export const CLOSEOUT_GATE_VERSION = 1;
 
 export const GATE_OUTPUT_BYTES = 4_000;
+const REV_LIST_MAX_BUFFER = 64 * 1024 * 1024;
 
 export const closeoutGatePath = (root, epicId) => resolve(fixerDir(root, epicId), "gate.json");
 
@@ -962,6 +993,81 @@ const changedSince = (root, from, to) => {
   return String(diff.stdout).split("\n").map((line) => line.trim()).filter(Boolean);
 };
 
+const isAncestor = (root, older, newer) =>
+  run(`git merge-base --is-ancestor ${shellQuote(older)} ${shellQuote(newer)}`, { cwd: root }).status === 0;
+
+const commitOf = (root, sha) => {
+  const found = run(`git rev-parse --verify -q ${shellQuote(`${sha}^{commit}`)}`, { cwd: root });
+  return found.status === 0 ? found.stdout.trim() : null;
+};
+
+const madeOnBranchSince = (root, sha, laneBase, tip) => {
+  const listed = run(`git rev-list --first-parent --no-merges ${shellQuote(tip)} ${shellQuote(`^${laneBase}`)}`, { cwd: root, maxBuffer: REV_LIST_MAX_BUFFER });
+  if (listed.error || listed.status !== 0) throw new Error(`git rev-list ${laneBase}..${tip} failed: ${String(listed.stderr || listed.error?.message || "").trim()}`);
+  return listed.stdout.split("\n").includes(sha);
+};
+
+const landingProblem = ({ root, config, runtime, claim, passBase, gatedHead }) => {
+  if (!runtime.commitSha || !runtime.commitSha.startsWith(claim.builderCommit))
+    return { problem: `${claim.builderCommit} is not its builder commit (${runtime.commitSha ?? "none recorded"})` };
+  const sha = commitOf(root, claim.sha);
+  if (!sha || !isAncestor(root, sha, gatedHead)) return { problem: `${claim.sha} is not on the branch the fix gate passed` };
+  const laneBase = runtime.baseSha && isAncestor(root, runtime.baseSha, runtime.commitSha)
+    ? runtime.baseSha
+    : `${runtime.commitSha}^`;
+  const fromEarlierPass = isAncestor(root, sha, passBase);
+  if (fromEarlierPass && !madeOnBranchSince(root, sha, laneBase, passBase))
+    return { problem: `${claim.sha} is not a commit made on the branch itself since the task's lane started` };
+  const landingBase = fromEarlierPass ? `${sha}^` : passBase;
+  const built = changedSince(root, laneBase, runtime.commitSha).filter((file) => !isBookkeeping(file, config));
+  if (!built.length) return { problem: "its builder commit changes no file to look for" };
+  const differs = new Set(changedSince(root, runtime.commitSha, sha));
+  const applied = new Set(changedSince(root, landingBase, sha));
+  const missing = built.filter((file) => differs.has(file) && !applied.has(file));
+  if (missing.length)
+    return { problem: `${claim.sha} leaves out ${missing.length} of the ${built.length} file(s) its builder changed: ${missing.slice(0, 5).join(", ")}${missing.length > 5 ? ", …" : ""}` };
+  if (fromEarlierPass) {
+    const stillApplied = new Set(changedSince(root, landingBase, gatedHead));
+    const undone = built.filter((file) => applied.has(file) && !stillApplied.has(file));
+    if (undone.length) return { problem: `${claim.sha} was undone on the branch since, in ${undone.slice(0, 5).join(", ")}${undone.length > 5 ? ", …" : ""}` };
+  }
+  return { sha };
+};
+
+export const openLandingClaims = ({ dag, state, report }) => (report?.fixed ?? [])
+  .flatMap((entry) => entry.landed ?? [])
+  .filter((claim) => {
+    const task = (dag?.tasks ?? []).find((candidate) => String(candidate.id) === claim.task);
+    return task && lifecycleOf(task, state) === "integration_failed";
+  });
+
+export const fixerLandings = ({ root, config = {}, dag, state, report, gate, passBase }) => {
+  const landed = [];
+  const refused = [];
+  const gatePassed = gate?.status === "passed" && Boolean(gate.fixSha);
+  for (const claim of openLandingClaims({ dag, state, report })) {
+    if (landed.some((entry) => entry.taskId === claim.task)) continue;
+    const refuse = (problem) => refused.push({ taskId: claim.task, problem });
+    if (!gatePassed || !passBase) {
+      refuse("the fix gate did not pass");
+      continue;
+    }
+    try {
+      const { sha, problem } = landingProblem({ root, config, runtime: state.tasks[claim.task], claim, passBase, gatedHead: gate.fixSha });
+      if (sha) landed.push({ taskId: claim.task, sha });
+      else refuse(problem);
+    } catch (error) {
+      refuse(error.message);
+    }
+  }
+  return { landed, refused };
+};
+
+export const renderUnlandedTasks = (dag, state) => (dag?.tasks ?? [])
+  .filter((task) => lifecycleOf(task, state) === "integration_failed" && state.tasks[task.id].commitSha)
+  .map((task) => `- task ${task.id}: builder commit \`${state.tasks[task.id].commitSha}\``)
+  .join("\n");
+
 export const BROKEN_PROOF_EXITS = new Set([2, 126, 127]);
 
 export const proofIsBroken = (result) => !result?.timedOut
@@ -978,10 +1084,11 @@ export const settleCloseoutFix = async ({
   say = () => {},
   runProof = (command, timeout) => runAsync(command, { cwd: root, timeout }),
   onGateWait = () => {},
+  claimsEarlierLanding = false,
 }) => {
   const id = normalizeId(epicId ?? null);
   const head = headSha(root);
-  if (!report || !headBefore || !head || head === headBefore) return { ok: true, problems: [], proofs: [], unproven: [], failed: [], ledger: null };
+  if (!report || !headBefore || !head || (head === headBefore && !claimsEarlierLanding)) return { ok: true, problems: [], proofs: [], unproven: [], failed: [], ledger: null };
 
   const scope = closeoutFixScope({ dag, items, report });
   const changed = changedSince(root, headBefore, head);
@@ -1132,6 +1239,7 @@ export const runFixer = async ({
   baseBranch = "main",
   verifierReport = undefined,
   skipTasks = [],
+  unlanded = "",
   reuse = false,
   ranAt = null,
   runAgent = spawnFixer,
@@ -1150,9 +1258,13 @@ export const runFixer = async ({
   const unknownNotQueued = unqueuedUnknownCriteria(review, { skipTasks });
   const dir = fixerDir(root, epic.id);
   ensureDir(dir);
+  const landedSince = commitsLandedSince({ root, since: readFixerReport(root, epic.id)?.head, head });
+  const pass = startPass(dir, ["report.json"]);
   if (!items.length) {
     const report = {
       version: FIXER_REPORT_VERSION,
+      pass,
+      landedSince,
       ranAt: ranAt ?? new Date().toISOString(),
       reviewHead: review.head ?? null,
       head,
@@ -1168,7 +1280,7 @@ export const runFixer = async ({
       rawPath: null,
       rawTail: "",
     };
-    atomicWrite(fixerReportPath(root, epic.id), `${JSON.stringify(report, null, 2)}\n`);
+    writeFixerReport(root, epic.id, report);
     return report;
   }
 
@@ -1185,6 +1297,7 @@ export const runFixer = async ({
       scope: closeoutFixScope({ dag, items }).join("\n") || "(none)",
       checks: (config?.defaultChecks ?? []).join("\n") || "(this project declares no default checks)",
       schema: FIXER_JSON_SCHEMA,
+      unlanded,
     }),
   );
   rmSync(streamPath, { force: true });
@@ -1221,7 +1334,7 @@ export const runFixer = async ({
     reviewHead: review.head ?? null,
     streamPath,
   });
-  report.modelCheck = modelCheck(raw);
-  atomicWrite(fixerReportPath(root, epic.id), `${JSON.stringify(report, null, 2)}\n`);
+  Object.assign(report, { pass, landedSince, modelCheck: modelCheck(raw) });
+  writeFixerReport(root, epic.id, report);
   return report;
 };

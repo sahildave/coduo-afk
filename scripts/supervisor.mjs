@@ -10,6 +10,7 @@ import {
   isMainModule,
   loadConfig,
   looksLikeAuthDeath,
+  streamShowsAuthDeath,
   configPath,
   normalizeId,
   runAsync,
@@ -219,6 +220,8 @@ export const supervisorEvidence = (event, context = {}) => {
         ? {
             status: context.verifier.status ?? null,
             recommendation: context.verifier.recommendation ?? null,
+            judgement: context.verifier.judgement ?? null,
+            skippedGates: context.verifier.skippedGates ?? [],
             blocking: (context.verifier.blocking ?? []).map((reason) => clip(reason, REVIEW_ITEM_BUDGET)),
             mustFix: clipReviewItems(context.verifier.mustFix),
             unmetCriteria: clipReviewItems(context.verifier.unmetCriteria),
@@ -648,7 +651,7 @@ export const parseSupervisorOutput = ({
   let status = "ok";
   if (skipped) {
     status = "skipped";
-  } else if (looksLikeAuthDeath(raw) || looksLikeAuthDeath(text)) {
+  } else if (streamShowsAuthDeath(raw)) {
     status = "auth_failed";
     problems.push("the claude login expired (run `claude auth login`); the runner's own reading stands");
   } else if (timedOut) {

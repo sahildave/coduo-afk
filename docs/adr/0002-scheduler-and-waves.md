@@ -814,6 +814,8 @@ at 1am cost the rest of the night, and the checkpoint sha makes it reversible.
 `unavailable` is its own value rather than folded into `clean`, because "no
 review ran" and "a review found nothing" are the difference between a green
 night and an unreviewed one.
+`unverified` is separate from `disputed` for the same reason: "I could not run
+the build" is the review's own blindness, not an objection to the branch.
 
 ### `scripts/wave-driver.mjs`: `export const renderDigest = ({`
 

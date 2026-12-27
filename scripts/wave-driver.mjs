@@ -292,6 +292,7 @@ export const doneFileMoves = ({ dag, ledger, todoFiles = [], doneFiles = [] }) =
 export const verifierStatus = (decision) => {
   if (!decision) return "unavailable";
   if (decision.recommendation === "inconclusive") return "unavailable";
+  if (decision.recommendation === "unverified") return "unverified";
   return (decision.blocking?.length ?? 0) > 0 || (decision.notes?.length ?? 0) > 0
     ? "disputed"
     : "clean";

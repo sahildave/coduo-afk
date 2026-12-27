@@ -146,7 +146,7 @@ const renderReachBlock = (reach) => {
 
 export const verifierPrompt = ({
   epic = {}, epicBody = null, branch = null, baseBranch = 'main', criteria = [], tasks = [],
-  gate = null, schema = '', skills = null, projectRoot = null, reach = null,
+  gate = null, provenChecks = null, leftOpen = [], schema = '', skills = null, projectRoot = null, reach = null,
 }) => promptFor('verifier', projectRoot, {
   phases: phaseLine('verifier'),
   epic: { id: epic.id ?? '?' },
@@ -164,10 +164,31 @@ export const verifierPrompt = ({
   ].join('\n\n') || '(no issue text was recorded for this epic)',
   reachBlock: renderReachBlock(reach),
   gateBlock: renderGateBlock(gate),
+  laneChecksBlock: renderLaneChecksBlock(provenChecks),
+  leftOpenBlock: renderLeftOpenBlock(leftOpen),
   criteriaBlock: criteria.length
     ? `Acceptance criteria (${criteria.length}):\n${criteria.map((c) => `- [${c.id}] (task #${c.taskId}) ${c.text}`).join('\n')}`
     : 'Acceptance criteria: none were extractable. No child issue body carries a `## Acceptance criteria` section. Review the diff on its own merits and return an empty `criteria` array; do not invent criteria.',
 }, [...REQUIRES_LAST_JSON_BLOCK, ...REQUIRES_PHASES]);
+
+const renderLaneChecksBlock = (proven) => {
+  const lanes = proven?.lanes ?? [];
+  if (!lanes.length) return 'Lane checks already proven at this head: none. No lane\'s record was written over the code you are reading, so a lane\'s green checks are not evidence for this branch.';
+  return [
+    `Lane checks already proven at this head (\`${proven.reviewedHead}\`). The runner ran these outside your sandbox, over the same code you are reading, and each exited 0. Do not run them again: cite the task and command as the evidence for a criterion they settle, and do not list them under \`skipped\`. A lane not named here was checked at other code, so its checks prove nothing about this head.`,
+    '',
+    ...lanes.flatMap((lane) => [
+      `- #${lane.taskId}, recorded at \`${lane.commit}\`:`,
+      ...lane.commands.map((command) => `  - \`${command}\``),
+    ]),
+  ].join('\n');
+};
+
+const renderLeftOpenBlock = (lanes) => (lanes.length ? [
+  "Checklist items left open. These builders stopped with the items below unticked on their own checklists, and their lanes went on to the checks anyway. An open item is not a finding by itself: the work may be done and the box unticked. Where an item asks for something a criterion needs, look for it on the branch before you call that criterion `met`.",
+  '',
+  ...lanes.flatMap((lane) => [`- #${lane.taskId}:`, ...lane.items.map((item) => `  - ${item}`)]),
+].join('\n') : '');
 
 const renderGateBlock = (gate) => {
   if (!gate || !gate.status || gate.status === 'no_commit') return '';
@@ -181,7 +202,7 @@ const renderGateBlock = (gate) => {
 };
 
 export const fixerPrompt = ({
-  epic = {}, branch = null, baseBranch = 'main', findingsBlock = '', scope = '(none)', checks = '', schema = '',
+  epic = {}, branch = null, baseBranch = 'main', findingsBlock = '', scope = '(none)', checks = '', schema = '', unlanded = '',
   skills = null, projectRoot = null, backend = resolveBackend(),
 }) => promptFor('fixer', projectRoot, {
   ...backendSections(backend),
@@ -194,6 +215,7 @@ export const fixerPrompt = ({
   scope,
   checks,
   schema,
+  unlanded,
   skills,
 }, [...REQUIRES_LAST_JSON_BLOCK, ...REQUIRES_PHASES]);
 

@@ -84,6 +84,15 @@ test("a ticket that failed after an earlier merge is built again even if its row
   assert.deepEqual(fx.takeOver().tasks, {});
 });
 
+test("a task the closeout fixer landed is kept without a merge, and a later failure drops it (#20)", (t) => {
+  const fx = fixture(t);
+  fx.status({ 1: "integration_failed", 2: "pending" }, FLUSH("1 integration_failed"));
+  fx.status({ 1: "passed", 2: "pending" }, FLUSH("1 landed"));
+  assert.deepEqual(fx.takeOver().tasks, { 1: "passed" });
+  fx.status({ 1: "failed", 2: "pending" }, FLUSH("1 failed"));
+  assert.deepEqual(fx.takeOver().tasks, {});
+});
+
 test("a no-op is kept only when the runner's own status commit recorded it", (t) => {
   const fx = fixture(t);
   fx.status({ 1: "no-op" }, FLUSH("1 no-op"));

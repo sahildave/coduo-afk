@@ -276,6 +276,12 @@ behaviour: the lane is not continued. The role's terminal phase (`Report`) is
 left out: it is ticked by writing the report, which is the text a healthy lane
 ends on, so an open `Report` alone is a finished lane.
 
+### `scripts/lib.mjs`: `export const openChecklistLine = (items) => {`
+
+The log names the items because a count cannot be checked afterwards: three
+epics closed with items open and no record of which (#108). The log line is cut
+to stay one line; `openChecklistItems` in `verification.json` keeps them whole.
+
 ### `scripts/lib.mjs`: `export const continuationFloorMs = (timeoutMs) => Math.min(NORMAL_CHECK_RUN_MS, timeoutMs / 4);`
 
 Below this much budget a continuation is not worth sending: the agent would

@@ -9,6 +9,14 @@ epic **stops** — not when it succeeds. An epic that ends `incomplete` gets the
 same closeout as one that ends `completed`, because the runs that most need a
 review are the ones that did not finish.
 
+A closeout that starts while any task is neither `passed` nor a confirmed `no-op`
+is **provisional**, for example when the scheduler idles because one lane failed
+and another waits on it, or when a `gate: after` task awaits a human. It still
+runs, but the PR body, the run-account comment, the epic issue's closeout comment
+and the minors checklist each open with a `Provisional closeout.` line that names
+the unfinished tasks (`provisionalNotice` in `scripts/fixer.mjs`). Posts without
+that line come from a closeout with nothing left to finish.
+
 Everything below is advisory. Nothing in the closeout can mark a task passed,
 change the epic's outcome, or halt the runner. `close.outcome` is computed from
 the DAG in code, and the only thing an agent can move is `completed` →
@@ -26,6 +34,10 @@ the DAG in code, and the only thing an agent can move is `completed` →
    outside a test calls. `scripts/reach.mjs` builds them; the last needs the
    project to declare `reachReport` (see `docs/first-hour.md`) and is otherwise
    asked for by grep, which the prompt says on its face.
+   When a gate could not run in its sandbox, the recommendation reads
+   `unverified`, names those gates, and gives the word it would have had
+   (`must-fix`, say) after them. The prompt also lists, per task, the lane checks
+   that passed over the code under review, so the reviewer can cite them.
 2. **Fixer** — one bounded pass over that report's must-fix list, its blocker
    and major findings, and the criteria it could not call met.
    `scripts/fixer.mjs`. What it is not handed is listed below, under "What the
@@ -65,6 +77,15 @@ When the epic's gates waited 60 seconds or more in all, the closeout says so
 under the outcome: `Gate waits: lock 3357s over 3 gates, quiet host 775s`. The
 total covers baseline, integration, fix and proof gates, across relaunches, and
 lives in `state.gateWaits`.
+
+## Checklist items left open
+
+A builder keeps a checklist and is sent back to it when it stops with items
+unticked. If items are still open when its lane goes to the checks, the closeout
+lists them per task under "Checklist items left open", and the verifier's prompt
+names them. They come from `openChecklistItems` in the builder's
+`verification.json`. They change no outcome: the work may be done and the box
+unticked.
 
 ## Files outside a ticket's Allowed paths
 
@@ -191,9 +212,18 @@ produce the review it is acting on.
 
 Two consequences worth knowing before you read a closeout:
 
-- **The fixer cannot change the epic's outcome.** Nothing re-judges the branch
-  after it, so an epic with findings closes `completed_with_findings` whether or
+- **The fixer's word does not change the epic's outcome.** Nothing re-judges the
+  branch after an ordinary fix, so an epic with findings closes `completed_with_findings` whether or
   not they were fixed. A green fix report is a claim, not a second review.
+- **A failed integration the fixer landed is the one exception, and the runner
+  decides it.** A fixed item may name a task's builder commit and the commit that
+  carries it (`fixed[].landed`). `fixerLandings` in `scripts/fixer.mjs` checks
+  that claim in Git: the fix gate passed, the commit is on the branch, and it
+  covers every file the builder changed. A commit from an earlier pass counts if it
+  was made on the branch itself after the lane started and was not undone since. The task is then `passed` with
+  `landedBy: "fixer"` and `landedSha`, tasks that waited on it run, and the
+  branch gets a new review before the epic closes. A fix for only the failing
+  check does not land the task.
 - **A red fix gate does not sink the close.** It is recorded in `close.fixGate`,
   in the runner log and in the wave digest, and the epic closes exactly as
   it would have. A gate that could change the outcome would hand the fixer the
@@ -217,9 +247,10 @@ number.
 | Artifact | Path |
 | --- | --- |
 | Verifier prompt and stream | `.afk/verifier/<epic>/prompt.md`, `stream.jsonl` |
-| Verifier report | `.afk/verifier/<epic>/report.json`, `report.md`, `review.md` |
+| Verifier report | `.afk/verifier/<epic>/report.json`, `report.md`, `review.md` (the latest pass) |
 | Fixer prompt and stream | `.afk/fixer/<epic>/prompt.md`, `stream.jsonl` |
-| Fixer report | `.afk/fixer/<epic>/report.json` |
+| Fixer report | `.afk/fixer/<epic>/report.json` (the latest pass) |
+| Every pass's own copy | `report-<N>.json` beside each `report.json`, `report-<N>.md` and `review-<N>.md` for the verifier, `closeout-<N>.md` for the closeout |
 | Fix gate result | `.afk/fixer/<epic>/gate.json` |
 | Rendered closeout | `.afk/epic-close/<epic>/closeout.md` |
 | Run-account comment, as posted | `.afk/epic-close/<epic>/pr-comment.md` |
@@ -229,6 +260,12 @@ number.
 | Verifier nudge prompt and stream, when one was sent | `.afk/verifier/<epic>/nudge.md`, `stream-nudge.jsonl` |
 | Reflector prompt, stream, draft | `.afk/reflect/<epic>/` |
 | The reflection itself | `<runner>/docs/reflection/<project>/epic-<id>.md` |
+
+A later pass never overwrites an earlier pass's numbered file. From the second
+pass on, a report's `landedSince` names the commits since the previous pass's
+head that are not the runner's own: not its status, ledger or sweep commits, not
+a lane it merged, and not the closeout fixer's commit. `commits: null` means git
+could not list them.
 
 The reflection is the one artifact that does not land in the project. It goes in
 the runner's repository, under a folder named for the project, because that is
@@ -271,8 +308,10 @@ The closeout ends with a branch, a PR, two comments and a closed epic. Four
 things are deliberately left undone:
 
 - **The lanes' screenshots.** A lane saves them to `.agents/evidence/<id>/`
-  because lanes do not publish, and the close sweep takes that folder off the
-  branch. The Orchestrator reads the files from the commit
+  because lanes do not publish, and the close sweep takes the files the
+  closeout review read off the branch. Evidence committed after that review,
+  which is what the fixer writes, stays; the log names each file, and removing
+  it once it is published is yours. The Orchestrator reads the files from the commit
   before the sweep and publishes them in the PR's Artifacts tab with
   `gh pr-artifact`. The commands are in `coduo-implement`'s
   `references/evidence.md`. The runner publishes nothing itself.

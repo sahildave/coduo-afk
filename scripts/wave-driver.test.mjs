@@ -235,6 +235,7 @@ test("a blocked task without a no-op verdict still holds the wave", () => {
 test("a verifier objection never touches the fast-forward decision", () => {
   assert.equal(verifierStatus(null), "unavailable");
   assert.equal(verifierStatus({ recommendation: "inconclusive", blocking: [], notes: [] }), "unavailable");
+  assert.equal(verifierStatus({ recommendation: "unverified", judgement: "must-fix", blocking: ["1 must-fix item"], notes: ["1 gate(s) could not run"] }), "unverified");
   assert.equal(verifierStatus({ recommendation: "accept", blocking: [], notes: [] }), "clean");
   assert.equal(verifierStatus({ recommendation: "accept", blocking: ["1 must-fix item"], notes: [] }), "disputed");
   assert.equal(verifierStatus({ recommendation: "accept", blocking: [], notes: ["2 criteria not met"] }), "disputed");

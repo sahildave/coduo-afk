@@ -1856,6 +1856,15 @@ file still changed there came from the setup, not from the builder.
 > exits non-zero or times out is recorded in the log and dropped, and
 > the lane keeps the result it had.
 
+### `scripts/worker.mjs`: `const leftOpen = readOpenChecklistItems(checklistPath, role.phases.at(-1));`
+
+Read once after both runtimes, from the kept copy, so every way out of the
+continuation loop (cap, floor, backend, no session, a failed continuation) is
+covered.
+
+FAIL DIRECTION: open. Items left open never fail the lane, because an unticked
+box is not proof of missing work; an unreadable checklist records nothing.
+
 ### `scripts/worker.mjs`: `let continuedRaw = '';`
 
 > One transcript for the lane-escape scan below, which must see the

@@ -399,6 +399,14 @@ test("no session, a dead agent, a timeout and an expired login all fall back to 
   }
 });
 
+test("an answer that quotes the expired-login text is not an expired login", () => {
+  const evidence = supervisorEvidence("lane_failed", laneContext());
+  const decision = parseSupervisorOutput({
+    event: "lane_failed", prior: supervisorPrior(evidence), meta: { evidence }, raw: "{}", text: "The lane log says authentication_error.",
+  });
+  assert.equal(decision.status, "unparseable");
+});
+
 test("auth death names the same fix the rest of the runner names", () => {
   const evidence = supervisorEvidence("lane_failed", laneContext());
   const decision = parseSupervisorOutput({

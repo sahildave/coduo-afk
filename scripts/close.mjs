@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { atomicWrite, configPath, currentRepo, ensureDir, headSha, isMainModule, loadConfig, normalizeId } from "./lib.mjs";
+import { atomicWrite, configPath, currentRepo, ensureDir, headSha, isMainModule, loadConfig, normalizeId, recommendationWords } from "./lib.mjs";
 import { redoCloseRefusal, runAuto as runAutoDefault } from "./auto.mjs";
 
 export const fixPassRan = (close) =>
@@ -60,11 +60,13 @@ const reviewOnly = async ({ root, state, config, dag, epicBody, epicBase, number
   const gate = await runGate({ root, config, number, state, epicBase, saveState: () => atomicWrite(statePath, `${JSON.stringify(state, null, 2)}\n`) });
   close.fixGate = gate;
   atomicWrite(statePath, `${JSON.stringify(state, null, 2)}\n`);
-  const report = await verify({ root, config, dag, epicBody, branch: dag.branch ?? null, baseBranch: epicBase, outstanding: [], gate, reuse: true });
+  const report = await verify({ root, config, dag, epicBody, branch: dag.branch ?? null, baseBranch: epicBase, outstanding: [], gate, reuse: true, taskRecords: state?.tasks ?? {} });
   const decision = report ? verifierDecision(report) : null;
   close.verifier = report && report.status !== "failed"
     ? {
         recommendation: decision.recommendation,
+        judgement: decision.judgement,
+        skippedGates: decision.skippedGates,
         blocking: decision.blocking,
         notes: decision.notes,
         ranAt: report.ranAt ?? null,
@@ -80,7 +82,7 @@ const reviewOnly = async ({ root, state, config, dag, epicBody, epicBase, number
     return 1;
   }
   const mustFix = (report.mustFix ?? []).length;
-  console.log(`CLOSE: re-reviewed ${String(close.verifier.head).slice(0, 12)}: ${mustFix} must-fix, recommends \`${close.verifier.recommendation}\`. No fix pass ran.`);
+  console.log(`CLOSE: re-reviewed ${String(close.verifier.head).slice(0, 12)}: ${mustFix} must-fix, recommends ${recommendationWords(close.verifier)}. No fix pass ran.`);
   if (mustFix) console.log(`CLOSE: \`afk fate ${number}\` lists them; give each one still open a fate, or fix it and redo the review.`);
   return 0;
 };

@@ -35,6 +35,8 @@ import {
   builderFailureReason,
   baselineCommands,
   DEFAULT_BASELINE_TIMEOUT_MS,
+  judgementOf,
+  recommendationWords,
 } from "./lib.mjs";
 import {
   AWAITING_ACCEPTANCE,
@@ -107,8 +109,10 @@ import {
 } from "./verifier.mjs";
 import { noteLaneDefect, recordIntegrationDefect, recordLaneDefect, renderMidRunDefects } from "./defects.mjs";
 import { renderScopeSection } from "./reach.mjs";
-import { fixedByTitle, lessonCounts, partitionDeferred, partitionFixed, readCloseoutGate, readFixerReport, renderMinorsComment, renderUnpassedLanes, reviewItemsForOwner, unpassedLanes, unpassedTaskIds } from "./fixer.mjs";
+import { fixedByTitle, lessonCounts, partitionDeferred, partitionFixed, provisionalNotice, readCloseoutGate, readFixerReport, renderMinorsComment, renderUnlandedTasks, renderUnpassedLanes, reviewItemsForOwner, unpassedLanes, unpassedTaskIds } from "./fixer.mjs";
 import { isBaselineInertPath } from "./sweep.mjs";
+import { LANDED_STATUS } from "./take-over.mjs";
+import { passFileName, startPass } from "./pass-reports.mjs";
 import { recordBaseline, sharedGreenBaseline } from "./baseline-record.mjs";
 import { appendCloseRow, appendLaunchRow, recordGate, runStopRecorder, STOP_KINDS } from "./measure.mjs";
 import { GATE_HEARTBEAT_MS, gateWaitPath, quietHostLoad, readGateHolder, recordGateWait, renderGateWaits, waitForQuietHost, withGateLock } from "./gate-lock.mjs";
@@ -312,6 +316,8 @@ export const onlyIntegratedMergesSince = (root, recorded, head, merges, inert = 
   return tasks.length ? tasks.reverse() : null;
 };
 
+const REENTER_SCHEDULER = "reenter-scheduler";
+
 export const closeoutFixerSkips = (dag, state) => [
   ...unpassedTaskIds(dag, state),
   ...gateAfterTasks(dag).map((task) => String(task.id)),
@@ -475,7 +481,7 @@ export const renderStageHeader = (close = {}, report = null, fixReport = null) =
     rows.push(row(
       "1. Verifier",
       skipped ? "⚠️" : "✅",
-      `\`${decision.recommendation}\``,
+      recommendationWords(decision).replaceAll("|", "\\|"),
       `${counts.criteria.met}/${counts.criteriaTotal} criteria met, ${counts.findingsTotal} finding(s) `
       + `(🔴 ${counts.findings.blocker} blocker), ${counts.mustFix} must-fix — ${gateNote}`,
     ));
@@ -573,6 +579,24 @@ export const renderStageHeader = (close = {}, report = null, fixReport = null) =
   ].join("\n");
 };
 
+const landedNote = (runtime) =>
+  runtime?.landedBy === "fixer" ? ` (landed by the closeout fixer as \`${runtime.landedSha.slice(0, 12)}\`)` : "";
+
+const itemsLeftOpen = (id, state) => {
+  const builderLane = state.epicClose?.unpassedLanes?.find((lane) => lane.taskId === id && lane.stage === "builder");
+  return (builderLane ?? state.tasks?.[id]?.taskVerification)?.openChecklistItems ?? [];
+};
+
+const renderItemsLeftOpen = (dag, state) => {
+  const tasks = (dag.tasks ?? []).flatMap((task) => {
+    const items = itemsLeftOpen(task.id, state);
+    return items.length ? [`- **${task.id}** ${task.title ?? ""}`.trimEnd(), ...items.map((item) => `  - ${item}`)] : [];
+  });
+  return tasks.length
+    ? ["## Checklist items left open", "", "The builder stopped with these unticked on its own checklist. The runner did not check whether the work was done.", "", ...tasks].join("\n")
+    : "";
+};
+
 export const renderCloseout = (dag, state, report, fixReport) => {
   const close = state.epicClose ?? {};
   const label = dag.epic?.title ?? dag.epic?.id ?? state.epic ?? "epic";
@@ -581,7 +605,9 @@ export const renderCloseout = (dag, state, report, fixReport) => {
   const lines = [
     `# Epic closeout — ${label}`,
     "",
-    `**Outcome: \`${close.outcome ?? "?"}\`** — ${close.reason ?? ""}${close.verifier?.recommendation ? `. The closeout review recommends \`${close.verifier.recommendation}\`.` : ""}`.trim(),
+    provisionalNotice(dag, state) ?? "",
+    "",
+    `**Outcome: \`${close.outcome ?? "?"}\`** — ${close.reason ?? ""}${close.verifier?.recommendation ? `. The closeout review recommends ${recommendationWords(close.verifier)}.` : ""}`.trim(),
     "",
     `Branch \`${dag.branch ?? state.branch ?? "?"}\`. Closed ${close.closedAt ?? "?"}.`,
     "",
@@ -602,7 +628,7 @@ export const renderCloseout = (dag, state, report, fixReport) => {
           const lifecycle = lifecycleOf(task, state);
           const evidence = state.tasks?.[task.id]?.noOp?.evidence;
           const status = evidence ? `${lifecycle}, evidence: <${evidence.replaceAll("|", "%7C")}>` : lifecycle;
-          return `| ${mark[lifecycle] ?? "·"} | ${task.id} | ${(task.title ?? "").replace(/\|/g, "\\|")}${task.humanGated ? " 🔒" : ""}${task.gateAfter ? " 🧾" : ""} | ${status} | ${(task.dependsOn ?? []).join(", ") || "—"} |`;
+          return `| ${mark[lifecycle] ?? "·"} | ${task.id} | ${(task.title ?? "").replace(/\|/g, "\\|")}${task.humanGated ? " 🔒" : ""}${task.gateAfter ? " 🧾" : ""} | ${status}${landedNote(state.tasks?.[task.id])} | ${(task.dependsOn ?? []).join(", ") || "—"} |`;
         }),
       ].join("\n"),
     }),
@@ -637,6 +663,8 @@ export const renderCloseout = (dag, state, report, fixReport) => {
   }
   const unpassed = renderUnpassedLanes(close.unpassedLanes);
   if (unpassed) lines.push("", unpassed);
+  const leftOpen = renderItemsLeftOpen(dag, state);
+  if (leftOpen) lines.push("", leftOpen);
   const scope = renderScopeSection(dag, state);
   if (scope) lines.push("", scope);
   const defects = renderMidRunDefects(state);
@@ -1053,6 +1081,15 @@ const runAutoUntilStop = async ({
   const previousLaunch = loaded && { launchedAt: loaded.launchedAt ?? null, orchestratorPid: loaded.orchestratorPid ?? null };
   let state = loaded ?? initialRunState(dag, takenOver);
   if (!loaded && takenOver) saveState(state);
+  if (!loaded && !takenOver) {
+    const { archivedLandings } = await import("./archive.mjs");
+    const epicId = normalizeId(epic?.id ?? dag.epic?.id ?? null);
+    for (const [id, landing] of Object.entries(epicId ? archivedLandings({ root, epicId, dag }) : {})) {
+      Object.assign(state.tasks[id], landing);
+      (state.pendingStatusUpdates ??= {})[id] = "passed";
+      say(`AUTO: ${id} is already on the branch as ${landing.landedSha.slice(0, 12)} (landed by the closeout ${landing.landedBy} in the archived run); not rebuilding it. To rebuild it, \`afk reset ${id}\`.`);
+    }
+  }
   if (loaded) {
     const previousIntegrator = state.activeIntegrator
       ? { ...state.activeIntegrator }
@@ -1284,7 +1321,8 @@ const runAutoUntilStop = async ({
       if (!outcome.already) {
         close.acceptances[id].review = reviewAtHead
           ? { head: close.verifier.head, ranAt: close.verifier.ranAt ?? null,
-              recommendation: close.verifier.recommendation ?? null }
+              recommendation: close.verifier.recommendation ?? null,
+              judgement: judgementOf(close.verifier) }
           : null;
         if (!reviewAtHead) close.acceptances[id].forced = true;
       }
@@ -1883,7 +1921,7 @@ const runAutoUntilStop = async ({
     }
     if (run("git diff --cached --quiet", { cwd: root }).status !== 0) {
       const label = updates.length
-        ? `update task status (${updates.map(([id, status]) => `${id} ${status}`).join(", ")})`
+        ? `update task status (${updates.map(([id, status]) => `${id} ${status === "passed" && state.tasks[id]?.landedBy ? LANDED_STATUS : status}`).join(", ")})`
         : "record ledger entries";
       const commit = run(
         `git commit --no-verify -m ${shellQuote(`afk: ${label}`)}`,
@@ -2924,6 +2962,7 @@ const runAutoUntilStop = async ({
         outstanding,
         gate,
         reuse: true,
+        taskRecords: state.tasks,
       });
       if (!report?.reused) sayModelSwitch("closeout verifier", report?.modelCheck);
       return { report, skipped: null };
@@ -2970,6 +3009,8 @@ const runAutoUntilStop = async ({
     close.verifier = report
       ? {
           recommendation: decision.recommendation,
+          judgement: decision.judgement,
+          skippedGates: decision.skippedGates,
           blocking: decision.blocking,
           notes: decision.notes,
           ranAt: report.ranAt ?? null,
@@ -2997,6 +3038,7 @@ const runAutoUntilStop = async ({
           baseBranch: epicBase ?? "main",
           verifierReport: report,
           skipTasks: closeoutFixerSkips(dag, state),
+          unlanded: renderUnlandedTasks(dag, state),
           reuse: true,
           ...(fixAgent ? { runAgent: fixAgent } : {}),
         });
@@ -3021,19 +3063,23 @@ const runAutoUntilStop = async ({
     let failed = [];
     let ledger = null;
     let unchecked = null;
+    const claimsEarlierLanding = headSha(root) === base && fixer.openLandingClaims({ dag, state, report: fixReport }).length > 0;
     try {
-      if (fixReport && headSha(root) !== base) {
-        const settled = await fixer.settleCloseoutFix({ root, config, dag, epicId, headBefore: base, items: fixReport.items, report: fixReport, say, onGateWait: totalGateWait });
+      if (fixReport && (headSha(root) !== base || claimsEarlierLanding)) {
+        const settled = await fixer.settleCloseoutFix({ claimsEarlierLanding, root, config, dag, epicId, headBefore: base, items: fixReport.items, report: fixReport, say, onGateWait: totalGateWait });
         unproven = settled.unproven;
         failed = settled.failed ?? [];
         ledger = settled.ledger;
-        if (!settled.ok) setAside = fixer.setAsideFixCommits({ root, epicId, headBefore: base, why: settled.problems.join("; ") });
+        if (!settled.ok && claimsEarlierLanding) {
+          unchecked = settled.problems.join("; ");
+          say(`AUTO: the fix pass made no commit and its claims are not accepted — ${unchecked}.`);
+        } else if (!settled.ok) setAside = fixer.setAsideFixCommits({ root, epicId, headBefore: base, why: settled.problems.join("; ") });
       }
     } catch (error) {
       unchecked = error.message;
       say(`AUTO: the closeout fix pass could not be checked or set aside (${error.message}); its commit is on the branch unproven and its findings are open again.`);
     }
-    let gate = await gateCloseoutFix(base);
+    let gate = await gateCloseoutFix(base, { force: claimsEarlierLanding });
     if (!setAside && gate?.status === "failed" && gate.fixSha && gate.fixSha !== base) {
       try {
         setAside = fixer.setAsideFixCommits({
@@ -3057,7 +3103,7 @@ const runAutoUntilStop = async ({
     }
     const reopened = fixer.reopenSetAsideReport(fixReport, setAside, { unproven, unchecked, failed });
     if (reopened !== fixReport) {
-      atomicWrite(fixer.fixerReportPath(root, epicId), `${JSON.stringify(reopened, null, 2)}\n`);
+      fixer.writeFixerReport(root, epicId, reopened);
       close.fixer = fixer.fixerStateRecord(reopened);
       if (!setAside && !unchecked) {
         if (unproven.length) say(`AUTO: ${unproven.join(", ")} claimed fixed with no proof command; left open.`);
@@ -3068,7 +3114,16 @@ const runAutoUntilStop = async ({
         }
       }
     }
+    const { landed, refused } = fixer.fixerLandings({ root, config, dag, state, report: reopened, gate, passBase: base });
+    for (const { taskId, problem } of refused)
+      say(`AUTO: the fix pass says it landed ${taskId}, but ${problem}; it stays integration_failed.`);
+    for (const { taskId, sha } of landed) {
+      Object.assign(state.tasks[taskId], { lifecycle: "passed", landedBy: "fixer", landedSha: sha });
+      state.pendingStatusUpdates[taskId] = "passed";
+      say(`AUTO: ${taskId} passed — the closeout fixer landed its builder commit as ${sha.slice(0, 12)} and the fix gate passed over it. Its lane branch is kept.`);
+    }
     saveState(state);
+    if (landed.length) flushStatuses();
     return reopened;
   };
 
@@ -3275,7 +3330,8 @@ const runAutoUntilStop = async ({
       ?? (editUrl ? "### No minor findings remain\n\nThe latest closeout review of this epic left none.\n" : null);
     if (!body) return;
     const path = resolve(closeDir, "issue-minors.md");
-    atomicWrite(path, `<!-- afk:minors:${epicId} -->\n\n${body}`);
+    const labelled = [provisionalNotice(dag, state), body].filter(Boolean).join("\n\n");
+    atomicWrite(path, `<!-- afk:minors:${epicId} -->\n\n${labelled}`);
     close.minorsComment = { postedAt: null, path, ...(editUrl ? { editUrl } : {}) };
   };
 
@@ -3336,6 +3392,7 @@ const runAutoUntilStop = async ({
             root,
             epicId: normalizeId(dag.epic?.id ?? null),
             ids: dag.tasks.map((task) => normalizeId(task.id)),
+            reviewHead: close.verifier?.head ?? null,
           });
       say(`AUTO: ${renderSweepLine(sweep)}`);
     } catch (error) {
@@ -3352,7 +3409,13 @@ const runAutoUntilStop = async ({
     if (reaped) say(`AUTO: herdr: closed ${reaped.panes} pane(s), ${reaped.workspaces} workspace(s).`);
   };
 
-  const redoCloseout = async (outcome) => {
+  const landedSince = (outcome) => (outcome.failed ?? []).filter((id) => lifecycleOf(id, state) === "passed");
+  const closeOutcomeFor = (outcome, decision) => {
+    if (outcome.status !== "complete") return "incomplete";
+    return ["must-fix", "criteria-unmet"].includes(decision?.judgement) ? "completed_with_findings" : "completed";
+  };
+
+  const keepEarlierCloseout = async () => {
     const epicId = normalizeId(dag.epic?.id ?? state.epic?.id ?? null);
     const stamp = new Date().toISOString();
     const keptDir = resolve(closeDir, "redo", stamp.replace(/[:.]/g, "-"));
@@ -3382,11 +3445,22 @@ const runAutoUntilStop = async ({
       supersededAt: stamp,
     });
     saveState(state);
+  };
+
+  const redoCloseout = async (outcome) => {
+    const epicId = normalizeId(dag.epic?.id ?? state.epic?.id ?? null);
+    await keepEarlierCloseout();
     say(`AUTO: redoing the closeout of epic ${epicId ?? "(no id)"} at ${String(headSha(root) ?? "unknown").slice(0, 12)}; the earlier review is kept in state.epicClose.redos.`);
     const report = await ensureCloseoutVerifier(outcome);
     await runCloseoutFixer(report);
-    if (pr !== PR_OFF) await postReviewMarker(outcome.status === "complete");
-    say(`AUTO: closeout redone — review of ${String(close.verifier?.head ?? "unknown").slice(0, 12)}${close.verifier?.recommendation ? ` recommends \`${close.verifier.recommendation}\`` : ""}. \`afk merge\` now judges this head.`);
+    const settled = landedSince(outcome).length ? epicOutcome(dag, state) : outcome;
+    if (settled !== outcome) {
+      close.outcome = closeOutcomeFor(settled, report ? verifierDecision(report) : null);
+      close.reason = settled.reason;
+      saveState(state);
+    }
+    if (pr !== PR_OFF) await postReviewMarker(settled.status === "complete");
+    say(`AUTO: closeout redone — review of ${String(close.verifier?.head ?? "unknown").slice(0, 12)}${close.verifier?.recommendation ? ` recommends ${recommendationWords(close.verifier)}` : ""}. \`afk merge\` now judges this head.`);
   };
 
   const closeEpic = async (outcome) => {
@@ -3430,7 +3504,7 @@ const runAutoUntilStop = async ({
     };
     const report = storedReview() ?? await ensureCloseoutVerifier(outcome);
     const decision = report ? verifierDecision(report) : null;
-    if (outcome.status === "complete" && decision?.recommendation === "must-fix") {
+    if (outcome.status === "complete" && decision?.judgement === "must-fix") {
       const reopened = gateAfterTasks(dag).map((task) => task.id)
         .filter((id) => ["human", "delegate"].includes(close.acceptances?.[id]?.by)
           && !isSameReview(acceptanceReview(id), report));
@@ -3463,11 +3537,13 @@ const runAutoUntilStop = async ({
       }
     }
     const fixReport = await runCloseoutFixer(report);
-    close.outcome = outcome.status === "complete"
-      ? (decision && ["must-fix", "criteria-unmet"].includes(decision.recommendation)
-        ? "completed_with_findings"
-        : "completed")
-      : "incomplete";
+    const landed = landedSince(outcome);
+    if (landed.length) {
+      await keepEarlierCloseout();
+      say(`AUTO: the epic is not closed yet: ${landed.join(", ")} landed after the review, so any task it was blocking runs now and the branch is reviewed again. The earlier review is kept in state.epicClose.redos.`);
+      return REENTER_SCHEDULER;
+    }
+    close.outcome = closeOutcomeFor(outcome, decision);
     close.reason = outcome.reason;
     close.closedAt ??= new Date().toISOString();
     saveState(state);
@@ -3480,9 +3556,12 @@ const runAutoUntilStop = async ({
     stageMinors(report);
     const closeoutPath = resolve(closeDir, "closeout.md");
     const markdown = renderCloseout(dag, state, report, fixReport);
+    const keptCloseoutPath = resolve(closeDir, passFileName("closeout.md", startPass(closeDir, ["closeout.md"])));
+    atomicWrite(keptCloseoutPath, markdown);
     atomicWrite(closeoutPath, markdown);
     close.closeout = {
       path: closeoutPath,
+      keptPath: keptCloseoutPath,
       renderedAt: new Date().toISOString(),
       head: headSha(root),
       issueCommentedAt: null,
@@ -3509,7 +3588,7 @@ const runAutoUntilStop = async ({
     say(`AUTO: epic closed — ${close.outcome}: ${close.reason}`);
     if (close.outcome === "completed_with_findings") {
       say(
-        `AUTO: the closeout review recommends \`${close.verifier.recommendation}\` (${close.verifier.blocking.join("; ")}). These items are yours, on the branch and unmerged. See ${closeoutPath}.`,
+        `AUTO: the closeout review recommends ${recommendationWords(close.verifier)} (${close.verifier.blocking.join("; ")}). These items are yours, on the branch and unmerged. See ${closeoutPath}.`,
       );
     }
   };
@@ -3615,7 +3694,7 @@ const runAutoUntilStop = async ({
               saveState(state);
               outcome = epicOutcome(dag, state);
               if (outcome.status !== "awaiting_acceptance") {
-                await closeEpic(outcome);
+                if (await closeEpic(outcome) === REENTER_SCHEDULER) continue;
                 break;
               }
               close.reason = outcome.reason;
@@ -3625,7 +3704,7 @@ const runAutoUntilStop = async ({
             await reapIntegratorPane();
             await prRefresh;
             say(
-              `AUTO: every task passed, but the epic cannot close: \`gate: after\` task(s) ${outcome.awaiting.join(", ")} await a human. Review them, then release with --accept=${outcome.awaiting.join(",")}.${close.verifier?.recommendation ? ` The closeout review recommends \`${close.verifier.recommendation}\` — read it before you accept.` : ""}`,
+              `AUTO: every task passed, but the epic cannot close: \`gate: after\` task(s) ${outcome.awaiting.join(", ")} await a human. Review them, then release with --accept=${outcome.awaiting.join(",")}.${close.verifier?.recommendation ? ` The closeout review recommends ${recommendationWords(close.verifier)} — read it before you accept.` : ""}`,
             );
             observe("onGateReached", {
               taskIds: outcome.awaiting,
@@ -3638,7 +3717,7 @@ const runAutoUntilStop = async ({
               run: runSnapshot(),
             });
           } else if (outcome.status === "complete" || outcome.status === "incomplete") {
-            await closeEpic(outcome);
+            if (await closeEpic(outcome) === REENTER_SCHEDULER) continue;
           } else {
             say(`AUTO: the epic stays open — ${outcome.reason}.`);
           }
@@ -3741,6 +3820,8 @@ const runAutoUntilStop = async ({
       ? {
           status: close.verifier.skipped ? "skipped" : "ran",
           recommendation: close.verifier.recommendation ?? null,
+          judgement: judgementOf(close.verifier),
+          skippedGates: close.verifier.skippedGates ?? [],
           blocking: close.verifier.blocking ?? [],
           ...closeoutItems(),
           reportPath: close.verifier.reportPath ?? null,

@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { dirname, resolve } from "node:path";
 import {
@@ -7,10 +7,11 @@ import {
   ensureDir,
   isMainModule,
   loadConfig,
-  looksLikeAuthDeath,
+  streamShowsAuthDeath,
   configPath,
   details,
   isStatusFlushPath,
+  recommendationWords,
   normalizeId,
   run,
   runAsync,
@@ -34,7 +35,9 @@ import {
 } from "./reach.mjs";
 import { describeFate, findingId, readFates } from "./fate.mjs";
 import { gateOf } from "./forecast.mjs";
+import { laneVerified } from "./scheduler.mjs";
 import { changedPaths } from "./lane-context.mjs";
+import { commitsLandedSince, passFileName, renderLandedSince, startPass } from "./pass-reports.mjs";
 
 export const VERIFIER_REPORT_VERSION = 1;
 
@@ -539,7 +542,7 @@ export const parseVerifierOutput = ({
 }) => {
   const problems = [];
   let status = "ok";
-  if (looksLikeAuthDeath(raw) || looksLikeAuthDeath(text)) {
+  if (streamShowsAuthDeath(raw)) {
     status = "auth_failed";
     problems.push(
       "the claude login expired (run `claude auth login`, then rerun `afk verify`)",
@@ -642,6 +645,18 @@ export const parseVerifierOutput = ({
 };
 
 export const verifierDecision = (report) => {
+  const judged = judgeReport(report);
+  const skippedGates = (report?.skipped ?? []).map((entry) => entry.tool);
+  const blind = report?.status === "ok" && skippedGates.length > 0;
+  return {
+    ...judged,
+    recommendation: blind ? "unverified" : judged.recommendation,
+    judgement: judged.recommendation,
+    skippedGates,
+  };
+};
+
+const judgeReport = (report) => {
   const counts = report?.counts ?? verifierReportCounts(report ?? {});
   const blocking = [];
   const notes = [];
@@ -728,10 +743,12 @@ export const renderVerifierMarkdown = (report, { heading = "## Verifier" } = {})
   const lines = [
     heading,
     "",
-    `**Recommendation: \`${decision.recommendation}\`** — advisory. The runner does not close an epic on this line; a human does.`,
+    `**Recommendation: ${recommendationWords(decision)}** — advisory. The runner does not close an epic on this line; a human does.`,
     "",
     `Ran ${report.ranAt} over \`${report.branch ?? "?"}\` against \`${report.baseBranch ?? "?"}\` (status: \`${report.status}\`).`,
   ];
+  const landed = renderLandedSince(report.landedSince);
+  if (landed) lines.push("", landed);
   if (report.outstanding?.length) {
     lines.push(
       "",
@@ -895,7 +912,7 @@ export const renderVerifierOutcome = (report, currentHead = null) => {
   const recordedHead = report.head ?? null;
   const isStale = Boolean(currentHead && recordedHead && currentHead !== recordedHead);
   return [
-    `VERIFY: ${report.status} — recommendation \`${decision.recommendation}\`.`,
+    `VERIFY: ${report.status} — recommendation ${recommendationWords(decision)}.`,
     ...(isStale
       ? [
           `VERIFY: stale review — it read \`${recordedHead}\` at ${report.ranAt}, but the branch is now at \`${currentHead}\`. Re-run \`afk verify ${report.epic?.id ?? "<epic>"}\`.`,
@@ -956,6 +973,8 @@ export const renderPriorFindings = ({ previous = null, ledger = { fates: new Map
   ].join("\n");
 };
 
+export const VERIFIER_PASS_FILES = ["report.json", "report.md", "review.md"];
+
 export const readVerifierReport = (root, epicId) => {
   const path = verifierReportPath(root, epicId);
   if (!existsSync(path)) return null;
@@ -985,6 +1004,13 @@ export const verifierSpawnPlan = ({ agent, cwd, reportPath = null, backend = und
   };
 };
 
+const emptyGitTemplateBeside = (reportPath) => {
+  const dir = resolve(dirname(reportPath), "git-template");
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  return dir;
+};
+
 export const spawnVerifier = async ({ root, agent, promptPath, streamPath, epicId, branch = null, setup = null, reportPath = null, backend = undefined, resume = null, keepCwd = false }) => {
   const role = roleFor("verifier");
   const key = verifierCwdKey(epicId);
@@ -1005,9 +1031,12 @@ export const spawnVerifier = async ({ root, agent, promptPath, streamPath, epicI
       `VERIFY: no disposable checkout${branch ? ` of ${branch}` : " (no branch known)"} — reviewing from the project root, where this role can write what it is gating.\n`,
     );
   }
+  const gitTemplateDir = reportPath ? emptyGitTemplateBeside(reportPath) : null;
+  const env = gitTemplateDir ? { ...process.env, GIT_TEMPLATE_DIR: gitTemplateDir } : process.env;
   try {
-    return await runAsync(command, { cwd: cwd ?? root, timeout: plan.agent.timeoutMs });
+    return await runAsync(command, { cwd: cwd ?? root, env, timeout: plan.agent.timeoutMs });
   } finally {
+    if (gitTemplateDir) rmSync(gitTemplateDir, { recursive: true, force: true });
     if (cwd && !keepCwd) removeRoleCwd({ root, key });
   }
 };
@@ -1074,6 +1103,42 @@ export const collectReach = ({ root, branch, baseBranch = "main", dag = { tasks:
     return null;
   }
 };
+
+const commitOf = (root, ref) => {
+  const result = run(`git rev-parse --verify --quiet ${shellQuote(`${ref}^{commit}`)}`, { cwd: root });
+  return result.status === 0 ? result.stdout.trim() : null;
+};
+
+const holdsSameCode = (root, laneCommit, reviewedHead) =>
+  laneCommit === reviewedHead
+  || (changedPathsBetween(root, laneCommit, reviewedHead)?.every(isStatusFlushPath) ?? false);
+
+const laneRecordOf = (root, id, taskRecords) => {
+  const branch = taskBranch(id);
+  const note = readLaneNote(root, id, branch).note;
+  if (note) return { verification: note, ref: branch };
+  const runtime = taskRecords?.[String(id)];
+  if (!runtime?.taskVerification) return null;
+  return { verification: runtime.taskVerification, ref: runtime.commitSha ?? null };
+};
+
+export const laneChecksProvenAt = ({ root, tasks = [], reviewedHead, taskRecords = {} }) => {
+  if (!reviewedHead) return [];
+  return tasks.flatMap((task) => {
+    const record = laneRecordOf(root, task.id, taskRecords);
+    const verification = record?.verification ?? null;
+    const commit = laneVerified(verification) && record.ref ? commitOf(root, record.ref) : null;
+    if (!commit || !holdsSameCode(root, commit, reviewedHead)) return [];
+    const commands = verification.checks.filter((check) => check.code === 0 && !check.skipped).map((check) => check.command);
+    return commands.length ? [{ taskId: String(task.id), commit, commands }] : [];
+  });
+};
+
+export const checklistItemsLeftOpen = ({ root, tasks = [], taskRecords = {} }) =>
+  tasks.flatMap((task) => {
+    const items = laneRecordOf(root, task.id, taskRecords)?.verification?.openChecklistItems ?? [];
+    return items.length ? [{ taskId: String(task.id), items }] : [];
+  });
 
 const collectUnwired = ({ root, branch, baseBranch, dag, config }) => {
   const command = config?.reachReport;
@@ -1148,6 +1213,7 @@ export const runVerifier = async ({
   gate = null,
   ranAt = null,
   scratchReportPath = null,
+  taskRecords = {},
   runAgent = spawnVerifier,
 }) => {
   const epic = {
@@ -1165,6 +1231,8 @@ export const runVerifier = async ({
 
   const criteria = extractAcceptanceCriteria(dag, epicBody);
   const reach = collectReach({ root, branch: featureBranch, baseBranch, dag, config });
+  const reviewedHead = featureBranch ? commitOf(root, featureBranch) : head;
+  const provenChecks = { reviewedHead, lanes: laneChecksProvenAt({ root, tasks: dag.tasks, reviewedHead, taskRecords }) };
   const role = roleFor("verifier");
   const dir = verifierDir(root, epic.id);
   ensureDir(dir);
@@ -1172,7 +1240,10 @@ export const runVerifier = async ({
   const streamPath = resolve(dir, "stream.jsonl");
   const derivedScratch = !scratchReportPath;
   const reportPath = scratchReportPath ?? verifierScratchReportPath(epic.id);
-  const priorFindings = renderPriorFindings({ previous: readVerifierReport(root, epic.id), ledger: readFates(root, epic.id) });
+  const previous = readVerifierReport(root, epic.id);
+  const pass = startPass(dir, VERIFIER_PASS_FILES);
+  const landedSince = commitsLandedSince({ root, since: previous?.head, head });
+  const priorFindings = renderPriorFindings({ previous, ledger: readFates(root, epic.id) });
   const withPrior = (text) => (text.includes(VERIFIER_PRIOR_FINDINGS_MARK)
     ? text.replaceAll(VERIFIER_PRIOR_FINDINGS_MARK, priorFindings)
     : `${text.trimEnd()}\n\n${priorFindings}\n`);
@@ -1186,6 +1257,8 @@ export const runVerifier = async ({
       criteria,
       tasks: dag.tasks ?? [],
       gate,
+      provenChecks,
+      leftOpen: checklistItemsLeftOpen({ root, tasks: dag.tasks, taskRecords }),
       schema: VERIFIER_JSON_SCHEMA,
       reach,
     }).replaceAll(VERIFIER_REPORT_PATH_MARK, reportPath)),
@@ -1258,7 +1331,7 @@ export const runVerifier = async ({
       const timedOut = Boolean(second.result?.timedOut);
       const problem = timedOut
         ? `the nudge timed out after ${Math.round(Math.min(agent.timeoutMs ?? Infinity, VERIFIER_NUDGE_TIMEOUT_MS) / 1000)}s (exit ${status})`
-        : looksLikeAuthDeath(second.raw)
+        : streamShowsAuthDeath(second.raw)
           ? `the nudge exited ${status}: the claude login expired`
           : status !== 0
             ? `the nudge exited ${status}`
@@ -1273,6 +1346,7 @@ export const runVerifier = async ({
   if (cwdHeld && runAgent === spawnVerifier && featureBranch) removeRoleCwd({ root, key: verifierCwdKey(epic.id) });
   const durationMs = Date.now() - startedAt;
   const text = reportText(raw) || raw;
+  atomicWrite(resolve(dir, passFileName("review.md", pass)), `${text}\n`);
   atomicWrite(resolve(dir, "review.md"), `${text}\n`);
   let fileText = null;
   try {
@@ -1321,8 +1395,14 @@ export const runVerifier = async ({
       report.problems.push(`${cause}; ${nudge.problem}, so the first session's review is kept as it stood`);
   }
   report.modelCheck = modelCheck(raw);
-  atomicWrite(verifierReportPath(root, epic.id), `${JSON.stringify(report, null, 2)}\n`);
-  atomicWrite(resolve(dir, "report.md"), renderVerifierMarkdown(report));
+  Object.assign(report, { pass, landedSince });
+  for (const [name, body] of [
+    ["report.json", `${JSON.stringify(report, null, 2)}\n`],
+    ["report.md", renderVerifierMarkdown(report)],
+  ]) {
+    atomicWrite(resolve(dir, passFileName(name, pass)), body);
+    atomicWrite(resolve(dir, name), body);
+  }
   return report;
 };
 

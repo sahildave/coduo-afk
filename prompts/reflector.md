@@ -53,7 +53,8 @@ apply in a project that is nothing like this one, say which and why — a lesson
 that only travels within this repo is a smaller lesson than one that does not.
 
 Then list every finding from this run that had a code shape and got no `rule`
-lesson — read the `lesson` field in `fixes.json` for each fix — one line each:
+lesson — read the `lesson` field in `fixes.json`, and in each earlier pass's
+`fixes-<N>.json`, for each fix — one line each:
 the finding, and the one-line reason the fixer gave, or `missing` where it gave
 none. If `fixes.json` is not in evidence, say so instead of the list.>
 

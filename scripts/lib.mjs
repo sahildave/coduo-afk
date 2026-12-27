@@ -164,6 +164,18 @@ export const looksLikeAuthDeath = (text) =>
     String(text ?? ""),
   );
 
+const isAgentErrorEvent = (event) =>
+  event?.is_error === true || event?.isApiErrorMessage === true || event?.type === "error" || Boolean(event?.error)
+  || (event?.type === "result" && Boolean(event.subtype) && event.subtype !== "success");
+
+export const streamShowsAuthDeath = (raw) =>
+  String(raw ?? "").split("\n").some((line) => {
+    if (!looksLikeAuthDeath(line)) return false;
+    let event;
+    try { event = JSON.parse(line); } catch { return true; }
+    return isAgentErrorEvent(event);
+  });
+
 export const configPath = (projectRoot = root) =>
   resolve(projectRoot, ".afk-setup/config.yaml");
 export const loadConfig = (projectRoot = root) => {
@@ -808,6 +820,15 @@ export const readOpenChecklistItems = (path, terminalPhase = null) => {
   return terminal ? open.filter((item) => !terminal.test(item)) : open;
 };
 
+const LOGGED_ITEM_CHARS = 80;
+const LOGGED_ITEMS_MAX = 5;
+
+export const openChecklistLine = (items) => {
+  const named = items.slice(0, LOGGED_ITEMS_MAX).map((item) => [...item].slice(0, LOGGED_ITEM_CHARS).join(""));
+  const more = items.length - named.length;
+  return `${items.length} open checklist item(s): ${named.join("; ")}${more ? `; +${more} more` : ""}`;
+};
+
 const NORMAL_CHECK_RUN_MS = 5 * 60_000;
 
 export const continuationFloorMs = (timeoutMs) => Math.min(NORMAL_CHECK_RUN_MS, timeoutMs / 4);
@@ -919,6 +940,12 @@ export const onlyStatusFlushSince = (root, recorded, head, inert = isStatusFlush
 export const sameGreenBaseline = (record, { headSha: sha, commands }, isCurrent = (a, b) => a === b) =>
   Boolean(record && sha && record.headSha && isCurrent(record.headSha, sha))
   && JSON.stringify(record.commands ?? null) === JSON.stringify(commands);
+
+export const judgementOf = (verifier) => verifier?.judgement ?? verifier?.recommendation ?? null;
+
+export const recommendationWords = (verifier) => verifier?.recommendation === "unverified"
+  ? `\`unverified\` (could not run: ${(verifier.skippedGates ?? []).join(", ") || "gates not named"}; judged \`${verifier.judgement ?? "unknown"}\` from what it could read)`
+  : `\`${verifier?.recommendation ?? "nothing"}\``;
 
 export const reviewIsCurrentAt = (root, verifier, head, exec = run) => Boolean(verifier && !verifier.skipped
   && onlyStatusFlushSince(root, verifier.head ?? null, head ?? null, isReviewInertChange, exec));

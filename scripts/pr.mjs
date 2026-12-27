@@ -1,10 +1,11 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { atomicWrite, details, lifecycleOf, renderProgress, renderTaskGraphSection, reviewIsCurrentAt, run, shellQuote } from "./lib.mjs";
+import { atomicWrite, details, judgementOf, lifecycleOf, recommendationWords, renderProgress, renderTaskGraphSection, reviewIsCurrentAt, run, shellQuote } from "./lib.mjs";
 import { readVerifierReport, renderVerifierMarkdown } from "./verifier.mjs";
 import { modelSwitchLine } from "./model-check.mjs";
 import { renderMidRunDefects } from "./defects.mjs";
+import { provisionalNotice } from "./fixer.mjs";
 import { ghFailure, restGet } from "./gh-rest.mjs";
 
 export const PR_OFF = "off";
@@ -40,7 +41,7 @@ export const landReviewGuard = (pr, { missing = "fail" } = {}) => {
 export const closeoutReviewMarker = ({ root, complete, verifier, pr, exec = run }) => {
   if (!complete) return { skip: "the epic did not complete" };
   if (!verifier || verifier.skipped) return { skip: "no closeout review ran" };
-  if (verifier.recommendation !== "clean") return { skip: `the closeout review recommends \`${verifier.recommendation ?? "nothing"}\`` };
+  if (judgementOf(verifier) !== "clean") return { skip: `the closeout review recommends ${recommendationWords(verifier)}` };
   if (reviewedAtHead(pr)) return { already: true };
   const reviewed = String(verifier.head).slice(0, 12);
   const head = String(pr.headRefOid).slice(0, 12);
@@ -50,8 +51,8 @@ export const closeoutReviewMarker = ({ root, complete, verifier, pr, exec = run 
   return {
     marker: reviewMarker(pr.headRefOid),
     body: reviewed === head
-      ? `The closeout review of ${reviewed} recommends \`clean\`, and head ${head} is the reviewed commit.\n`
-      : `The closeout review of ${reviewed} recommends \`clean\`. Head ${head} adds only the runner's bookkeeping commits on top of it.\n`,
+      ? `The closeout review of ${reviewed} recommends ${recommendationWords(verifier)}, and head ${head} is the reviewed commit.\n`
+      : `The closeout review of ${reviewed} recommends ${recommendationWords(verifier)}. Head ${head} adds only the runner's bookkeeping commits on top of it.\n`,
   };
 };
 
@@ -105,6 +106,10 @@ const renderEpicStatus = (dag, state) => {
   return `**Epic status:** \`${lifecycle}\` — the run is still going; this body is refreshed as it moves.`;
 };
 
+const CLOSEOUT_LIFECYCLES = new Set(["awaiting_acceptance", "closed"]);
+const showsCloseout = (state, verifierReport) =>
+  Boolean(verifierReport) || CLOSEOUT_LIFECYCLES.has(state.epicClose?.lifecycle);
+
 export const renderModelSwitches = (state = {}, verifierReport = null) => {
   const lines = [];
   for (const [id, task] of Object.entries(state.tasks ?? {})) {
@@ -139,6 +144,8 @@ export const renderPrBody = ({
     prMarker(id ?? "?"),
     "",
     `**${renderPrTitle({ epic, branch })}**`,
+    "",
+    (showsCloseout(state, verifierReport) ? provisionalNotice(dag, state) : null) ?? "",
     "",
     [
       branch ? `Branch \`${branch}\`` : null,
