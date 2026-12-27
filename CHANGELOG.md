@@ -2,6 +2,9 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **A merger that never started no longer costs an integration attempt (2026-12-27).**
+  A merger that exited non-zero having written nothing was recorded as a failed merge, "merger exited 1", with a 0-byte log. Two of those failed the task and closed the epic as incomplete. The runner now logs `merger never started: <reason>` and launches it again after 5 and then 30 seconds, without spending an attempt. If all three launches fail, the lane stays `ready_to_integrate`, the epic stays open, other lanes go on, and the run exits 1: fix the cause and restart. Each failed launch is in `launchFailures` in the integration's `verification.json`, with the exit code and the stderr (direct) or the herdr error and pane text (herdr). A merger that ran and then failed is retried once, as before. The merger's stderr no longer goes into its `stream.jsonl`. No config change.
+
 - **A file with a non-ASCII name no longer fails an integration (2026-12-27).**
   Git quotes such a name in its plain output, and the runner compared or used the quoted text as if it were the path. An untracked `café.txt` from before the merge failed the integration as "merger left the tree dirty", and an edited one stopped a wave at its boundary. The runner now reads these lists NUL-separated, so verification records, blockers and messages show the real name. A rollback now also removes a non-ASCII file that the integration itself wrote, which it used to leave behind. No config change.
 

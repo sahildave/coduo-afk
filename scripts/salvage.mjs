@@ -75,6 +75,7 @@ export const salvageLane = async ({ root = cwdRoot, id: rawId, commit = null, co
     });
     delete runtime.blockedBy;
     delete runtime.diskFull;
+    delete runtime.mergerLaunchFailure;
     recordSalvageLesson(state, { taskId: id, commit: tip, lesson });
     atomicWrite(statePath, `${JSON.stringify(state, null, 2)}\n`);
   };

@@ -626,6 +626,11 @@ is in the lane, not here:
 - A full disk during an integration leaves the lane `ready_to_integrate`
   with a `diskFull` record, and the base branch restored. Free space and
   restart; the lane is queued again.
+- A merger that never starts leaves the lane `ready_to_integrate` with a
+  `mergerLaunchFailure` record, after three launches. The log says
+  `merger never started: <reason>`; the stderr or pane text of each launch is
+  under `launchFailures` in `.afk/runs/<id>/integration-<n>/verification.json`.
+  Fix the launch and restart; the lane is queued again.
 - A worktree that would not delete after a passed merge is a
   `cleanupWarning` on the task, retried at the next start.
 - A run that starts below `diskFloorBytes` free refuses with `AUTO: disk:`
