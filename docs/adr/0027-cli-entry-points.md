@@ -152,12 +152,16 @@ read them back (measure-report.mjs). One verb group, two scripts.
 `afk selftest` runs the whole suite: the main harness plus every
 scripts/*.test.mjs file, so a new test file is picked up by adding the file.
 
-### `afk.mjs`: `` ? ["--test", `--test-concurrency=${Math.max(2, Math.floor(availableParallelism() / 2))}`, ...testFiles, ...args] ``
+### `afk.mjs`: `export const suiteConcurrency = (cores) => Math.max(2, Math.min(3, cores - 1), Math.floor(cores / 2));`
 
 Cap file-level parallelism at half the cores: 26 of the 39 files spawn
 child processes, so at the default (one file per core) the suite over-
 subscribes and tests with tight deadlines (herdr 8s, fixer 10s) lose
 whichever one is scheduled during a load spike — the #98 flake.
+
+A host with four or five cores runs three (#154). At two, the suite left half of a
+four-core host idle and took 575 to 680s, so the closeout fix gate killed a green
+suite at the 600s `baselineTimeoutMs` default.
 
 ### `afk.mjs`: `const suiteWorktrees = testFiles`
 

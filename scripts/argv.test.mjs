@@ -6,11 +6,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgv } from "./lib.mjs";
-import { COMMAND_FLAGS, HELP_SECTIONS, commands } from "../afk.mjs";
+import { COMMAND_FLAGS, HELP_SECTIONS, commands, suiteConcurrency } from "../afk.mjs";
 import { REPORT_LINE_BUDGET, truncateReport } from "./verifier.mjs";
 
 const afk = fileURLToPath(new URL("../afk.mjs", import.meta.url));
 const afkCodex = fileURLToPath(new URL("../afk-codex.mjs", import.meta.url));
+
+test("selftest runs three files at once on four cores, and half the cores on a larger host (#154 F4)", () => {
+  assert.deepEqual([1, 2, 3, 4, 6, 8, 16].map(suiteConcurrency), [2, 2, 2, 3, 3, 4, 8]);
+});
 
 const HELP_TEXT_FLAGS = {
   validate: ["repo", "base", "json", "epic-body", "plan-review", "unattended"],
