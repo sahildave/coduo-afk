@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import {
   atomicWrite,
   buildAgentCommand,
@@ -252,11 +253,44 @@ const ENVIRONMENT_SIGNS = [
 
 const TICKET_SIGN = /AssertionError|SyntaxError|TypeError|ReferenceError|error TS\d+/;
 
+const ASSERTION_SIGN = /^\s*(?:(?:E|→|Uncaught|name:)\s*'?)?AssertionError\b|^\s*(?:→\s*)?(?:Error: )?expect\((?:received|locator|page)\)/;
+
+const FAILURE_HEADER = /\bFAIL\b|[❯✘✖×●]|\bnot ok\b|^\s*\d+\) /;
+const STACK_FRAME = /:\d+:\d+\)?\s*$/;
+const FAILURE_END = /^\s*(?:[✓✔√]|ok \d+|PASS\b|console\.\w+\s*$)|^(?:stdout|stderr) \|/;
+const ERROR_LINE = /^\s*(?:(?:→|E|Uncaught|Caused by:|\[?cause\]?:|\[errors\]:)\s*)*\[?\s*(?:\w*Error\b|(?:error|code|message|thrown):|(?:connect|listen|read|write) E[A-Z]+|socket hang up|Test time)/;
+
+const failureErrorLines = (lines) => {
+  const own = [];
+  let inFailure = false;
+  let messageNext = false;
+  for (const line of lines) {
+    if (FAILURE_END.test(line)) {
+      inFailure = false;
+      messageNext = false;
+    } else if (FAILURE_HEADER.test(line) && !STACK_FRAME.test(line)) {
+      inFailure = true;
+      messageNext = true;
+      own.push(line);
+    } else if (ASSERTION_SIGN.test(line)) {
+      inFailure = true;
+      messageNext = false;
+      own.push(line);
+    } else if (inFailure && line.trim()) {
+      if (messageNext || ERROR_LINE.test(line)) own.push(line);
+      messageNext = false;
+    }
+  }
+  return own;
+};
+
 export const classifyGateFailure = ({ output = "", timedOut = false, changedFiles = null } = {}) => {
-  const lines = String(output ?? "").split("\n");
+  const lines = stripVTControlCharacters(String(output ?? "")).split("\n");
+  const failedAssertion = lines.find((line) => ASSERTION_SIGN.test(line));
+  const signLines = failedAssertion && !timedOut ? failureErrorLines(lines) : lines;
   const evidence = [];
   for (const [pattern, reason] of ENVIRONMENT_SIGNS) {
-    const line = lines.find((candidate) => pattern.test(candidate));
+    const line = signLines.find((candidate) => pattern.test(candidate));
     if (line) evidence.push(`${reason}: ${line.trim().slice(0, 200)}`);
   }
   if (Array.isArray(changedFiles) && !timedOut && lines.some((line) => TIMEOUT_SIGN.test(line))) {
@@ -269,7 +303,7 @@ export const classifyGateFailure = ({ output = "", timedOut = false, changedFile
     return { classification: "unclear", confidence: "low", evidence: ["the command was killed at its time bound; a rerun would wait it out again", ...evidence] };
   }
   if (evidence.length) return { classification: "environment", confidence: "high", evidence };
-  const broken = lines.find((candidate) => TICKET_SIGN.test(candidate));
+  const broken = failedAssertion ?? lines.find((candidate) => TICKET_SIGN.test(candidate));
   return broken
     ? { classification: "ticket", confidence: "medium", evidence: [`the code is wrong: ${broken.trim().slice(0, 200)}`] }
     : { classification: "unclear", confidence: "low", evidence: ["no line in the output names the environment"] };
