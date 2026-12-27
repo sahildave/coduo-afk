@@ -557,6 +557,12 @@ names what moved:
   - task 207 is no longer in the epic — it was closed, unlinked, or removed from the `afk:` block mid-run
 ```
 
+**Added tasks are not refused.** When the new graph only adds tasks, and every
+task the run already knew keeps its edges and gates, the next `afk epic <n>`
+accepts it, says `accepting the epic's new graph`, and builds only the new
+tasks. Passed tasks stay passed. A new task may depend on any task; an existing
+task that starts to depend on a new one is a changed edge and is refused.
+
 Shape is **ids, edges and gates only**. A retitled issue is not a shape change
 and never refuses a restart. A sibling refusal has the same cause and the same
 cure: restarting with a different `--instructions=` string is a mid-run spec
@@ -571,7 +577,7 @@ afk validate <n>        # confirms the shape before you pay for anything
 afk epic <n>
 ```
 
-To adopt the new graph instead, you must abandon the old run: finish or reset
+To adopt any other new graph, you must abandon the old run: finish or reset
 its tasks, archive it, and start again. That is deliberate — there is no flag
 that waves the guard through, because the whole point of the refusal is that the
 runner cannot know which lanes the new shape invalidates.

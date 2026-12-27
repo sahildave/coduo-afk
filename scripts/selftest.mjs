@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
+import { freePort } from "./free-port.mjs";
 import { writeConfig } from "./test-helpers.mjs";
 import { finishBlockers, pruneLanes } from "./finish.mjs";
 import {
@@ -1724,7 +1725,7 @@ test("dashboard trusts a starting worker the live orchestrator has not stamped y
 
 const ORCHESTRATOR_SPAWN_TIMEOUT_MS = 60_000;
 
-test("auto starts and stops its dashboard without a package.json", () => {
+test("auto starts and stops its dashboard without a package.json", async () => {
   const repo = mkdtempSync(join(tmpdir(), "afk-dashboard-auto-"));
   const git = (...args) =>
     spawnSync("git", args, { cwd: repo, encoding: "utf8" });
@@ -1745,7 +1746,7 @@ test("auto starts and stops its dashboard without a package.json", () => {
   git("add", ".");
   git("commit", "-m", "base");
   writeFileSync(join(repo, "dag.json"), JSON.stringify({ tasks: [] }));
-  const port = 44000 + (process.pid % 1000);
+  const port = await freePort();
   const result = spawnSync(
     process.execPath,
     [fileURLToPath(new URL("./auto.mjs", import.meta.url)), "--dag=dag.json"],
@@ -1772,7 +1773,7 @@ test("auto starts and stops its dashboard without a package.json", () => {
   assert.equal(existsSync(join(repo, "package.json")), false);
 });
 
-test("--base lets the orchestrator run from a non-main branch", () => {
+test("--base lets the orchestrator run from a non-main branch", async () => {
   const repo = mkdtempSync(join(tmpdir(), "afk-base-branch-"));
   const git = (...args) =>
     spawnSync("git", args, { cwd: repo, encoding: "utf8" });
@@ -1795,7 +1796,7 @@ test("--base lets the orchestrator run from a non-main branch", () => {
   git("checkout", "-b", "feature/lane");
   writeFileSync(join(repo, "dag.json"), JSON.stringify({ tasks: [] }));
   const autoPath = fileURLToPath(new URL("./auto.mjs", import.meta.url));
-  const port = 45000 + (process.pid % 1000);
+  const port = await freePort();
   const env = { ...process.env, PORT: String(port) };
   const refused = spawnSync(process.execPath, [autoPath, "--dag=dag.json"], {
     cwd: repo,

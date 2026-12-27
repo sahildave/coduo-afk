@@ -1249,6 +1249,15 @@ An infra path reset the attempts to 0; the next pass is attempt 1, not a retry.
 > so this touches exactly one file — there is no longer a manifest status to
 > keep in step with it.
 
+### `scripts/reset-task.mjs`: `const recordNoOp = (id) => {`
+
+A human's no-op ruling (#40). It fails closed: a wrong no-op builds dependants on
+work that is not there, while a refusal costs one more command. So it needs a
+link, and it refuses verified work it would drop and a `gate: after` task, which
+only an acceptance may release. The status is queued in `pendingStatusUpdates`
+because `--take-over` trusts a no-op only from the runner's own status commit,
+which the next launch writes.
+
 ### `scripts/time-budget-hook.sh`: `read start budget 2>/dev/null < "$1" || exit 0`
 
 > PostToolUse hook: the lane's elapsed time against its budget, shown to the

@@ -2,6 +2,7 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+<<<<<<< HEAD
 - **A Claude lane stopped by a session limit keeps its worktree and resumes its session (2026-12-27).**
   The runner used to reset the worktree before the retry, so the ticket started over. After the limit resets it now runs `claude -p --resume <session id>` on the kept worktree with a short prompt. If that exits without reaching the API, or the worktree is gone, it starts a fresh builder on a clean tree as before. A limit past the 12h wait budget is still `infra_failed` but keeps both, so `afk reset <id>`, or a relaunch after the reset, resumes too. The runner no longer sends such a lane back into the same limit before its reset time; `afk reset <id>` overrides that. To start a stopped lane fresh, remove its worktree first. Direct runtime only: Codex and Herdr lanes start over as before. No config change.
 
@@ -10,6 +11,22 @@
 
 - **The runner writes down why a run stopped, and when a `pr: each` PR opened (2026-12-27).**
   Each exit after the run takes its lock adds one line to the new file `.afk/runs/stops.jsonl`: `fatal` with its message, `halt`, `signal`, `human gate`, `red gate halt`, `start refused` or `finished`. A run that was killed outright gets `unknown (no exit recorded)` from the next launch. `afk archive` moves the file with `runs/`. In the close row (`docs/measure/<project>.jsonl`), `stops[].kind` now comes from that file, so it can also be `signal`, `halt` or `finished`, and a stop with no known cause is `unknown`; it used to be `fatal`. Rows already written keep their old labels. `times.prOpened` holds the PR's creation time under `pr: each` and stays null under `pr: once`. No config change.
+=======
+- **A task added to a running epic is picked up at the next launch (2026-12-27).**
+  `afk epic <n>` refused every graph change, so adding one task meant `afk reset all` and `afk archive`, which rebuilt the passed ones. A graph that only adds tasks is now accepted: the new tasks are seeded and scheduled, and every other task keeps its state. A removed task, or a changed edge or gate on a task the run already knew, is still refused, and so is a state file whose recorded graph is missing or does not match its hash. The refusal now also names a changed `gate: after`. Adding a task to an epic whose closeout already ran (closed, or awaiting acceptance) is refused too, because the closeout would not be redone for it. No config change.
+
+- **A ticket whose work is already done no longer blocks its dependants (2026-12-27, #40).**
+  The supervisor's high-confidence `no-op-ticket` on a blocked lane now marks the task `no-op` whatever it recommends; it used to count only with `leave`, so a `wake-human` left the whole subtree blocked. The notification then says the task needed no change, not that it is blocked. New: `afk reset --no-op <id> --evidence=<url>` marks one task no-op by hand while no run is going. The link is required, is kept in `.afk/state.json` (`tasks.<id>.noOp`) and shows in the closeout's task table; the next launch builds the dependants. It refuses a finished task, one with verified work waiting to be merged, and a `gate: after` task. No config change. If your project overrides `prompts/supervisor.md`, add its two sentences on `no-op-ticket`.
+
+- **A run records its base as `epicBase` in `.afk/state.json` (2026-12-27).**
+  `afk review plan`, `afk close --redo` and `afk finish --push` already read that key, but nothing wrote it, so an epic on a base other than `main` was checked, re-reviewed and given a PR against `main`. Every start now writes the base it was given. A run started before this has no key until it is started again; until then pass `--base=` to `review plan` and `close`. No config change.
+
+- **The supervisor's ledger entry is written, and a malformed `ledger` action gets one re-prompt (2026-12-27, #14).**
+  A `ledger` action without the arguments it needs was refused and dropped, so the verdict stayed in a log that is pruned. The supervisor is now asked once more, with the error and the arguments the action takes. Its first verdict stands; only the refused action is replaced. The second session has at most 90 seconds and counts against `AFK_SUPERVISOR_MAX_CALLS`. If it is malformed again, the log has a `WARN` line with the proposed arguments, and the runner posts the supervisor's answer as a comment on the task's issue (the epic's issue for a run-wide event; nothing when the run has no epic). A well-formed `ledger` action used to be printed as advice; the runner now writes it to `.afk/epic-ledger.yaml` and commits it, once no integration is running. `reset`, `run`, `status` and `stats` are still only printed, so a malformed one is refused without a re-prompt or an issue comment. `afk supervise` still writes nothing to the ledger or GitHub. No config change. If your project overrides `prompts/supervisor.md`, add its sentence on the `ledger` action.
+
+- **`park` and `delegate` no longer answer a `needs_human` stop on a task with no gate (2026-12-27).**
+  The runner never held such a task: it was built while the forecast called it parked. The answer is now refused as an impossible `last` is, so the stop counts as unanswered and `--unattended` refuses the launch once the plan review has run (`afk epic`, or `afk validate --plan-review`). An epic that launched before can now be refused. **Migration:** add `gate: before` to the task and keep the answer, or write the decision into the ticket. Declared gates are unchanged.
+>>>>>>> origin/main
 
 - **The epic-ended message is written from the open items, not their count (2026-12-27).**
   The supervisor's `epic_ended` evidence held only counts such as "1 must-fix item". It now holds each must-fix item's text, each unmet or partial criterion's id and text, whether the fix pass repaired it, the number of open minor findings, and the paths of the review report and `closeout.md`. In `decision.json`, `evidence.verifier.mustFix` is now a list of `{ text, fixedByFixPass }`, or null when no usable review was read; the counts it held are in `blocking`. No config change.
