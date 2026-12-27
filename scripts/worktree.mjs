@@ -360,9 +360,9 @@ export const saveUnverifiedAttempt = ({ worktree, baseSha, epicId, id, attempt, 
   }
 };
 
-export const unstageSavedAttempt = ({ worktree, baseSha }) => {
-  const reset = run(`git reset --mixed ${shellQuote(baseSha)}`, { cwd: worktree });
-  if (reset.status !== 0) throw new Error(`Cannot unstage the saved attempt in ${worktree}: ${reset.stderr}`);
+export const moveBranchKeepingFiles = ({ worktree, sha }) => {
+  const reset = run(`git reset --mixed ${shellQuote(sha)}`, { cwd: worktree });
+  if (reset.status !== 0) throw new Error(`Cannot move the branch in ${worktree} to ${sha}: ${reset.stderr}`);
 };
 
 export const changedPaths = (worktree) => parseStatusPaths(run('git status --porcelain -uall', { cwd: worktree }).stdout);

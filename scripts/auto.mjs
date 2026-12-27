@@ -69,6 +69,7 @@ import {
   shouldRetryBuilder,
   supervisorRecord,
   timedOutWithWork,
+  TASK_SUCCESS,
 } from "./scheduler.mjs";
 import {
   branchExists,
@@ -77,6 +78,7 @@ import {
   currentBaseSha,
   hookFailureLines,
   listAfkWorktrees,
+  moveBranchKeepingFiles,
   pruneRoleCwds,
   readLaneVerification,
   removeTaskWorktree,
@@ -852,6 +854,8 @@ export const initialRunState = (dag, takenOver = null) => ({
 const isFinishedWorkWithAFailedCheck = (result) => result?.outcome === "failed"
   && Boolean(builderFailureReason(result.verification)) && !result.verification.revertedProtected?.length;
 
+const FAILED_WITH_KEPT_BRANCH = new Set(["failed", "infra_failed", "blocked"]);
+
 const ALREADY_EXITED = /ESRCH/;
 
 const COMMENT_GONE = /\b404\b|not found/i;
@@ -1275,8 +1279,15 @@ export const runAuto = async ({
   }
 
   const swept = new Set();
-  for (const entry of listAfkWorktrees(root)) {
-    const branch = String(entry.branch).replace("refs/heads/", "");
+  const standingLanes = listAfkWorktrees(root).map((entry) => ({
+    worktree: entry.worktree,
+    branch: String(entry.branch).replace("refs/heads/", ""),
+  }));
+  const standingBranches = new Set(standingLanes.map((lane) => lane.branch));
+  const branchesWithoutWorktree = dag.tasks
+    .filter((task) => !standingBranches.has(taskBranch(task.id)) && !TASK_SUCCESS.has(lifecycleOf(task, state)) && branchExists(root, taskBranch(task.id)))
+    .map((task) => ({ worktree: taskWorktree(root, task.id), branch: taskBranch(task.id), worktreeGone: true }));
+  for (const { worktree, branch, worktreeGone } of [...standingLanes, ...branchesWithoutWorktree]) {
     const id = normalizeId(branch.match(/^afk\/task-(.+)$/)?.[1]);
     const task = dag.tasks.find((candidate) => candidate.id === id);
     if (!task) continue;
@@ -1303,7 +1314,9 @@ export const runAuto = async ({
     }).stdout.trim();
     if (tip && base && tip !== base) {
       const verification = readLaneVerification(root, id, branch);
+      if (worktreeGone && (verification || tip === state.tasks[id].commitSha)) continue;
       if (!laneVerified(verification)) {
+        if (tip === state.tasks[id].keptBranch?.sha && FAILED_WITH_KEPT_BRANCH.has(state.tasks[id].lifecycle)) continue;
         const recoveryPatch = run(
           `git diff --binary ${shellQuote(base)}..${shellQuote(branch)}`,
           { cwd: root },
@@ -1316,19 +1329,25 @@ export const runAuto = async ({
         Object.assign(state.tasks[id], {
           lifecycle: "pending",
           branch,
-          worktree: entry.worktree,
+          worktree,
           baseSha: base,
           recoveredFrom: "unverified_branch",
         });
-        say(
-          `AUTO: retained unverified branch ${branch} and saved its patch; it will be rebuilt before integration.`,
-        );
+        state.integrationQueue = (state.integrationQueue ?? []).filter((queued) => queued !== id);
+        if (verification) {
+          say(`AUTO: ${branch} did not pass its checks; saved its patch, and it will be rebuilt before integration.`);
+          continue;
+        }
+        const commits = Number(run(`git rev-list --count ${shellQuote(`${base}..${tip}`)}`, { cwd: root }).stdout.trim());
+        const keptBranch = { branch, commits, sha: tip, baseSha: base };
+        Object.assign(state.tasks[id], { keptBranch, retryFrom: keptBranch });
+        say(`AUTO: kept unverified branch ${branch} (${commits} commits past base); the builder will continue from it`);
         continue;
       }
       Object.assign(state.tasks[id], {
         lifecycle: "ready_to_integrate",
         branch,
-        worktree: entry.worktree,
+        worktree,
         baseSha: base,
         commitSha: tip,
         taskVerification: compactVerification(verification),
@@ -1926,7 +1945,7 @@ export const runAuto = async ({
     saveState(state);
     const current = taskRuntime.builderRuns.at(-1);
     say(
-      `AUTO: builder ${task.id} attempt ${taskRuntime.builderAttempt} started${route ? ` on ${current.backend}/${current.model ?? "default"}${route.reason ? ` (${route.reason})` : ""}` : ""} at ${baseSha.slice(0, 8)} in ${worktree}${savedAttempt ? `, from attempt ${savedAttempt.attempt}'s saved work` : ""}.`,
+      `AUTO: builder ${task.id} attempt ${taskRuntime.builderAttempt} started${route ? ` on ${current.backend}/${current.model ?? "default"}${route.reason ? ` (${route.reason})` : ""}` : ""} at ${baseSha.slice(0, 8)} in ${worktree}${savedAttempt ? `, from ${savedAttempt.branch ? `the kept branch at ${savedAttempt.sha.slice(0, 8)}` : `attempt ${savedAttempt.attempt}'s saved work`}` : ""}.`,
     );
     const promise = builder({
       root,
@@ -2268,6 +2287,15 @@ export const runAuto = async ({
         throw new Error(`${label} pid ${fate.pid} is still running (${fate.fate}); refusing to reuse its worktree.`);
     }
   };
+  const returnBranchToKeptTip = (taskId) => {
+    const { keptBranch, worktree } = state.tasks[taskId];
+    if (!keptBranch || !existsSync(worktree ?? "")) return;
+    try {
+      moveBranchKeepingFiles({ worktree, sha: keptBranch.sha });
+    } catch (error) {
+      say(`AUTO: could not put ${keptBranch.branch} back at its kept commit ${keptBranch.sha} — ${error.message}`);
+    }
+  };
   const failLaneOnFullDisk = (taskId, error, where) => {
     activeBuilders.delete(taskId);
     stopRecordedAgent({ activeWorkers: { [taskId]: state.activeWorkers[taskId] } }, `builder ${taskId}`);
@@ -2284,6 +2312,7 @@ export const runAuto = async ({
       say(`AUTO: builder ${taskId} failed during ${where} — ${error.message}. Left unmarked (infra_failed); fix it, then \`afk reset ${taskId}\`.`);
     }
     recordOutcome(taskId, true, 0, { neverReachedApi: true });
+    returnBranchToKeptTip(taskId);
     saveState(state);
   };
   const resetForRetry = (taskId, taskRuntime) => {
@@ -2346,6 +2375,7 @@ export const runAuto = async ({
     }
     if (result.outcome === "ready_to_integrate") {
       delete taskRuntime.retryFrom;
+      delete taskRuntime.keptBranch;
       Object.assign(taskRuntime, {
         lifecycle: "ready_to_integrate",
         commitSha: result.commitSha,
@@ -2436,9 +2466,10 @@ export const runAuto = async ({
       taskRuntime.lifecycle = "pending";
       taskRuntime.retryAt = Date.now();
       if (thisRun?.saved && isFinishedWorkWithAFailedCheck(result)) taskRuntime.retryFrom = thisRun.saved;
+      else if (taskRuntime.keptBranch) taskRuntime.retryFrom = taskRuntime.keptBranch;
       else delete taskRuntime.retryFrom;
       if (resetForRetry(taskId, taskRuntime))
-        say(`AUTO: builder ${taskId} failed${reason ? ` — ${reason}` : ""}; retrying with a fresh agent process${taskRuntime.retryFrom ? " from its saved work" : ""}.`);
+        say(`AUTO: builder ${taskId} failed${reason ? ` — ${reason}` : ""}; retrying with a fresh agent process${taskRuntime.retryFrom ? ` from ${taskRuntime.retryFrom.branch ? "the kept branch" : "its saved work"}` : ""}.`);
     } else {
       const reason = builderFailureReason(result.verification);
       say(`AUTO: builder ${taskId} failed after ${maxBuilderRetries} ${maxBuilderRetries === 1 ? "retry" : "retries"}${reason ? ` — ${reason}` : ""}.`);
@@ -2459,6 +2490,7 @@ export const runAuto = async ({
         branch: taskRuntime.branch ?? null,
       });
     }
+    if (FAILED_WITH_KEPT_BRANCH.has(taskRuntime.lifecycle) && !result.commitSha) returnBranchToKeptTip(taskId);
     saveState(state);
   };
 

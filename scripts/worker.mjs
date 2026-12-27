@@ -14,7 +14,7 @@ import { CWD, roleAgent, roleFor, rolePrompt } from './roles.mjs';
 import { neverReachedApi } from './scheduler.mjs';
 import { codexTerminalFailure, runHerdrRole, transcriptFile } from './runtime-herdr.mjs';
 import { checkRerunRecord, classifyGateFailure, earnsGateRerun } from './supervisor.mjs';
-import { attachLaneVerification, listAfkWorktrees, unstageSavedAttempt } from './worktree.mjs';
+import { attachLaneVerification, listAfkWorktrees, moveBranchKeepingFiles } from './worktree.mjs';
 import { modelCheck, modelSwitchLine } from './model-check.mjs';
 import { BROKER_LOG_FILE } from './permission-broker.mjs';
 
@@ -265,7 +265,10 @@ export const renderPriorAttempts = (verifications = []) => {
 export const retryLesson = (attempt, sessionTexts) =>
   (attempt > 1 ? lessonFromReport(sessionTexts.join("\n")) : null);
 
-const retryStart = (savedAttempt, failureIsKnown) => (savedAttempt
+const keptBranchStart = ({ commits, baseSha }) =>
+  `Your branch already holds ${commits} commit${commits === 1 ? '' : 's'} by a person or an interrupted builder, and no check has passed on ${commits === 1 ? 'it' : 'them'} yet. Read that work first with \`git log -p ${baseSha}..HEAD\`. Keep it and do not rebuild it: finish what the task still needs on top, then run every check.`;
+
+const retryStart = (savedAttempt, failureIsKnown) => (savedAttempt?.branch ? keptBranchStart(savedAttempt) : savedAttempt
   ? `Your worktree already holds the finished work of attempt ${savedAttempt.attempt}, uncommitted. Do not rebuild it. ${failureIsKnown ? 'Start from its failing check below: find out why it failed' : 'One of its checks failed, and the output was lost with the machine that ran it: run every check first to find out which and why'}, fix the cause, then run every check.`
   : 'Their worktrees were discarded; you start from a clean tree.');
 
@@ -309,8 +312,8 @@ const readBrokerDecisions = (runDir) => {
 
 export const runBuilder = async ({ root, config, task, worktree, branch, baseSha, attempt, backend = undefined, model = null, reasoningEffort = null, backendFallbackReason = null, customInstructions = null, ledgerNotes = null, priorAttempts = null, savedAttempt = null, onPid = () => {}, say = console.log, runHerdr = runHerdrRole, startGate = null }) => {
   const bootstrapped = new Set(statusPaths(worktree));
-  if (savedAttempt) {
-    unstageSavedAttempt({ worktree, baseSha });
+  if (savedAttempt && !savedAttempt.branch) {
+    moveBranchKeepingFiles({ worktree, sha: baseSha });
     for (const file of bootstrapEditsInSavedAttempt(worktree, baseSha, config)) bootstrapped.add(file);
   }
   if (startGate) say(`WORKER: builder ${task.id} launching after the batch's first lane (${await startGate}).`);
@@ -565,7 +568,7 @@ export const runBuilder = async ({ root, config, task, worktree, branch, baseSha
   const noteError = attachLaneVerification({ worktree, id: task.id, file: resolve(runDir, 'verification.json') });
   if (noteError) {
     verification.verificationNoteError = noteError;
-    say(`WORKER: task ${task.id}: could not attach verification.json to ${commitSha.slice(0, 8)} as a git note (${noteError}); a restart will rebuild this lane instead of integrating it.`);
+    say(`WORKER: task ${task.id}: could not attach verification.json to ${commitSha.slice(0, 8)} as a git note (${noteError}); a restart will give this lane to a builder again instead of integrating it.`);
   }
   if (checksInvalidated.length) return { outcome: 'blocked', verification, commitSha };
   return { outcome: 'ready_to_integrate', verification, commitSha };

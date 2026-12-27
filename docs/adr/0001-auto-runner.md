@@ -433,6 +433,24 @@ before state.json was updated. Never delete or reset an ahead branch blindly.
 Passed lanes this sweep already looked at, so `retryPassedCleanup` below
 does not run the same cleanup (and `finish` hook) a second time.
 
+### `scripts/auto.mjs`: `const keptBranch = { branch, commits, sha: tip, baseSha: base };`
+
+A tip with no verification note is a person's commit or an interrupted builder's, and
+nothing tells the two apart. It used to be rebuilt from scratch, with its patch saved where
+nobody read it. Continuing from a crashed builder's half-finished commit is the cheaper
+error: the lane checks still stand between it and the run branch. A tip whose note says its
+checks do not count is still rebuilt, so a reverted manifest edit is reported again.
+
+### `scripts/auto.mjs`: `if (tip === state.tasks[id].keptBranch?.sha && FAILED_WITH_KEPT_BRANCH.has(state.tasks[id].lifecycle)) continue;`
+
+A lane that already failed from this very tip stays failed until `afk reset`, as any
+failed lane does. A new commit on top moves the tip and is picked up.
+
+### `scripts/auto.mjs`: `if (worktreeGone && (verification || tip === state.tasks[id].commitSha)) continue;`
+
+A branch whose worktree was deleted is kept too, or the next builder would reset it.
+A verified one is left to the `ready_to_integrate` block below.
+
 ### `scripts/auto.mjs`: `{ const { retried, refused } = retryPassedCleanup({`
 
 A passed task whose cleanup failed after its merge (#144). Never fatal, and

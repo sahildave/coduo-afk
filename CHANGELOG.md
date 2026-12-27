@@ -2,6 +2,9 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **A restart continues from a task branch nobody verified, instead of rebuilding it (2026-12-27).**
+  A hand commit on `afk/task-<id>` has no verification note, so a restart started the task from scratch and left the commit only in a patch nobody read. The next builder now starts on top of that tip, is told what it holds, and must pass the lane checks before it integrates. The log says `kept unverified branch <branch> (<n> commits past base); the builder will continue from it`. The patch is still written to `.afk/recovery/`. This also holds after `afk reset`, and for a branch whose worktree is gone: to start clean, first reset the branch to its merge base. Protected files changed on the branch are still reverted and reported; `afk salvage` lands them. No config change.
+
 - **`afk merge` works in a cloud session too, over REST only (2026-12-24).**
   It read the epic's PR with `gh pr view`, its checks with `gh pr checks`, the repository with `gh repo view` and a walkthrough ticket with `gh issue view`, merged with `gh pr merge`, and commented and closed issues with `gh pr comment`, `gh issue comment` and `gh issue close`, all of which use GraphQL. Each now goes through REST: the merge is `PUT /pulls/<n>/merge` pinned to the guarded head, closing an issue posts its comment and then sets it closed, and a draft is marked ready with `gh pr ready`, falling back to the cloud's REST route for it. Every guardrail runs as before; a read that cannot be answered in full fails its guardrail. `ci-green` now also lists commit statuses, as `gh pr checks` did on GitHub. No config change.
 

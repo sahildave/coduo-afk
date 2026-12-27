@@ -89,8 +89,12 @@ afk stats <id>          # the lane's last line usually says exactly where it was
 ```
 
 If the work is nearly complete, finish it by hand in that worktree, commit on
-`afk/task-<id>`, and let the run pick it up. If it is not, stop the
-runner and start the lane over:
+`afk/task-<id>`, and start the run again: the next builder continues from your
+commit and must pass the lane's checks. Commit everything, because uncommitted
+edits do not carry over. If it is not, stop the runner and start the lane over.
+A task branch with commits past the base is continued even after a reset, so to
+drop them first run `git reset --hard $(git merge-base <run branch> HEAD)` in
+the lane's worktree:
 
 ```bash
 afk reset <id>
@@ -573,9 +577,9 @@ Archiving loses the run's lifecycle, not its work: task branches, worktrees and
 **What it means.** Usually nothing is wrong. It is the reflex that is wrong.
 
 A failed lane has not thrown its work away, because the runner is built not to.
-A failed integration keeps the task branch and its worktree. An interrupted run
-saves unverified changes as patches under `.afk/recovery/` before it rebuilds
-anything. A rollback preserves untracked files it did not create. A builder that
+A failed integration keeps the task branch and its worktree. A restart
+keeps a task branch nobody has verified, continues from its tip, and saves a
+patch of it under `.afk/recovery/`. A rollback preserves untracked files it did not create. A builder that
 committed has its commits reset `--mixed`, so the work survives in the tree even
 though the history does not.
 
