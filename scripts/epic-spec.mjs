@@ -392,7 +392,7 @@ export const parseEpicBlock = (issueBody) => {
 };
 
 export const SPEC_VERSION = 1;
-export const TOP_LEVEL_KEYS = ["version", "branch", "max_parallel", "tasks", "stops", "waivers"];
+export const TOP_LEVEL_KEYS = ["version", "branch", "max_parallel", "laneChecks", "tasks", "stops", "waivers"];
 export const MIN_WAIVER_REASON = 10;
 export const TASK_KEYS = ["depends_on", "gate", "checks"];
 export const GATES = ["before", "after"];
@@ -421,6 +421,11 @@ const FLOW_SAFE = /^[\w.:@/+-]+$/;
 
 const isPlainObject = (value) =>
   Boolean(value) && typeof value === "object" && !Array.isArray(value);
+
+const isCommandList = (value) =>
+  Array.isArray(value)
+  && value.length > 0
+  && value.every((command) => typeof command === "string" && command.trim() !== "");
 
 const dependenciesOf = (task) =>
   Array.isArray(task?.depends_on) ? task.depends_on : [];
@@ -526,6 +531,10 @@ export const validateEpicSpec = (spec) => {
     }
   }
 
+  if (Object.hasOwn(spec, "laneChecks") && !isCommandList(spec.laneChecks)) {
+    fail("laneChecks", "`laneChecks` must be a non-empty list of command strings — omit the key when the epic adds none");
+  }
+
   if (!isPlainObject(spec.tasks)) {
     fail("tasks", "`tasks` is required and must be a mapping of issue numbers");
     return { ok: errors.length === 0, errors, warnings };
@@ -587,19 +596,12 @@ export const validateEpicSpec = (spec) => {
         id,
       );
     }
-    if (Object.hasOwn(task, "checks")) {
-      const checks = task.checks;
-      const valid =
-        Array.isArray(checks) &&
-        checks.length > 0 &&
-        checks.every((check) => typeof check === "string" && check.trim() !== "");
-      if (!valid) {
-        fail(
-          "checks",
-          `task \`${id}\`: \`checks\` must be a non-empty list of command strings`,
-          id,
-        );
-      }
+    if (Object.hasOwn(task, "checks") && !isCommandList(task.checks)) {
+      fail(
+        "checks",
+        `task \`${id}\`: \`checks\` must be a non-empty list of command strings`,
+        id,
+      );
     }
   }
 

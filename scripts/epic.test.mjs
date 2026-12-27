@@ -116,6 +116,74 @@ test("epicToDag resolves checks from the block when present and defaultChecks ot
   );
 });
 
+const laneChecksEpic = (laneChecks) => ({
+  ...EPIC,
+  body: [
+    "```yaml",
+    "afk:",
+    "  version: 1",
+    "  branch: feat/203-stripe",
+    ...(laneChecks ? [`  laneChecks: ${laneChecks}`] : []),
+    "  tasks:",
+    "    204:",
+    "      depends_on: []",
+    "    205:",
+    "      depends_on: [204]",
+    "      checks: [npm run lint:check]",
+    "```",
+  ].join("\n"),
+  children: ISSUES.slice(0, 2).map((issue) => ({ ...issue, body: "## Acceptance criteria\n\n- [ ] `npm run build:web` passes" })),
+});
+
+const validateLaneChecks = (laneChecks, projectConfig) =>
+  validateEpic({ epic: laneChecksEpic(laneChecks), config: projectConfig, branchStatus: () => ({ exists: false }) });
+
+const checksByTask = (report) => Object.fromEntries((report.dag?.tasks ?? []).map((task) => [task.id, task.checks]));
+
+const uncheckedBaseline = (report) => report.warnings.filter((warning) => warning.code === "baseline_not_in_lanes");
+
+test("laneChecks: are added to every task, after its own checks: or after defaultChecks", () => {
+  const report = validateLaneChecks("[npm run build:web, npm run check:deps]", config);
+  assert.deepEqual(report.errors, []);
+  assert.deepEqual(checksByTask(report), {
+    204: ["npm test", "npm run build:web", "npm run check:deps"],
+    205: ["npm run lint:check", "npm run build:web", "npm run check:deps"],
+  });
+  assert.deepEqual(config.defaultChecks, ["npm test"]);
+});
+
+test("a laneChecks: command a task already runs is not run twice", () => {
+  assert.deepEqual(checksByTask(validateLaneChecks("[npm test]", config)), {
+    204: ["npm test"],
+    205: ["npm run lint:check", "npm test"],
+  });
+});
+
+test("baselineChecks commands no task runs give one warning naming them, and never refuse", () => {
+  const baselineChecks = ["npm test", "npm run lint:check", "npm run e2e", "npm run check:deps"];
+  const report = validateLaneChecks(null, { ...config, baselineChecks });
+  assert.equal(report.ok, true);
+  const [warning, ...more] = uncheckedBaseline(report);
+  assert.deepEqual(more, []);
+  assert.match(warning.message, /`npm run e2e`, `npm run check:deps`/);
+  assert.doesNotMatch(warning.message, /npm test|lint:check/);
+  assert.match(warning.message, /laneChecks/);
+});
+
+test("no baseline warning when some task runs every baselineChecks command, or there are none", () => {
+  const baselineChecks = ["npm test", "npm run build:web"];
+  assert.deepEqual(uncheckedBaseline(validateLaneChecks("[npm run build:web]", { ...config, baselineChecks })), []);
+  assert.deepEqual(uncheckedBaseline(validateLaneChecks(null, config)), []);
+  assert.deepEqual(uncheckedBaseline(validateLaneChecks(null, null)), []);
+});
+
+test("a criterion may name a baselineChecks command that laneChecks: runs in the lane", () => {
+  const projectConfig = { ...config, baselineChecks: ["npm run build:web"] };
+  const refused = (report) => report.errors.map((error) => error.code);
+  assert.deepEqual(refused(validateLaneChecks(null, projectConfig)), ["whole_suite_in_criteria", "whole_suite_in_criteria"]);
+  assert.deepEqual(refused(validateLaneChecks("[npm run build:web]", projectConfig)), []);
+});
+
 test("epicToDag defaults allowedPaths to repo-wide advisory scope", () => {
   for (const task of epicToDag(SPEC, ISSUES, config, EPIC).tasks) {
     assert.deepEqual(task.allowedPaths, ["**"]);

@@ -71,6 +71,7 @@ afk:
   version: 1
   branch: feat/203-stripe-subscriptions
   max_parallel: 3                            # optional; hard cap, and blocks the root-width raise
+  laneChecks: [npm run build:web]            # optional; every lane runs these too
 
   tasks:
     204:
@@ -105,6 +106,15 @@ Field rules:
 - `depends_on` — issue numbers. Cycle and dangling-reference detection is the
   validator's job, not the planner LLM's.
 - `checks` — optional narrowing. Absent means `defaultChecks`.
+- `laneChecks` — optional, on the epic and not on a task: a non-empty list of
+  commands added to every task's checks, after the task's own `checks` when it
+  has them and after `defaultChecks` when it has none. A command the task
+  already runs is not repeated. Use it for a gate that measures what the epic is
+  about (bundle purity, import boundaries, a size budget) and that
+  otherwise only integration runs, so a lane can fail it while it can still fix
+  it. Every lane pays for it, so leave slow suites out. `afk validate` prints one
+  `baseline_not_in_lanes` warning naming the `baselineChecks` commands that are
+  in no task's checks; it never refuses for that.
 - `gate` — `before` | `after`. `before` maps to today's `humanGated`. `after`
   means the task is never dispatched at all: on admission it resolves to
   `awaiting_acceptance` — no worktree, no install, no builder — and a human's
