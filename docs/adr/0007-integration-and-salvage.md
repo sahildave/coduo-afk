@@ -191,11 +191,15 @@ The integrator's extra writable paths. Empty when git names none: a
 merge that then fails on a lock file is recoverable, while granting
 the wrong directory would widen the sandbox.
 
-### `scripts/integrate.mjs`: `const dirtyBeforeChecks = parseStatusPaths(run('git status --porcelain -uall', { cwd: root }).stdout)`
+### `scripts/integrate.mjs`: `const dirtyBeforeChecks = parseStatusPaths(run('git status --porcelain -z -uall', { cwd: root }).stdout)`
 
 An unrelated untracked file sitting in the tree once failed an integration
 whose conflicts were resolved correctly and whose checks would have passed.
 Only dirt this integration introduced counts.
+
+`preexisting` comes from `git ls-files -z` and this list from `git status -z`, so
+both hold real names. With one side quoted, a file called `café.txt` from before the
+merge never matched its own entry and failed the integration.
 
 ### `scripts/integrate.mjs`: `let redoneNoFf = null;`
 

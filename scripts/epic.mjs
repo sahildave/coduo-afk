@@ -889,7 +889,7 @@ const cliEpic = async ({
 
   const runRoot = useWorktree ? epicWorktree(root, report.epic.id) : root;
   if (!useWorktree || existsSync(runRoot)) {
-    const dirty = parseStatusPaths(run("git status --porcelain", { cwd: runRoot }).stdout);
+    const dirty = parseStatusPaths(run("git status --porcelain -z", { cwd: runRoot }).stdout);
     if (dirty.length) {
       for (const line of dirtyTreeLines(dirty, "EPIC", "Nothing was created."))
         console.error(line);

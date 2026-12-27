@@ -279,7 +279,7 @@ test("the dirty-tree guard names tracked changes only, and exempts the driver's 
     "?? scratch.md",
     " M tasks/.wave-log.json",
     " M docs/afk-runs/wave-01.md",
-  ].join("\n"), { includeUntracked: false });
+  ].join("\0"), { includeUntracked: false });
   assert.deepEqual(
     dirtyBlockers(paths, ["tasks/.wave-log.json", "docs/afk-runs/"]),
     ["src/app.ts", "src/other.ts"],
@@ -288,7 +288,7 @@ test("the dirty-tree guard names tracked changes only, and exempts the driver's 
   assert.deepEqual(parseStatusPaths("", { includeUntracked: false }), []);
   assert.deepEqual(dirtyBlockers([], []), []);
   assert.deepEqual(
-    parseStatusPaths("R  tasks/tasks-todo/old.md -> tasks/tasks-todo/new.md", { includeUntracked: false }),
+    parseStatusPaths("R  tasks/tasks-todo/new.md\0tasks/tasks-todo/old.md\0", { includeUntracked: false }),
     ["tasks/tasks-todo/new.md"],
   );
 });
@@ -1074,6 +1074,28 @@ test("an uncommitted edit made DURING a wave survives every boundary", async () 
   assert.match(said.join("\n"), /carried 1 uncommitted change\(s\) across the wave-01 boundary: README\.md/);
   assert.equal(git(repo, ["show", "--name-only", "--format=", "HEAD"]).includes("README.md"), false);
   assert.equal(git(repo, ["stash", "list"]), "", "the stash must be popped, not left behind");
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("an edit to a file with a non-ASCII name crosses the boundary instead of stranding the wave", async () => {
+  const { dir, repo } = makeRepo();
+  const name = "café 日本語.md";
+  writeFileSync(join(repo, name), "committed\n");
+  git(repo, ["add", "-A"]);
+  git(repo, ["commit", "-qm", "a non-ASCII name"]);
+  const said = [];
+  const status = await cliWaveRun({
+    root: repo, dir: "tasks", base: "main",
+    io: driverIo(dir, (args) => {
+      writeFileSync(join(repo, name), "edited mid-wave\n");
+      return fakeRun()(args);
+    }),
+    say: (line) => said.push(line),
+  });
+  assert.equal(status, 0, said.join("\n"));
+  assert.equal(readFileSync(join(repo, name), "utf8"), "edited mid-wave\n");
+  assert.ok(said.join("\n").includes(`across the wave-01 boundary: ${name}`), said.join("\n"));
+  assert.equal(git(repo, ["stash", "list"]), "");
   rmSync(dir, { recursive: true, force: true });
 });
 

@@ -349,7 +349,7 @@ export const cliWaveRun = async ({
 
   const trackedDirty = () =>
     dirtyBlockers(
-      parseStatusPaths(git(root, "status --porcelain").stdout, { includeUntracked: false }),
+      parseStatusPaths(git(root, "status --porcelain -z").stdout, { includeUntracked: false }),
       driverOwned,
     );
 
@@ -518,7 +518,7 @@ export const cliWaveRun = async ({
 
     let headSha = null;
     if (fastForward.allowed) {
-      const status = git(root, "status --porcelain").stdout;
+      const status = git(root, "status --porcelain -z").stdout;
       const carried = dirtyBlockers(parseStatusPaths(status, { includeUntracked: false }), driverOwned);
       const collided = dirtyBlockers(parseStatusPaths(status), driverOwned)
         .filter((path) => !carried.includes(path))

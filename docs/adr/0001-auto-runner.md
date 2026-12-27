@@ -450,7 +450,7 @@ commit state recorded as verified (`commitSha`, set only when the builder's
 checks passed), or failing that when its verification note says so — the
 sweep's own test. A branch that is gone or moved fails the task by name.
 
-### `scripts/auto.mjs`: `const dirty = parseStatusPaths(run("git status --porcelain", { cwd: root }).stdout);`
+### `scripts/auto.mjs`: `const dirty = parseStatusPaths(run("git status --porcelain -z", { cwd: root }).stdout);`
 
 The backstop for `afk auto` invoked directly. `cliEpic`'s hoisted preflight
 is the path an operator normally takes and refuses first; this one says the

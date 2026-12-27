@@ -365,7 +365,7 @@ export const unstageSavedAttempt = ({ worktree, baseSha }) => {
   if (reset.status !== 0) throw new Error(`Cannot unstage the saved attempt in ${worktree}: ${reset.stderr}`);
 };
 
-export const changedPaths = (worktree) => parseStatusPaths(run('git status --porcelain -uall', { cwd: worktree }).stdout);
+export const changedPaths = (worktree) => parseStatusPaths(run('git status --porcelain -z -uall', { cwd: worktree }).stdout);
 
 export const removeTaskWorktree = ({ root, id, branch, setup = null }) => {
   const worktree = taskWorktree(root, id);
