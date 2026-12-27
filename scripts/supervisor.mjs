@@ -182,6 +182,8 @@ export const supervisorEvidence = (event, context = {}) => {
         ? {
             status: context.verifier.status ?? null,
             recommendation: context.verifier.recommendation ?? null,
+            judgement: context.verifier.judgement ?? null,
+            skippedGates: context.verifier.skippedGates ?? [],
             blocking: (context.verifier.blocking ?? []).map((reason) => clip(reason, REVIEW_ITEM_BUDGET)),
             mustFix: clipReviewItems(context.verifier.mustFix),
             unmetCriteria: clipReviewItems(context.verifier.unmetCriteria),

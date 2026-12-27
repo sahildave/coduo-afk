@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { dirname, resolve } from "node:path";
 import {
@@ -11,6 +11,7 @@ import {
   configPath,
   details,
   isStatusFlushPath,
+  recommendationWords,
   normalizeId,
   run,
   runAsync,
@@ -33,6 +34,7 @@ import {
 } from "./reach.mjs";
 import { describeFate, findingId, readFates } from "./fate.mjs";
 import { gateOf } from "./forecast.mjs";
+import { laneVerified } from "./scheduler.mjs";
 import { changedPaths } from "./lane-context.mjs";
 
 export const VERIFIER_REPORT_VERSION = 1;
@@ -641,6 +643,18 @@ export const parseVerifierOutput = ({
 };
 
 export const verifierDecision = (report) => {
+  const judged = judgeReport(report);
+  const skippedGates = (report?.skipped ?? []).map((entry) => entry.tool);
+  const blind = report?.status === "ok" && skippedGates.length > 0;
+  return {
+    ...judged,
+    recommendation: blind ? "unverified" : judged.recommendation,
+    judgement: judged.recommendation,
+    skippedGates,
+  };
+};
+
+const judgeReport = (report) => {
   const counts = report?.counts ?? verifierReportCounts(report ?? {});
   const blocking = [];
   const notes = [];
@@ -727,7 +741,7 @@ export const renderVerifierMarkdown = (report, { heading = "## Verifier" } = {})
   const lines = [
     heading,
     "",
-    `**Recommendation: \`${decision.recommendation}\`** — advisory. The runner does not close an epic on this line; a human does.`,
+    `**Recommendation: ${recommendationWords(decision)}** — advisory. The runner does not close an epic on this line; a human does.`,
     "",
     `Ran ${report.ranAt} over \`${report.branch ?? "?"}\` against \`${report.baseBranch ?? "?"}\` (status: \`${report.status}\`).`,
   ];
@@ -894,7 +908,7 @@ export const renderVerifierOutcome = (report, currentHead = null) => {
   const recordedHead = report.head ?? null;
   const isStale = Boolean(currentHead && recordedHead && currentHead !== recordedHead);
   return [
-    `VERIFY: ${report.status} — recommendation \`${decision.recommendation}\`.`,
+    `VERIFY: ${report.status} — recommendation ${recommendationWords(decision)}.`,
     ...(isStale
       ? [
           `VERIFY: stale review — it read \`${recordedHead}\` at ${report.ranAt}, but the branch is now at \`${currentHead}\`. Re-run \`afk verify ${report.epic?.id ?? "<epic>"}\`.`,
@@ -984,6 +998,13 @@ export const verifierSpawnPlan = ({ agent, cwd, reportPath = null, backend = und
   };
 };
 
+const emptyGitTemplateBeside = (reportPath) => {
+  const dir = resolve(dirname(reportPath), "git-template");
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  return dir;
+};
+
 export const spawnVerifier = async ({ root, agent, promptPath, streamPath, epicId, branch = null, setup = null, reportPath = null, backend = undefined, resume = null, keepCwd = false }) => {
   const role = roleFor("verifier");
   const key = verifierCwdKey(epicId);
@@ -1004,9 +1025,12 @@ export const spawnVerifier = async ({ root, agent, promptPath, streamPath, epicI
       `VERIFY: no disposable checkout${branch ? ` of ${branch}` : " (no branch known)"} — reviewing from the project root, where this role can write what it is gating.\n`,
     );
   }
+  const gitTemplateDir = reportPath ? emptyGitTemplateBeside(reportPath) : null;
+  const env = gitTemplateDir ? { ...process.env, GIT_TEMPLATE_DIR: gitTemplateDir } : process.env;
   try {
-    return await runAsync(command, { cwd: cwd ?? root, timeout: plan.agent.timeoutMs });
+    return await runAsync(command, { cwd: cwd ?? root, env, timeout: plan.agent.timeoutMs });
   } finally {
+    if (gitTemplateDir) rmSync(gitTemplateDir, { recursive: true, force: true });
     if (cwd && !keepCwd) removeRoleCwd({ root, key });
   }
 };
@@ -1057,6 +1081,27 @@ export const collectReach = ({ root, branch, baseBranch = "main", dag = { tasks:
   } catch {
     return null;
   }
+};
+
+const commitOf = (root, ref) => {
+  const result = run(`git rev-parse --verify --quiet ${shellQuote(`${ref}^{commit}`)}`, { cwd: root });
+  return result.status === 0 ? result.stdout.trim() : null;
+};
+
+const holdsSameCode = (root, laneCommit, reviewedHead) =>
+  laneCommit === reviewedHead
+  || (changedPathsBetween(root, laneCommit, reviewedHead)?.every(isStatusFlushPath) ?? false);
+
+export const laneChecksProvenAt = ({ root, tasks = [], reviewedHead }) => {
+  if (!reviewedHead) return [];
+  return tasks.flatMap((task) => {
+    const branch = taskBranch(task.id);
+    const verification = readLaneVerification(root, task.id, branch);
+    const commit = laneVerified(verification) ? commitOf(root, branch) : null;
+    if (!commit || !holdsSameCode(root, commit, reviewedHead)) return [];
+    const commands = verification.checks.filter((check) => check.code === 0 && !check.skipped).map((check) => check.command);
+    return commands.length ? [{ taskId: String(task.id), commit, commands }] : [];
+  });
 };
 
 const collectUnwired = ({ root, branch, baseBranch, dag, config }) => {
@@ -1149,6 +1194,8 @@ export const runVerifier = async ({
 
   const criteria = extractAcceptanceCriteria(dag, epicBody);
   const reach = collectReach({ root, branch: featureBranch, baseBranch, dag, config });
+  const reviewedHead = featureBranch ? commitOf(root, featureBranch) : head;
+  const provenChecks = { reviewedHead, lanes: laneChecksProvenAt({ root, tasks: dag.tasks, reviewedHead }) };
   const role = roleFor("verifier");
   const dir = verifierDir(root, epic.id);
   ensureDir(dir);
@@ -1170,6 +1217,7 @@ export const runVerifier = async ({
       criteria,
       tasks: dag.tasks ?? [],
       gate,
+      provenChecks,
       schema: VERIFIER_JSON_SCHEMA,
       reach,
     }).replaceAll(VERIFIER_REPORT_PATH_MARK, reportPath)),

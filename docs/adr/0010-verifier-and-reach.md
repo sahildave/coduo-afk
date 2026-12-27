@@ -861,7 +861,21 @@ found by hand is still a problem.
 is a fact for the human and not a verdict this function is entitled to take a
 side on.
 
-@returns {{recommendation: string, blocking: string[], notes: string[]}}
+The word above is `judgement`. `recommendation` is the same word, except when a
+usable report lists a skipped gate: then it is `unverified`, because two of the three
+wave-29's "disputed" lines were the review reporting its own blindness. Code that
+branches reads `judgement` (`judgementOf` for a state record, which may predate
+the field); text for a person goes through `recommendationWords`. A caller that
+branched on `recommendation` would drop a must-fix the moment lint could not run.
+An unusable report stays `inconclusive`: there is no verdict to qualify.
+
+The review marker (`closeoutReviewMarker`) also reads `judgement`, so a skipped
+gate alone does not withhold it, as before; its text says `unverified`. The worse
+error would be refusing every merge in a project whose build cannot run in the
+sandbox, when the fix gate has already run those checks outside it.
+
+@returns {{recommendation: string, judgement: string, skippedGates: string[],
+          blocking: string[], notes: string[]}}
 
 ### `scripts/verifier.mjs`: `if (counts.unwired > 0) {`
 
@@ -1075,6 +1089,25 @@ cannot disagree about which CLI is being built.
 
 Spawn the verifier agent. The default `runAgent` for `runVerifier`; every test
 injects its own, so no test in this repo can reach a model.
+
+### `scripts/verifier.mjs`: `const emptyGitTemplateBeside = (reportPath) => {`
+
+`git clone` copies sample hooks from its template directory into the new
+repository. With an empty one, a dependency clone in the review checkout has no
+hook files to write (#38). Emptied before each session,
+because the nudge reuses the same scratch directory.
+
+### `scripts/verifier.mjs`: `const holdsSameCode = (root, laneCommit, reviewedHead) =>`
+
+A lane's record counts as "at the reviewed head" when nothing but the runner's
+status files differs between the commit it noted and that head. Comparing the two
+shas would never match: every integration is a `--no-ff` merge, so the head is
+never a lane's own commit, and the list would be empty for every epic. Content is
+also the rule `markStaleEvidence` settled on. When git cannot answer, the record is
+left out: a missing line costs a second look, a false one is a proof of nothing.
+
+In an epic whose lanes ran in parallel, a lane's tree rarely equals the merged
+one, so the list is often empty there. The gate record covers that case.
 
 ### `scripts/verifier.mjs`: `const key = verifierCwdKey(epicId);`
 

@@ -137,7 +137,7 @@ const renderReachBlock = (reach) => {
 
 export const verifierPrompt = ({
   epic = {}, epicBody = null, branch = null, baseBranch = 'main', criteria = [], tasks = [],
-  gate = null, schema = '', skills = null, projectRoot = null, reach = null,
+  gate = null, provenChecks = null, schema = '', skills = null, projectRoot = null, reach = null,
 }) => promptFor('verifier', projectRoot, {
   phases: phaseLine('verifier'),
   epic: { id: epic.id ?? '?' },
@@ -155,10 +155,24 @@ export const verifierPrompt = ({
   ].join('\n\n') || '(no issue text was recorded for this epic)',
   reachBlock: renderReachBlock(reach),
   gateBlock: renderGateBlock(gate),
+  laneChecksBlock: renderLaneChecksBlock(provenChecks),
   criteriaBlock: criteria.length
     ? `Acceptance criteria (${criteria.length}):\n${criteria.map((c) => `- [${c.id}] (task #${c.taskId}) ${c.text}`).join('\n')}`
     : 'Acceptance criteria: none were extractable. No child issue body carries a `## Acceptance criteria` section. Review the diff on its own merits and return an empty `criteria` array; do not invent criteria.',
 }, [...REQUIRES_LAST_JSON_BLOCK, ...REQUIRES_PHASES]);
+
+const renderLaneChecksBlock = (proven) => {
+  const lanes = proven?.lanes ?? [];
+  if (!lanes.length) return 'Lane checks already proven at this head: none. No lane\'s record was written over the code you are reading, so a lane\'s green checks are not evidence for this branch.';
+  return [
+    `Lane checks already proven at this head (\`${proven.reviewedHead}\`). The runner ran these outside your sandbox, over the same code you are reading, and each exited 0. Do not run them again: cite the task and command as the evidence for a criterion they settle, and do not list them under \`skipped\`. A lane not named here was checked at other code, so its checks prove nothing about this head.`,
+    '',
+    ...lanes.flatMap((lane) => [
+      `- #${lane.taskId}, recorded at \`${lane.commit}\`:`,
+      ...lane.commands.map((command) => `  - \`${command}\``),
+    ]),
+  ].join('\n');
+};
 
 const renderGateBlock = (gate) => {
   if (!gate || !gate.status || gate.status === 'no_commit') return '';

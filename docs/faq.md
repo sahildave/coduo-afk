@@ -100,10 +100,12 @@ See `docs/epic-schema.md` #4 and `README.md`, "Usage".
 
 ## Why can't the verifier block an epic from closing?
 
-By decision, not by omission. `verifierDecision` returns `clean`,
+By decision, not by omission. `verifierDecision` judges a review `clean`,
 `criteria-unmet`, `must-fix` or `inconclusive`, and `closeEpic` closes in all
-four cases — the first two become `completed_with_findings`, the others
-`completed`. The reasoning: the merge has already happened, and the human's
+four cases — `criteria-unmet` and `must-fix` become `completed_with_findings`,
+the others `completed`. When a gate could not run in the review sandbox the
+recommendation reads `unverified`, and the word above is kept beside it as
+`judgement`, which is what the close acts on. The reasoning: the merge has already happened, and the human's
 `gate: after` acceptance (`afk epic <n> --accept=<id>`) is the gate, not the
 review. Findings land in the closeout and the issue comment instead.
 

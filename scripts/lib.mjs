@@ -896,6 +896,12 @@ export const sameGreenBaseline = (record, { headSha: sha, commands }, isCurrent 
   Boolean(record && sha && record.headSha && isCurrent(record.headSha, sha))
   && JSON.stringify(record.commands ?? null) === JSON.stringify(commands);
 
+export const judgementOf = (verifier) => verifier?.judgement ?? verifier?.recommendation ?? null;
+
+export const recommendationWords = (verifier) => verifier?.recommendation === "unverified"
+  ? `\`unverified\` (could not run: ${(verifier.skippedGates ?? []).join(", ") || "gates not named"}; judged \`${verifier.judgement ?? "unknown"}\` from what it could read)`
+  : `\`${verifier?.recommendation ?? "nothing"}\``;
+
 export const reviewIsCurrentAt = (root, verifier, head, exec = run) => Boolean(verifier && !verifier.skipped
   && onlyStatusFlushSince(root, verifier.head ?? null, head ?? null, isReviewInertChange, exec));
 
