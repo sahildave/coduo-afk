@@ -70,6 +70,7 @@ import {
   shouldRetryBuilder,
   supervisorRecord,
   timedOutWithWork,
+  TASK_SUCCESS,
 } from "./scheduler.mjs";
 import {
   branchExists,
@@ -78,6 +79,7 @@ import {
   currentBaseSha,
   hookFailureLines,
   listAfkWorktrees,
+  moveBranchKeepingFiles,
   pruneRoleCwds,
   readLaneVerification,
   removeTaskWorktree,
@@ -92,7 +94,7 @@ import {
   isEpicCheckout,
 } from "./worktree.mjs";
 import { evaluateMergeGuards, guardsNotPassed, guardsPassed, mergeDelegations, renderDelegations, renderGuard } from "./merge-guards.mjs";
-import { builderRunDir, laneResponded, priorAttemptsFor, runBuilder, STAGGER_MAX_WAIT_MS, staggerGate } from "./worker.mjs";
+import { builderRunDir, canResumeSession, laneResponded, priorAttemptsFor, runBuilder, STAGGER_MAX_WAIT_MS, staggerGate } from "./worker.mjs";
 import { addedTasksOnly, describeShapeChange, graphShapeHash } from "./epic.mjs";
 import {
   gateChecklist,
@@ -106,7 +108,7 @@ import { noteLaneDefect, recordIntegrationDefect, recordLaneDefect, renderMidRun
 import { fixedByTitle, lessonCounts, partitionDeferred, partitionFixed, readCloseoutGate, readFixerReport, renderMinorsComment, renderUnpassedLanes, reviewItemsForOwner, unpassedLanes, unpassedTaskIds } from "./fixer.mjs";
 import { isBaselineInertPath } from "./sweep.mjs";
 import { recordBaseline, sharedGreenBaseline } from "./baseline-record.mjs";
-import { appendCloseRow, appendLaunchRow, recordGate } from "./measure.mjs";
+import { appendCloseRow, appendLaunchRow, recordGate, runStopRecorder, STOP_KINDS } from "./measure.mjs";
 import { GATE_HEARTBEAT_MS, gateWaitPath, quietHostLoad, readGateHolder, recordGateWait, renderGateWaits, waitForQuietHost, withGateLock } from "./gate-lock.mjs";
 import { restoreMain, runIntegration } from "./integrate.mjs";
 import { SUPERVISOR_RETRY_TIMEOUT_MS, classifyGateFailure, earnsGateRerun, proposedArgs, recordGateRerun, renderUnrecordedVerdict } from "./supervisor.mjs";
@@ -347,6 +349,7 @@ export const timeoutOutcome = (verification, timeoutMs) => {
 };
 
 const LIMIT_FALLBACK_MS = 5 * 60_000;
+const LIMIT_RESET_MARGIN_MS = 30_000;
 const LIMIT_MAX_SLEEP_MS = 20 * 60_000;
 const LIMIT_TOTAL_MAX_MS = 12 * 60 * 60_000;
 const quotaResetLabel = (epochSec) =>
@@ -848,11 +851,25 @@ export const initialRunState = (dag, takenOver = null) => ({
 const isFinishedWorkWithAFailedCheck = (result) => result?.outcome === "failed"
   && Boolean(builderFailureReason(result.verification)) && !result.verification.revertedProtected?.length;
 
+const FAILED_WITH_KEPT_BRANCH = new Set(["failed", "infra_failed", "blocked"]);
+
 const ALREADY_EXITED = /ESRCH/;
 
 const COMMENT_GONE = /\b404\b|not found/i;
 
-export const runAuto = async ({
+export const runAuto = async (options) => {
+  const runStop = runStopRecorder({ root: options.root ?? process.cwd() });
+  try {
+    return await runAutoUntilStop(options, runStop);
+  } catch (error) {
+    runStop.stopped(STOP_KINDS.fatal, firstLineOf(error));
+    throw error;
+  }
+};
+
+const firstLineOf = (error) => String(error?.message ?? error).split("\n")[0];
+
+const runAutoUntilStop = async ({
   config,
   dag,
   root = process.cwd(),
@@ -904,7 +921,7 @@ export const runAuto = async ({
     group: taskId ? `afk-lane-${taskId}` : event === "orchestrator_fatal" ? "afk-orchestrator-fatal" : "afk-supervisor",
     kind: event ?? "supervisor",
   }),
-}) => {
+}, runStop) => {
   {
     const refusal = herdrRefusal({ runtime, config });
     if (refusal) {
@@ -1044,6 +1061,7 @@ export const runAuto = async ({
   }
 
   const loaded = loadState();
+  const previousLaunch = loaded && { launchedAt: loaded.launchedAt ?? null, orchestratorPid: loaded.orchestratorPid ?? null };
   let state = loaded ?? initialRunState(dag, takenOver);
   if (!loaded && takenOver) saveState(state);
   if (loaded) {
@@ -1290,8 +1308,15 @@ export const runAuto = async ({
   }
 
   const swept = new Set();
-  for (const entry of listAfkWorktrees(root)) {
-    const branch = String(entry.branch).replace("refs/heads/", "");
+  const standingLanes = listAfkWorktrees(root).map((entry) => ({
+    worktree: entry.worktree,
+    branch: String(entry.branch).replace("refs/heads/", ""),
+  }));
+  const standingBranches = new Set(standingLanes.map((lane) => lane.branch));
+  const branchesWithoutWorktree = dag.tasks
+    .filter((task) => !standingBranches.has(taskBranch(task.id)) && !TASK_SUCCESS.has(lifecycleOf(task, state)) && branchExists(root, taskBranch(task.id)))
+    .map((task) => ({ worktree: taskWorktree(root, task.id), branch: taskBranch(task.id), worktreeGone: true }));
+  for (const { worktree, branch, worktreeGone } of [...standingLanes, ...branchesWithoutWorktree]) {
     const id = normalizeId(branch.match(/^afk\/task-(.+)$/)?.[1]);
     const task = dag.tasks.find((candidate) => candidate.id === id);
     if (!task) continue;
@@ -1322,7 +1347,9 @@ export const runAuto = async ({
     }).stdout.trim();
     if (tip && base && tip !== base) {
       const verification = readLaneVerification(root, id, branch);
+      if (worktreeGone && (verification || tip === state.tasks[id].commitSha)) continue;
       if (!laneVerified(verification)) {
+        if (tip === state.tasks[id].keptBranch?.sha && FAILED_WITH_KEPT_BRANCH.has(state.tasks[id].lifecycle)) continue;
         const recoveryPatch = run(
           `git diff --binary ${shellQuote(base)}..${shellQuote(branch)}`,
           { cwd: root },
@@ -1332,22 +1359,30 @@ export const runAuto = async ({
             resolve(afkDir, "recovery", `${id}-unverified-branch.patch`),
             recoveryPatch,
           );
+        const tipIsNew = tip !== state.tasks[id].keptBranch?.sha;
         Object.assign(state.tasks[id], {
           lifecycle: "pending",
           branch,
-          worktree: entry.worktree,
+          worktree,
           baseSha: base,
           recoveredFrom: "unverified_branch",
         });
-        say(
-          `AUTO: retained unverified branch ${branch} and saved its patch; it will be rebuilt before integration.`,
-        );
+        if (tipIsNew) state.tasks[id].retryAt = null;
+        state.integrationQueue = (state.integrationQueue ?? []).filter((queued) => queued !== id);
+        if (verification) {
+          say(`AUTO: ${branch} did not pass its checks; saved its patch, and it will be rebuilt before integration.`);
+          continue;
+        }
+        const commits = Number(run(`git rev-list --count ${shellQuote(`${base}..${tip}`)}`, { cwd: root }).stdout.trim());
+        const keptBranch = { branch, commits, sha: tip, baseSha: base };
+        Object.assign(state.tasks[id], { keptBranch, retryFrom: keptBranch });
+        say(`AUTO: kept unverified branch ${branch} (${commits} commits past base); the builder will continue from it`);
         continue;
       }
       Object.assign(state.tasks[id], {
         lifecycle: "ready_to_integrate",
         branch,
-        worktree: entry.worktree,
+        worktree,
         baseSha: base,
         commitSha: tip,
         taskVerification: compactVerification(verification),
@@ -1431,6 +1466,8 @@ export const runAuto = async ({
   }
 
   atomicWrite(lockPath, `${process.pid}\n`);
+  state.launchedAt = new Date().toISOString();
+  runStop.launched({ at: state.launchedAt, previous: previousLaunch });
   saveState(state);
   const release = () => {
     try {
@@ -1466,6 +1503,7 @@ export const runAuto = async ({
       say(
         "AUTO: preflight failed; no builders were spawned. Fix the above, then rerun.",
       );
+      runStop.stopped(STOP_KINDS.refused, `preflight: ${blockers.map((blocker) => firstLineOf(preflightLine(blocker))).join("; ")}`);
       state.orchestratorPid = null;
       saveState(state);
       release();
@@ -1498,6 +1536,7 @@ export const runAuto = async ({
     const login = spawnSync(auth.cli, auth.loginArgs, { stdio: "inherit" });
     if (login.status !== 0) {
       say("AUTO: login did not complete; aborting before any builder runs.");
+      runStop.stopped(STOP_KINDS.refused, `the ${auth.cli} login did not complete`);
       state.orchestratorPid = null;
       saveState(state);
       release();
@@ -1509,6 +1548,7 @@ export const runAuto = async ({
     const verdict = diskVerdict({ root, config, freeDisk });
     if (verdict.level === "refuse") {
       refuse(`AUTO: ${verdict.line}`);
+      runStop.stopped(STOP_KINDS.refused, verdict.line);
       state.orchestratorPid = null;
       try {
         saveState(state);
@@ -1569,6 +1609,7 @@ export const runAuto = async ({
     const handler = () => {
       if (exiting) return;
       exiting = true;
+      runStop.stopped(STOP_KINDS.signal, signal);
       killLanes();
       if (state.activeIntegrator?.integrationBase)
         try {
@@ -1698,6 +1739,7 @@ export const runAuto = async ({
       if (infisical) {
         say(`AUTO: ${infisical}`);
         say("AUTO: baseline gate not run; no builders were spawned.");
+        runStop.stopped(STOP_KINDS.refused, infisical);
         exitBeforeScheduler();
         return 1;
       }
@@ -1761,6 +1803,7 @@ export const runAuto = async ({
         : `AUTO: baseline check failed before scheduling: ${command}`);
       if (failures.length) say(failures.join("\n"));
       if (tail.length) say(tail.join("\n"));
+      runStop.stopped(STOP_KINDS.redGate, `baseline: ${command}`);
       exitBeforeScheduler();
       return 1;
     }
@@ -1914,24 +1957,70 @@ export const runAuto = async ({
     return Boolean(dispatched) && dispatched.saved === undefined;
   };
 
-  const launchBuilder = (task, startGate = null, dispatchFallback = null, resolved = null) => {
+  const rememberSession = (taskRuntime, resume = null) => {
+    delete taskRuntime.resumeSessionId;
+    delete taskRuntime.resumeLane;
+    if (!resume) return;
+    const { sessionId, ...lane } = resume;
+    Object.assign(taskRuntime, { resumeSessionId: sessionId, resumeLane: lane });
+  };
+  const canResumeLane = (taskId) => {
+    const taskRuntime = state.tasks[taskId];
+    const worktree = taskWorktree(root, taskId);
+    return Boolean(taskRuntime.baseSha) && taskRuntime.worktree === worktree && existsSync(worktree)
+      && canResumeSession(config, taskRuntime.resumeLane?.agent?.backend)
+      && run("git branch --show-current", { cwd: worktree }).stdout.trim() === taskBranch(taskId);
+  };
+  const LANE = { RESUME: "resume", FRESH: "fresh", STOPPED: "stopped" };
+  const prepareResume = (task) => {
+    const taskRuntime = state.tasks[task.id];
+    if (!taskRuntime?.resumeSessionId) return LANE.FRESH;
+    if (!canResumeLane(task.id)) {
+      say(`AUTO: cannot resume builder ${task.id}'s session ${taskRuntime.resumeSessionId}: its worktree is gone or changed, or this run does not use Claude directly. Starting a fresh builder.`);
+      rememberSession(taskRuntime);
+      return LANE.FRESH;
+    }
+    try {
+      createTaskWorktree({ root, id: task.id, baseSha: taskRuntime.baseSha, setup: config.worktreeSetup });
+      return LANE.RESUME;
+    } catch (error) {
+      if (isDiskFull(error)) {
+        failLaneOnFullDisk(task.id, error, "worktree bootstrap");
+        return LANE.STOPPED;
+      }
+      say(`AUTO: worktree setup failed on builder ${task.id}'s kept worktree — ${error.message}. Starting a fresh builder.`);
+      if (lastAttemptIsUnsaved(taskRuntime) && !saveAttemptOrKeepLane(task.id)) return LANE.STOPPED;
+      rememberSession(taskRuntime);
+      return resetForRetry(task.id, taskRuntime) ? LANE.FRESH : LANE.STOPPED;
+    }
+  };
+  const resumedRoute = ({ agent, backendFallbackReason }) => ({
+    backend: agent.backend,
+    model: agent.model,
+    reasoningEffort: agent.reasoningEffort,
+    reason: backendFallbackReason ?? "resumes its session after the limit",
+    fallback: Boolean(backendFallbackReason),
+  });
+
+  const launchBuilder = (task, startGate = null, dispatchFallback = null, resolved = null, resuming = false) => {
     const taskRuntime = (state.tasks[task.id] ??= {
       lifecycle: "pending",
       builderAttempt: 0,
       integrationAttempt: 0,
     });
-    const savedAttempt = taskRuntime.retryFrom ?? null;
-    const baseSha = savedAttempt?.baseSha
+    const resume = resuming ? { ...taskRuntime.resumeLane, sessionId: taskRuntime.resumeSessionId } : null;
+    const savedAttempt = resume ? null : taskRuntime.retryFrom ?? null;
+    const baseSha = (resume ? taskRuntime.baseSha : savedAttempt?.baseSha)
       ?? state.activeIntegrator?.integrationBase ?? currentBaseSha(root, baseBranch);
     const branch = taskBranch(task.id);
     const worktree = taskWorktree(root, task.id);
     const setup = config.worktreeSetup;
-    if (lastAttemptIsUnsaved(taskRuntime) && !saveAttemptOrKeepLane(task.id)) return;
+    if (!resume && lastAttemptIsUnsaved(taskRuntime) && !saveAttemptOrKeepLane(task.id)) return;
     try {
-      if (savedAttempt || existsSync(worktree) || branchExists(root, branch)) {
+      if (!resume && (savedAttempt || existsSync(worktree) || branchExists(root, branch))) {
         createTaskWorktree({ root, id: task.id, baseSha, setup });
         resetTaskWorktree({ worktree, baseSha: savedAttempt?.sha ?? baseSha, root, setup });
-      } else {
+      } else if (!resume) {
         const lane = createTaskWorktree({ root, id: task.id, baseSha, setup });
         const bootstrapped = [
           ...lane.setup.linked.map((entry) => `linked ${entry}`),
@@ -1949,10 +2038,11 @@ export const runAuto = async ({
     taskRuntime.builderAttempt = (taskRuntime.builderAttempt ?? 0) + 1;
     taskRuntime.builderDispatchAttempt = (taskRuntime.builderDispatchAttempt ?? 0) + 1;
     const dispatchAttempt = taskRuntime.builderDispatchAttempt;
-    const route = builderRoute(resolved ?? state.builderRouting?.assignments?.[task.id], {
+    const route = resume ? resumedRoute(resume) : builderRoute(resolved ?? state.builderRouting?.assignments?.[task.id], {
       fallbackReason: dispatchFallback ?? taskRuntime.codexFallbackReason ?? null,
     });
     const asked = roleAgent(roleFor("implementer"), config, route?.backend);
+    const interruptedTier = resume ? taskRuntime.builderRuns?.at(-1)?.tier : null;
     (taskRuntime.builderRuns ??= []).push({
       attempt: taskRuntime.builderAttempt,
       dispatch: dispatchAttempt,
@@ -1960,6 +2050,7 @@ export const runAuto = async ({
       model: route?.model ?? asked.model ?? null,
       reason: route?.reason ?? null,
       ...(resolved?.tier ? { tier: route?.fallback ? "critical" : resolved.tier } : {}),
+      ...(interruptedTier ? { tier: interruptedTier } : {}),
       outcome: null,
     });
     Object.assign(taskRuntime, {
@@ -1984,7 +2075,7 @@ export const runAuto = async ({
     saveState(state);
     const current = taskRuntime.builderRuns.at(-1);
     say(
-      `AUTO: builder ${task.id} attempt ${taskRuntime.builderAttempt} started${route ? ` on ${current.backend}/${current.model ?? "default"}${route.reason ? ` (${route.reason})` : ""}` : ""} at ${baseSha.slice(0, 8)} in ${worktree}${savedAttempt ? `, from attempt ${savedAttempt.attempt}'s saved work` : ""}.`,
+      `AUTO: builder ${task.id} attempt ${taskRuntime.builderAttempt} started${route ? ` on ${current.backend}/${current.model ?? "default"}${route.reason ? ` (${route.reason})` : ""}` : ""} at ${baseSha.slice(0, 8)} in ${worktree}${savedAttempt ? `, from ${savedAttempt.branch ? `the kept branch at ${savedAttempt.sha.slice(0, 8)}` : `attempt ${savedAttempt.attempt}'s saved work`}` : ""}${resume ? `, resuming session ${resume.sessionId} on its kept worktree` : ""}.`,
     );
     const promise = builder({
       root,
@@ -2003,7 +2094,8 @@ export const runAuto = async ({
       customInstructions,
       ledgerNotes: ledgerFor(task.id),
       startGate,
-      priorAttempts: priorAttemptsFor({
+      ...(resume ? { resume } : {}),
+      priorAttempts: resume ? null : priorAttemptsFor({
         root,
         taskId: task.id,
         attempt: taskRuntime.builderAttempt,
@@ -2066,6 +2158,12 @@ export const runAuto = async ({
   };
 
   const prepareBuilder = (task, startGate = null) => {
+    const lane = prepareResume(task);
+    if (lane === LANE.STOPPED) return;
+    if (lane === LANE.RESUME) {
+      launchBuilder(task, startGate, null, null, true);
+      return;
+    }
     const taskRuntime = state.tasks[task.id];
     const assignment = state.builderRouting?.assignments?.[task.id];
     let resolved = null;
@@ -2331,7 +2429,7 @@ export const runAuto = async ({
   const retryDelay = (rateLimit, taskRuntime) => {
     const resetMs =
       typeof rateLimit?.resetsAt === "number"
-        ? rateLimit.resetsAt * 1000 - Date.now() + 30_000
+        ? rateLimit.resetsAt * 1000 - Date.now() + LIMIT_RESET_MARGIN_MS
         : LIMIT_FALLBACK_MS;
     const delay = Math.max(1000, Math.min(LIMIT_MAX_SLEEP_MS, resetMs));
     taskRuntime.rateLimitWaitedMs = (taskRuntime.rateLimitWaitedMs ?? 0) + delay;
@@ -2347,6 +2445,15 @@ export const runAuto = async ({
       say(`AUTO: stopped ${label} pid ${fate.pid} after a full disk: ${fate.fate}.`);
       if (fate.fate === "still running after SIGTERM" || (fate.fate.startsWith("signal failed") && processAlive(fate.pid)))
         throw new Error(`${label} pid ${fate.pid} is still running (${fate.fate}); refusing to reuse its worktree.`);
+    }
+  };
+  const returnBranchToKeptTip = (taskId) => {
+    const { keptBranch, worktree } = state.tasks[taskId];
+    if (!keptBranch || !existsSync(worktree ?? "")) return;
+    try {
+      moveBranchKeepingFiles({ worktree, sha: keptBranch.sha });
+    } catch (error) {
+      say(`AUTO: could not put ${keptBranch.branch} back at its kept commit ${keptBranch.sha} — ${error.message}`);
     }
   };
   const failLaneOnFullDisk = (taskId, error, where) => {
@@ -2365,6 +2472,7 @@ export const runAuto = async ({
       say(`AUTO: builder ${taskId} failed during ${where} — ${error.message}. Left unmarked (infra_failed); fix it, then \`afk reset ${taskId}\`.`);
     }
     recordOutcome(taskId, true, 0, { neverReachedApi: true });
+    returnBranchToKeptTip(taskId);
     saveState(state);
   };
   const resetForRetry = (taskId, taskRuntime) => {
@@ -2399,6 +2507,7 @@ export const runAuto = async ({
       if (ran?.model) thisRun.model = ran.model;
       thisRun.outcome = result.outcome;
     }
+    rememberSession(taskRuntime, result.outcome === "rate_limited" ? result.resume : null);
     if (result.verification?.agentStillRunning) {
       taskRuntime.lifecycle = "infra_failed";
       halted = `builder ${taskId} agent is still running in its Herdr pane`;
@@ -2427,6 +2536,7 @@ export const runAuto = async ({
     }
     if (result.outcome === "ready_to_integrate") {
       delete taskRuntime.retryFrom;
+      delete taskRuntime.keptBranch;
       Object.assign(taskRuntime, {
         lifecycle: "ready_to_integrate",
         commitSha: result.commitSha,
@@ -2439,6 +2549,12 @@ export const runAuto = async ({
       const laneDefect = recordLaneDefect(state, { taskId, taskRuntime, verification: result.verification, attempt: taskRuntime.builderAttempt });
       if (laneDefect)
         say(`AUTO: builder ${taskId}'s retry fixed its red lane check \`${laneDefect.command}\`; recorded as a mid-run defect (${laneDefect.lesson ? "lesson given" : "Lesson: missing"}).`);
+    } else if (result.resumeFailed) {
+      taskRuntime.lifecycle = "pending";
+      taskRuntime.retryAt = Date.now();
+      taskRuntime.builderAttempt--;
+      if (resetForRetry(taskId, taskRuntime))
+        say(`AUTO: builder ${taskId}'s resumed session never reached the API (exit ${result.verification?.agentExitCode ?? "unknown"}); reset its worktree and starting a fresh builder.`);
     } else if (codexLaneFallback && shouldRetryBuilder(taskRuntime.builderAttempt, maxBuilderRetries)) {
       taskRuntime.lifecycle = "pending";
       taskRuntime.retryAt = Date.now();
@@ -2447,7 +2563,8 @@ export const runAuto = async ({
         say(`AUTO: builder ${taskId} on Codex failed: ${codexLaneFallback}.`);
     } else if (result.outcome === "rate_limited" && !codexLaneFallback && quotaExhaustedUntil(result.rateLimit, taskRuntime.rateLimitWaitedMs ?? 0, LIMIT_TOTAL_MAX_MS)) {
       taskRuntime.lifecycle = "infra_failed";
-      say(`AUTO: builder ${taskId}: quota exhausted until ${quotaResetLabel(result.rateLimit.resetsAt)}; not retrying. Left unmarked (infra_failed); \`afk reset ${taskId}\` after the reset.`);
+      if (taskRuntime.resumeSessionId) taskRuntime.retryAt = result.rateLimit.resetsAt * 1000 + LIMIT_RESET_MARGIN_MS;
+      say(`AUTO: builder ${taskId}: quota exhausted until ${quotaResetLabel(result.rateLimit.resetsAt)}; not retrying. Left unmarked (infra_failed); \`afk reset ${taskId}\` after the reset${taskRuntime.resumeSessionId ? ` resumes session ${taskRuntime.resumeSessionId} on its kept worktree` : ""}.`);
     } else if (result.outcome === "rate_limited" && !codexLaneFallback) {
       const delay = retryDelay(result.rateLimit, taskRuntime);
       if (taskRuntime.rateLimitWaitedMs > LIMIT_TOTAL_MAX_MS) {
@@ -2458,9 +2575,9 @@ export const runAuto = async ({
         taskRuntime.lifecycle = "pending";
         taskRuntime.retryAt = Date.now() + delay;
         taskRuntime.builderAttempt--;
-        if (resetForRetry(taskId, taskRuntime))
+        if (taskRuntime.resumeSessionId || resetForRetry(taskId, taskRuntime))
           say(
-            `AUTO: builder ${taskId} rate-limited; retrying independently in ${Math.ceil(delay / 60000)}m.`,
+            `AUTO: builder ${taskId} rate-limited; retrying independently in ${Math.ceil(delay / 60000)}m${taskRuntime.resumeSessionId ? `, resuming session ${taskRuntime.resumeSessionId} on its kept worktree` : ""}.`,
           );
       }
     } else if (result.outcome === "blocked" && !codexLaneFallback && neverReachedApi(result.verification)) {
@@ -2517,9 +2634,10 @@ export const runAuto = async ({
       taskRuntime.lifecycle = "pending";
       taskRuntime.retryAt = Date.now();
       if (thisRun?.saved && isFinishedWorkWithAFailedCheck(result)) taskRuntime.retryFrom = thisRun.saved;
+      else if (taskRuntime.keptBranch) taskRuntime.retryFrom = taskRuntime.keptBranch;
       else delete taskRuntime.retryFrom;
       if (resetForRetry(taskId, taskRuntime))
-        say(`AUTO: builder ${taskId} failed${reason ? ` — ${reason}` : ""}; retrying with a fresh agent process${taskRuntime.retryFrom ? " from its saved work" : ""}.`);
+        say(`AUTO: builder ${taskId} failed${reason ? ` — ${reason}` : ""}; retrying with a fresh agent process${taskRuntime.retryFrom ? ` from ${taskRuntime.retryFrom.branch ? "the kept branch" : "its saved work"}` : ""}.`);
     } else {
       const reason = builderFailureReason(result.verification);
       say(`AUTO: builder ${taskId} failed after ${maxBuilderRetries} ${maxBuilderRetries === 1 ? "retry" : "retries"}${reason ? ` — ${reason}` : ""}.`);
@@ -2540,6 +2658,7 @@ export const runAuto = async ({
         branch: taskRuntime.branch ?? null,
       });
     }
+    if ((FAILED_WITH_KEPT_BRANCH.has(taskRuntime.lifecycle) || taskRuntime.lifecycle === "pending") && !result.commitSha) returnBranchToKeptTip(taskId);
     saveState(state);
   };
 
@@ -3112,7 +3231,7 @@ export const runAuto = async ({
 
   const refreshEpicPr = async (verifierReport, { passedCommit = null } = {}) => {
     try {
-      const { applyPrDelivery, ensureDraftPr, renderPrOutcome } = await import("./pr.mjs");
+      const { applyPrDelivery, ensureDraftPr, recordPrOpened, renderPrOutcome } = await import("./pr.mjs");
       const outcome = ensureDraftPr({
         root,
         repo: currentRepo(root),
@@ -3127,7 +3246,8 @@ export const runAuto = async ({
       const line = renderPrOutcome(outcome);
       if (line) say(`AUTO: ${line}`);
       for (const warning of outcome.warnings ?? []) say(`AUTO: ${warning}`);
-      if (applyPrDelivery(state, outcome)) saveState(state);
+      const changed = [applyPrDelivery(state, outcome), recordPrOpened(state, outcome, pr)];
+      if (changed.some(Boolean)) saveState(state);
     } catch (error) {
       say(`AUTO: could not refresh the epic's draft PR (${error.message}).`);
     }
@@ -3354,6 +3474,7 @@ export const runAuto = async ({
     close.reason = outcome.reason;
     close.closedAt ??= new Date().toISOString();
     saveState(state);
+    await prRefresh;
     await appendCloseRow({ root, once: true, say });
     await sweepEpicArtefacts();
     close.lifecycle = "closed";
@@ -3546,8 +3667,15 @@ export const runAuto = async ({
       say(`AUTO: ${parked.join(", ")} parked after a full disk during integration; free space, then restart.`);
       exitCode = 1;
     }
+    const outcomeAtStop = explicitTaskId ? null : epicOutcome(dag, state);
+    if (halted) runStop.stopped(STOP_KINDS.halt, halted);
+    else if (parked.length) runStop.stopped(STOP_KINDS.halt, `full disk during the integration of ${parked.join(", ")}`);
+    else if (outcomeAtStop?.status === "awaiting_acceptance" || (gatedReady.length && !["complete", "incomplete"].includes(outcomeAtStop?.status)))
+      runStop.stopped(STOP_KINDS.humanGate, `waiting on ${[...gatedReady, ...(outcomeAtStop?.awaiting ?? [])].join(", ")}`);
+    else runStop.stopped(STOP_KINDS.finished, outcomeAtStop?.reason ?? `task ${explicitTaskId}`);
   } catch (error) {
-    const message = String(error?.message ?? error).split("\n")[0];
+    const message = firstLineOf(error);
+    runStop.stopped(STOP_KINDS.fatal, message);
     const at = new Date().toISOString();
     try {
       notify("orchestrator exited", `${at}: ${message}`, "orchestrator_fatal");

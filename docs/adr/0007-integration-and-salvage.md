@@ -682,7 +682,7 @@ first, before `--lesson` existed.
 
 ### `scripts/salvage.test.mjs`: `assert.equal(laneVerified(readLaneVerification(fx.repo, '110', 'afk/task-110')), false);`
 
-The gap: the tip has no note, so the restart path would rebuild the lane.
+The gap: the tip has no note, so the restart path would send it to a builder and the lane checks again.
 
 ### `scripts/salvage.test.mjs`: `assert.equal(note.agent, null);`
 
