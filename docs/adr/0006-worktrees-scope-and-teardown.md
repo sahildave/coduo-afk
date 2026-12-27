@@ -940,7 +940,20 @@ direction: closed. A missed cleanup costs disk; a wrong one costs a checkout.
 `main` is the clone's main checkout (`mainCheckout` in lib.mjs). In
 the flat layout the checkout IS the parent, and that is what is returned.
 
-### `scripts/worktree.mjs`: `export const createEpicWorktree = ({ root, branch, epicId, setup }) => {`
+### `scripts/worktree.mjs`: `const epicWorktreeSetup = ({ root, worktree }) => {`
+
+The epic worktree is set up by the `worktreeSetup` of the branch checked out in it, read after
+the checkout. The launching checkout can be on another branch: Riverbend's epic #42 was
+launched from `main` with `--base` on a branch that added `npm ci --prefix web`, so nothing
+was installed and every integration failed on a missing package. `createEpicWorktree` takes no
+setup from its caller, so no caller can pass the wrong one.
+
+A branch with no config file (a project that does not track `.afk-setup/`) falls back to the
+launching checkout's: a worktree with no setup is the worse error, and it shows only at the
+first integration. A config that is there and does not load stops the launch, named by its full
+path, because the file to fix is not the one in the launching checkout.
+
+### `scripts/worktree.mjs`: `export const createEpicWorktree = ({ root, branch, epicId }) => {`
 
 The epic's own worktree, checked out on `branch`. Idempotent: a restart finds
 the worktree from the first run and reuses it.

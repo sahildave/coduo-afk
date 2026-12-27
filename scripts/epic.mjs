@@ -999,11 +999,11 @@ const cliEpic = async ({
     }
     console.log(`EPIC: created ${branch} from ${takenOver?.age ? "origin" : baseBranch}.`);
   }
+  let worktreeSetup = config.worktreeSetup;
   if (useWorktree) {
     try {
-      const made = createEpicWorktree({
-        root, branch, epicId: report.epic.id, setup: config.worktreeSetup,
-      });
+      const made = createEpicWorktree({ root, branch, epicId: report.epic.id });
+      worktreeSetup = made.worktreeSetup;
       console.log(
         `EPIC: ${made.reused ? "reusing" : "created"} the epic worktree at ${made.worktree}`
         + ` on ${branch}; ${root} is untouched.`,
@@ -1038,7 +1038,7 @@ const cliEpic = async ({
 
   try {
     return await runAuto({
-      config: { ...config, maxParallel: report.effectiveMaxParallel },
+      config: { ...config, worktreeSetup, maxParallel: report.effectiveMaxParallel },
       dag: report.dag,
       root: runRoot,
       baseBranch: branch,

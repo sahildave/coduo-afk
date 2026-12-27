@@ -472,7 +472,7 @@ export const cliWaveRun = async ({
 
     let worktree;
     try {
-      ({ worktree } = makeWorktree({ root, branch: id, epicId: id, setup: config.worktreeSetup }));
+      ({ worktree } = makeWorktree({ root, branch: id, epicId: id }));
     } catch (error) {
       say(`WAVE: ${error.message}`);
       return 1;
