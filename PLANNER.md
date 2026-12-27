@@ -410,8 +410,10 @@ the serialized merger mutates task code on it. Runtime state and live logs are a
 under the gitignored `.afk/` directory, which the project must have in `.gitignore`. The runner's
 verification records never enter the tree: a lane's `verification.json` is a git note on its task
 commit (`refs/notes/afk-verification/<id>`), and the integration record stays under `.afk/runs/` —
-so a file-based gate (`prettier --check`, `eslint`) over the repo root meets nothing the runner wrote,
-and no `.prettierignore` entry is needed. At close, the runner removes the epic's own `.afk-runs/<id>/`
+so a file-based gate (`prettier --check`, `eslint`) over the repo root meets none of those records.
+It does meet `docs/progress/<epic>.md`, which the runner commits with unpadded tables: a repo whose
+format check covers Markdown must ignore `docs/progress/` (a `.prettierignore` entry, or the
+formatter's own ignore list), or that check fails on the runner's file. At close, the runner removes the epic's own `.afk-runs/<id>/`
 (a lane's `ACTION-REQUIRED.md`, if any) and `.agents/evidence/<id>/` in a final commit, after the
 closeout review has read them. The Orchestrator publishes the images on the PR's Artifacts tab from the
 commit before that one.
