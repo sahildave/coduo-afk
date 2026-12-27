@@ -475,7 +475,7 @@ test("`afk validate` opens no PR, and creates nothing at all", () => {
   assert.ok(calls.length > 0, "validate did call gh — this fake is really in use");
   for (const call of calls) {
     assert.ok(
-      /^api repos\/owner\/afk\/issues\/255(\/sub_issues\?per_page=100&page=1)?$/.test(call),
+      /^api repos\/owner\/afk\/(issues\/255(\/sub_issues\?per_page=100&page=1)?|releases\?per_page=100&page=1)$/.test(call),
       `validate made a non-read-only gh call: ${call}`,
     );
   }

@@ -8,7 +8,7 @@ import { mergeVerb, verdictMarker } from "./merge.mjs";
 import { closeoutGatePath, fixerReportPath } from "./fixer.mjs";
 import { verifierReportPath } from "./verifier.mjs";
 import { prMarker } from "./pr.mjs";
-import { restPull } from "./test-helpers.mjs";
+import { restPull, restRelease } from "./test-helpers.mjs";
 
 const EPIC = "186";
 const REPO = "acme/app";
@@ -103,7 +103,7 @@ const makeRun = ({
   return { dir, root, origin, head };
 };
 
-const CONFIG = { oneWayDoors: { migrations: ["migrations/**"] }, launchStatus: "pre-launch" };
+const CONFIG = { oneWayDoors: { migrations: ["migrations/**"] } };
 
 const fakeGh = (script) => {
   const calls = [];
@@ -153,7 +153,7 @@ const MERGE_COMMITS = {
 };
 const MERGE_SHA = "feedfacefeedfacefeedfacefeedfacefeedface";
 
-const script = (fx, { checks = [{ name: "test", state: "SUCCESS" }], pr = {}, comments = [], prComments = null, omit = [], mergeChecks = null, statuses = () => [], headAfterReady = null } = {}) => {
+const script = (fx, { checks = [{ name: "test", state: "SUCCESS" }], pr = {}, comments = [], prComments = null, omit = [], mergeChecks = null, statuses = () => [], headAfterReady = null, releases = [] } = {}) => {
   let merged = false;
   let readied = false;
   const fields = prFields(fx, pr);
@@ -175,6 +175,7 @@ const script = (fx, { checks = [{ name: "test", state: "SUCCESS" }], pr = {}, co
     ["merged-pulls", /^gh api 'repos\/acme\/app\/pulls\?state=closed/, { stdout: JSON.stringify(MERGED_PULLS) }],
     ["merge-commits", /^gh api 'repos\/acme\/app\/commits\/merged-/, (command) => ({ stdout: JSON.stringify(MERGE_COMMITS[/merged-(\d+)/.exec(command)[1]]) })],
     ["find-pr", /^gh api 'repos\/acme\/app\/pulls\?/, { stdout: JSON.stringify([restPull({ number: PR, headRefOid: fields.headRefOid })]) }],
+    ["releases", /^gh api 'repos\/acme\/app\/releases\?/, { stdout: JSON.stringify(releases) }],
     ["comment", ISSUE_COMMENT, { stdout: "{}" }],
     ["ready", READY_CALL, () => { readied = true; return {}; }],
     ["merge", MERGE_CALL, () => { merged = true; return { stdout: JSON.stringify({ merged: true, sha: MERGE_SHA }) }; }],
@@ -307,7 +308,7 @@ const FAILURES = [
   ["ci-green", { gh: { checks: [{ name: "test", state: "FAILURE" }] } }],
   ["trial-merge", { run: { headFiles: { "shared.txt": "feat\n" }, mainAfter: { "shared.txt": "main\n" } } }],
   ["one-way-door-paths", { run: { headFiles: { "migrations/001.sql": "drop table x;\n" } } }],
-  ["launch-status", { config: { oneWayDoors: CONFIG.oneWayDoors } }],
+  ["launch-status", { gh: { releases: [restRelease("v1.5.0", "2026-11-02")] } }],
   ["walkthrough", {
     run: {
       state: (s) => ({
@@ -446,11 +447,11 @@ test("a timed-out probe is red too", async () => {
 test("a launched project with no probe declared is refused before any merge", async () => {
   const fx = makeRun();
   try {
-    const gh = fakeGh(script(fx));
-    const config = { ...CONFIG, launchStatus: "launched", merge: { userFacing: ["app/**"] } };
+    const gh = fakeGh(script(fx, { releases: [restRelease("v1.5.0", "2026-11-02")] }));
+    const config = { ...CONFIG, launchStatus: "pre-launch", merge: { userFacing: ["app/**"] } };
     const { code, out } = await drive(fx, { gh, config });
     assert.equal(code, 1);
-    assert.match(out, /^FAIL launch-status: launched, and no `merge.healthProbe` is declared/m);
+    assert.match(out, /^FAIL launch-status: launched: release v1\.5\.0, 2026-11-02, and no `merge.healthProbe` is declared/m);
     assert.equal(count(gh.calls, MERGE_CALL), 0);
   } finally {
     cleanup(fx);

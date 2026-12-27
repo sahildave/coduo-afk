@@ -163,7 +163,7 @@ export const buildLaunchRow = ({ project, dag, config = {}, baseSha = null, at =
     release: release && (release.task || release.accept?.length)
       ? { task: release.task ?? null, accept: release.accept ?? [] }
       : null,
-    forecast: forecast ?? buildForecast({ spec: { tasks }, config }),
+    forecast: forecast ?? buildForecast({ spec: { tasks } }),
     ...builderMeasures(state),
   };
 };

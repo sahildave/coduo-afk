@@ -402,7 +402,10 @@ never marks the PR ready itself: `--dry-run` writes nothing.
 
 > 8. Pre-launch, or launched under the user-facing rule with a health probe.
 
-### `scripts/merge-guards.mjs`: `if (!facing.length) return pass(name, "launched; no changed path is user-facing");`
+The status comes from GitHub Releases over the changed paths, never from config
+(`scripts/launch-status.mjs`, `docs/adr/0013-plan-review-and-stop-forecast.md`).
+
+### `scripts/merge-guards.mjs`: `if (!facing.length) return pass(name, `${status}; no changed path is user-facing`);`
 
 > (a) nothing a user sees changed.
 

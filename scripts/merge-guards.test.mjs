@@ -21,7 +21,7 @@ import { parseDelegateFlags } from "./epic.mjs";
 import { runAuto } from "./auto.mjs";
 import { freePort } from "./free-port.mjs";
 import { sweepRunArtefacts } from "./sweep.mjs";
-import { readConfig, restPull, writeConfig } from "./test-helpers.mjs";
+import { readConfig, restPull, restRelease, writeConfig } from "./test-helpers.mjs";
 
 process.env.AFK_WORKTREE_ROOT ??= mkdtempSync(join(tmpdir(), "afk-guards-worktrees-"));
 process.env.AFK_EPIC_ROOT ??= join(process.env.AFK_WORKTREE_ROOT, "epics");
@@ -139,6 +139,8 @@ const fakeGh = (script = []) => {
 };
 const prList = [/^gh api 'repos\/[^']+\/pulls\?/, { stdout: JSON.stringify([restPull({ number: 42 })]) }];
 const readyPrList = [prList[0], { stdout: JSON.stringify([restPull({ number: 42, isDraft: false })]) }];
+const releasesAre = (...rows) => [/\/releases\?/, { stdout: JSON.stringify(rows) }];
+const FULL_RELEASE = restRelease("v1.5.0", "2026-11-02");
 const HEAD_CHECKS = /\/commits\/\/(check-runs|status)\?/;
 const NO_WORKFLOWS = [/\/actions\/runs\?/, { stdout: JSON.stringify({ total_count: 0, workflow_runs: [] }) }];
 const asRun = ({ name, state }) => {
@@ -156,10 +158,10 @@ const ctxFor = (fx, extra = {}) => ({
   epicId: EPIC,
   taskId: GATE,
   state: stateAt(fx.head),
-  config: { ...DOORS, launchStatus: "pre-launch" },
+  config: DOORS,
   base: "main",
   repo: REPO,
-  gh: fakeGh(),
+  gh: fakeGh([releasesAre()]),
   ...extra,
 });
 const guard = (name, fx, extra) => evaluateGuard(name, ctxFor(fx, extra));
@@ -251,7 +253,7 @@ test("a missing fixer report, an unparseable one, no review, and no door globs e
     }
 
     for (const name of ["must-fix-one-way", "one-way-door-paths"]) {
-      const result = guard(name, fx, { config: { launchStatus: "pre-launch" } });
+      const result = guard(name, fx, { config: {} });
       assert.equal(result.status, "fail", name);
       assert.match(result.evidence, /no one-way doors declared, cannot tell/, name);
     }
@@ -366,7 +368,7 @@ test("ci-green: a ready PR where no check ran fails; one success beside a skippe
 test("ci-green: with `merge.ci: none`, all checks skipped is decided by the green gate at the head, draft or ready", () => {
   const fx = makeRepo();
   try {
-    const none = { ...DOORS, launchStatus: "pre-launch", merge: { ci: "none" } };
+    const none = { ...DOORS, merge: { ci: "none" } };
     const allSkipped = (list) => guard("ci-green", fx, { config: none, gh: fakeGh([list, checks([{ name: "deploy", state: "SKIPPED" }])]) });
     for (const list of [prList, readyPrList]) {
       const noGate = allSkipped(list);
@@ -540,7 +542,7 @@ test("ci-green: earlier checks that cannot all be read are not counted, and the 
 test("ci-green: zero checks with `merge.ci: none` passes on a green gate at the head, and fails without one", () => {
   const fx = makeRepo();
   try {
-    const none = { ...DOORS, launchStatus: "pre-launch", merge: { ci: "none" } };
+    const none = { ...DOORS, merge: { ci: "none" } };
     const gh = () => fakeGh([prList, checks([])]);
     const noGate = guard("ci-green", fx, { config: none, gh: gh() });
     assert.equal(noGate.status, "fail");
@@ -601,25 +603,82 @@ test("one-way-door-paths fails on a changed path behind a door, naming it", () =
 
 const launched = (merge = {}) => ({
   ...DOORS,
-  launchStatus: "launched",
   merge: { healthProbe: "curl -fsS localhost/health", userFacing: ["ui/**"], screenshotBaselines: ["ui/baselines/**"], ...merge },
 });
 
-test("launch-status: pre-launch passes; undeclared, unknown, or launched without a probe or userFacing fails", () => {
+const launchedGuard = (fx, extra = {}) => guard("launch-status", fx, { config: launched(), gh: fakeGh([releasesAre(FULL_RELEASE)]), ...extra });
+const launchGuard = (fx, rows, config = DOORS) => guard("launch-status", fx, { config, gh: fakeGh([releasesAre(...rows)]) });
+const preRelease = (tag, publishedAt) => restRelease(tag, publishedAt, { prerelease: true });
+
+test("launch-status: a repository with only pre-releases and drafts is pre-launch", () => {
   const fx = makeRepo();
   try {
-    assert.equal(guard("launch-status", fx).status, "pass");
+    const result = launchGuard(fx, [preRelease("v0.9.0", "2026-10-01"), { ...restRelease("v1.0.0", "2026-10-02"), draft: true, published_at: null }]);
+    assert.equal(result.status, "pass", result.evidence);
+    assert.equal(result.evidence, "pre-launch: only pre-releases, newest v0.9.0, 2026-10-01");
+  } finally {
+    cleanup(fx);
+  }
+});
+
+test("launch-status: a repository with a full release is launched, whatever config says, and needs a probe and userFacing", () => {
+  const fx = makeRepo();
+  try {
     const cases = [
-      [{ ...DOORS }, /`launchStatus` is not declared/],
-      [{ ...DOORS, launchStatus: "beta" }, /neither pre-launch nor launched/],
-      [{ ...DOORS, launchStatus: "launched", merge: { userFacing: ["ui/**"] } }, /no `merge.healthProbe`/],
-      [{ ...DOORS, launchStatus: "launched", merge: { healthProbe: "true" } }, /no `merge.userFacing` is declared/],
+      [{ ...DOORS, launchStatus: "pre-launch" }, /^launched: release v1\.5\.0, 2026-11-02, and no `merge.healthProbe` is declared$/],
+      [{ ...DOORS, merge: { userFacing: ["ui/**"] } }, /no `merge.healthProbe`/],
+      [{ ...DOORS, merge: { healthProbe: "true" } }, /no `merge.userFacing` is declared/],
     ];
     for (const [config, cause] of cases) {
-      const result = guard("launch-status", fx, { config });
+      const result = launchGuard(fx, [preRelease("v1.6.0-beta", "2026-11-09"), FULL_RELEASE, restRelease("v1.4.0", "2026-10-02")], config);
       assert.equal(result.status, "fail", JSON.stringify(config));
       assert.match(result.evidence, cause);
     }
+  } finally {
+    cleanup(fx);
+  }
+});
+
+test("launch-status: releases or a repository name GitHub does not answer for count as launched", () => {
+  const fx = makeRepo();
+  try {
+    const down = () => ({ status: 1, stdout: "", stderr: "error connecting to api.github.com" });
+    for (const extra of [{}, { repo: undefined }]) {
+      const result = guard("launch-status", fx, { config: { ...DOORS, launchStatus: "pre-launch" }, gh: down, ...extra });
+      assert.equal(result.status, "fail");
+      assert.match(result.evidence, /^launched: GitHub releases could not be read \(.*error connecting to api\.github\.com\), and no `merge.healthProbe`/);
+    }
+  } finally {
+    cleanup(fx);
+  }
+});
+
+test("launch-status: in a monorepo each app is decided from its own tag prefix, and shared code from every app", () => {
+  const rows = [restRelease("mico/v1.0.0", "2026-11-02"), preRelease("calendar/v0.3.0", "2026-12-01")];
+  const cases = [
+    [{ "apps/calendar/Sources/App.swift": "1\n", "docs/progress.md": "# progress\n" }, "pass", /^pre-launch: calendar has only pre-releases, newest calendar\/v0\.3\.0, 2026-12-01$/],
+    [{ "apps/mico/Sources/App.swift": "1\n" }, "fail", /^launched: release mico\/v1\.0\.0, 2026-11-02, and no/],
+    [{ "apps/calendar/App.swift": "1\n", "apps/mico/App.swift": "1\n" }, "fail", /^launched: release mico\/v1\.0\.0/],
+    [{ "packages/ui/calendar/Button.swift": "1\n" }, "fail", /^launched: release mico\/v1\.0\.0/],
+  ];
+  for (const [headFiles, status, evidence] of cases) {
+    const fx = makeRepo({ headFiles });
+    try {
+      const result = launchGuard(fx, rows);
+      assert.equal(result.status, status, result.evidence);
+      assert.match(result.evidence, evidence);
+    } finally {
+      cleanup(fx);
+    }
+  }
+});
+
+test("launch-status: a config that says launched over a derived pre-launch is named in the evidence", () => {
+  const fx = makeRepo();
+  try {
+    const result = launchGuard(fx, [], { ...DOORS, launchStatus: "launched" });
+    assert.equal(result.status, "pass");
+    assert.equal(result.evidence, "pre-launch: no published release (the deprecated `launchStatus: launched` in config is ignored)");
   } finally {
     cleanup(fx);
   }
@@ -633,28 +692,27 @@ test("the user-facing rule: (a) nothing user-facing, (b) baselines within 1%, (c
   const resized = makeRepo({ baseFiles: baseline, headFiles: { "ui/baselines/home.png": changedPng(0, 21) } });
   const screen = makeRepo({ headFiles: { "ui/screens/home.tsx": "export default 1;\n" } });
   try {
-    const a = guard("launch-status", untouched, { config: launched() });
+    const a = launchedGuard(untouched);
     assert.equal(a.status, "pass", a.evidence);
     assert.match(a.evidence, /no changed path is user-facing/);
 
-    const b = guard("launch-status", onePixel, { config: launched() });
+    const b = launchedGuard(onePixel);
     assert.equal(b.status, "pass", b.evidence);
     assert.match(b.evidence, /1 of 400 pixels differ/);
 
-    const over = guard("launch-status", fivePixels, { config: launched() });
+    const over = launchedGuard(fivePixels);
     assert.equal(over.status, "fail");
     assert.match(over.evidence, /ui\/baselines\/home\.png: 5 of 400 pixels differ, above 1%/);
 
-    const dims = guard("launch-status", resized, { config: launched() });
+    const dims = launchedGuard(resized);
     assert.equal(dims.status, "fail");
     assert.match(dims.evidence, /dimensions changed 20x20 → 21x21/);
 
-    const notBaseline = guard("launch-status", screen, { config: launched() });
+    const notBaseline = launchedGuard(screen);
     assert.equal(notBaseline.status, "fail");
     assert.match(notBaseline.evidence, /ui\/screens\/home\.tsx is user-facing and not a screenshot baseline/);
 
-    const waived = guard("launch-status", screen, {
-      config: launched(),
+    const waived = launchedGuard(screen, {
       state: stateAt(screen.head, { userFacingWaiver: { reason: "copy change the owner approved in review", at: "2026-10-05T00:00:00Z" } }),
     });
     assert.equal(waived.status, "pass", waived.evidence);
@@ -676,7 +734,7 @@ test("the user-facing rule measures a baseline larger than spawnSync's 1 MB defa
   assert.ok(before.length > 1024 * 1024, `fixture is ${before.length} bytes`);
   const big = makeRepo({ baseFiles: { "ui/baselines/home.png": before }, headFiles: { "ui/baselines/home.png": noise(true) } });
   try {
-    const result = guard("launch-status", big, { config: launched() });
+    const result = launchedGuard(big);
     assert.equal(result.status, "pass", result.evidence);
     assert.match(result.evidence, /1 of 490000 pixels differ/);
   } finally {
@@ -778,7 +836,7 @@ test("every guardrail passes together on a clean, reviewed, green, pre-launch ep
   const fx = makeRepo({ mainAfter: { "README.md": "main moved on\n" } });
   try {
     writeCloseout(fx.root, fx.head);
-    const results = evaluateMergeGuards(ctxFor(fx, { gh: fakeGh([prList, checks([{ name: "test", state: "SUCCESS" }])]), delegation: { condition: "tests green" } }));
+    const results = evaluateMergeGuards(ctxFor(fx, { gh: fakeGh([prList, releasesAre(), checks([{ name: "test", state: "SUCCESS" }])]), delegation: { condition: "tests green" } }));
     assert.deepEqual(results.map((result) => result.name), [
       "review-at-head", "must-fix-cleared", "must-fix-count", "must-fix-one-way",
       "ci-green", "trial-merge", "one-way-door-paths", "launch-status",
