@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
+import { freePort } from "./free-port.mjs";
 import { writeConfig } from "./test-helpers.mjs";
 import { finishBlockers, pruneLanes } from "./finish.mjs";
 import {

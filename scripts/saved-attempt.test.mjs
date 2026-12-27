@@ -9,7 +9,7 @@ import { runAuto } from "./auto.mjs";
 import { freePort } from "./free-port.mjs";
 import { clearTaskRuntime } from "./scheduler.mjs";
 import { readConfig, writeConfig } from "./test-helpers.mjs";
-import { dropSavedAttempts } from "./worktree.mjs";
+import { attachLaneVerification, createTaskWorktree, dropSavedAttempts, taskWorktree } from "./worktree.mjs";
 
 process.setMaxListeners(60);
 
@@ -314,4 +314,101 @@ test("an epic's saved attempts are deleted here and on origin for the tickets na
   assert.deepEqual([fx.savedRefs(), origin.refs().includes(saved)], [[saved], true]);
   assert.deepEqual(dropSavedAttempts({ root: fx.repo, epicId: EPIC, ids: [ID] }), { local: 1, remote: 1, problem: null });
   assert.deepEqual([fx.savedRefs(), origin.refs().includes(saved)], [[], false]);
+});
+
+const HAND_WORK = { "feature.test.ts": "re-baselined by hand\n", "hand.txt": "kept\n" };
+const commitByHand = (fx, files = HAND_WORK) => {
+  const { worktree } = createTaskWorktree({ root: fx.repo, id: ID, baseSha: "main" });
+  for (const [file, text] of Object.entries(files)) writeFileSync(join(worktree, file), text);
+  git(worktree, "add", "-A");
+  git(worktree, "commit", "-qm", "by hand");
+  return git(worktree, "rev-parse", "HEAD");
+};
+const branchTip = (fx) => git(fx.repo, "rev-parse", `afk/task-${ID}`);
+const recoveryPatch = (fx) => readFileSync(join(fx.repo, ".afk", "recovery", `${ID}-unverified-branch.patch`), "utf8");
+const dieBeforeWork = { builder: async ({ attempt }) => ({ outcome: "failed", verification: { attempt, agentExitCode: 1, checks: [] } }) };
+const KEPT = `kept unverified branch afk/task-${ID} (1 commits past base); the builder will continue from it`;
+
+test("a restart keeps a hand commit on a task branch, and the next builder continues from it", async (t) => {
+  const fx = fixture(t, { agent: { maxBuilderRetries: 0 } });
+  await fx.run(dieBeforeWork);
+  commitByHand(fx);
+  await fx.run();
+  assert.ok(fx.log().includes(KEPT), fx.log());
+  assert.match(recoveryPatch(fx), /re-baselined by hand/);
+  assert.equal(fx.builds().length, 1);
+  assert.equal(fx.builds()[0].foundEarlierWork, true, "the builder started from a clean tree");
+  assert.match(fx.builds()[0].prompt, /branch already holds 1 commit/);
+  assert.doesNotMatch(fx.builds()[0].prompt, /clean tree/);
+  assert.equal(fx.checkRuns(), 1);
+  assert.equal(fx.task().lifecycle, "passed", fx.log());
+  assert.equal(git(fx.repo, "show", "main:hand.txt"), "kept");
+  assert.deepEqual([fx.task().retryFrom, fx.task().keptBranch], [undefined, undefined]);
+});
+
+test("a kept branch whose lane checks fail is not integrated, and still holds the hand commit", async (t) => {
+  const fx = fixture(t, { redRuns: 99, output: CODE_RED, agent: { maxBuilderRetries: 0 } });
+  const tip = commitByHand(fx);
+  await fx.run();
+  assert.equal(fx.task().lifecycle, "failed", fx.log());
+  assert.throws(() => git(fx.repo, "show", "main:hand.txt"));
+  assert.equal(branchTip(fx), tip);
+  assert.equal(readFileSync(join(taskWorktree(fx.repo, ID), "feature.test.ts"), "utf8"), "89 minutes of work\n", "the failed attempt's tree was thrown away");
+  await fx.run({ explicitTaskId: null });
+  assert.equal(fx.builds().length, 1, "a restart revived a failed task nobody touched");
+  fx.reset();
+  await fx.run();
+  assert.equal(fx.builds()[1].foundEarlierWork, true, "a reset after the failure dropped the hand commit");
+});
+
+test("a task branch whose worktree is gone is kept too", async (t) => {
+  const fx = fixture(t);
+  commitByHand(fx);
+  git(fx.repo, "worktree", "remove", "--force", taskWorktree(fx.repo, ID));
+  await fx.run();
+  assert.ok(fx.log().includes(KEPT), fx.log());
+  assert.equal(git(fx.repo, "show", "main:hand.txt"), "kept");
+});
+
+test("a retry after a deadline still starts from the kept branch", async (t) => {
+  const fx = fixture(t, { hang: true, agent: { timeoutMs: 3_000, maxBuilderRetries: 1 } });
+  commitByHand(fx);
+  await fx.run();
+  assert.deepEqual(fx.builds().map((build) => build.foundEarlierWork), [true, true]);
+  assert.doesNotMatch(fx.builds()[1].prompt, /clean tree/);
+  assert.equal(git(fx.repo, "show", "main:hand.txt"), "kept");
+});
+
+test("a hand commit on top of a lane queued for integration is built and checked before it merges", async (t) => {
+  const fx = fixture(t);
+  await fx.run(dieBeforeWork);
+  commitByHand(fx);
+  const state = fx.state();
+  state.tasks[ID].lifecycle = "ready_to_integrate";
+  state.integrationQueue = [ID];
+  writeFileSync(join(fx.repo, ".afk", "state.json"), JSON.stringify(state));
+  await fx.run();
+  assert.equal(fx.builds().length, 1);
+  assert.equal(fx.checkRuns(), 1);
+  assert.equal(fx.task().lifecycle, "passed", fx.log());
+});
+
+test("a protected edit on a kept branch is reverted and reported, like a builder's own", async (t) => {
+  const fx = fixture(t);
+  commitByHand(fx, { ...HAND_WORK, "AGENTS.md": "loosened\n" });
+  await fx.run();
+  assert.equal(git(fx.repo, "show", "main:AGENTS.md"), "rules");
+  assert.deepEqual(fx.task().taskVerification.revertedProtected, ["AGENTS.md"]);
+});
+
+test("a tip whose own note says its checks do not count is still rebuilt from a clean tree", async (t) => {
+  const fx = fixture(t);
+  commitByHand(fx);
+  const note = join(fx.repo, ".afk", "note.json");
+  mkdirSync(join(fx.repo, ".afk"), { recursive: true });
+  writeFileSync(note, JSON.stringify({ agentExitCode: 0, producedFiles: ["hand.txt"], checks: [], checksInvalidated: ["package.json"] }));
+  assert.equal(attachLaneVerification({ worktree: taskWorktree(fx.repo, ID), id: ID, file: note }), null);
+  await fx.run();
+  assert.match(fx.log(), /did not pass its checks; saved its patch, and it will be rebuilt/);
+  assert.equal(fx.builds()[0].foundEarlierWork, false);
 });

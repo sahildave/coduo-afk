@@ -16,8 +16,7 @@ export const TASK_SUCCESS = new Set(['passed', 'no-op']);
 
 export const isNoOpDecision = (decision) => decision?.event === 'lane_blocked'
   && decision?.classification === 'no-op-ticket'
-  && decision?.confidence === 'high'
-  && decision?.recommendation === 'leave';
+  && decision?.confidence === 'high';
 
 export const preflightBlockers = ({
   config,
@@ -207,6 +206,8 @@ export const clearTaskRuntime = (state, id) => {
   delete state.tasks[id].retryFrom;
   delete state.tasks[id].landedBy;
   delete state.tasks[id].landedSha;
+  delete state.tasks[id].keptBranch;
+  delete state.tasks[id].noOp;
   delete state.epicClose?.acceptances?.[id];
 };
 

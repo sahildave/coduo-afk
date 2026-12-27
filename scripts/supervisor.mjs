@@ -15,6 +15,7 @@ import {
   runAsync,
 } from "./lib.mjs";
 import { reportText } from "./agent-stats.mjs";
+import { LedgerError, normalizeEntry } from "./ledger.mjs";
 import { modelCheck } from "./model-check.mjs";
 import { INFRA_FAILURE_MS, isNoOpDecision, looksLikeInfra, neverReachedApi } from "./scheduler.mjs";
 import { roleAgent, roleFor, rolePrompt, settingsArg } from "./roles.mjs";
@@ -66,10 +67,28 @@ export const SUPERVISOR_JSON_SCHEMA = `{
   ]
 }`;
 
+const clip = (value, budget) => {
+  const text = String(value ?? "");
+  return text.length > budget ? `${text.slice(0, budget)}\n…[${text.length - budget} more chars]` : text;
+};
+
 const ids = (value) =>
   (Array.isArray(value) ? value : [value])
     .map((entry) => normalizeId(entry))
     .filter((entry) => entry !== null && /^[\w.-]+$/.test(entry));
+
+const LEDGER_TEXT_MAX = 500;
+
+const ledgerEntryOf = ({ type, source, text, appliesTo } = {}) => {
+  const [from] = ids(source);
+  if (typeof type !== "string" || !from || typeof text !== "string") return null;
+  try {
+    return normalizeEntry({ type, source: from, text: text.slice(0, LEDGER_TEXT_MAX), appliesTo: ids(appliesTo) });
+  } catch (error) {
+    if (error instanceof LedgerError) return null;
+    throw error;
+  }
+};
 
 export const SUPERVISOR_ACTIONS = {
   reset: ({ taskIds } = {}) => {
@@ -80,21 +99,32 @@ export const SUPERVISOR_ACTIONS = {
     const [id] = ids(taskId);
     return id && dagPath ? ["run", `--task=${id}`, `--dag=${dagPath}`] : null;
   },
-  ledger: ({ type, source, text, appliesTo } = {}) => {
-    const [from] = ids(source);
-    if (!type || !from || !text) return null;
-    return [
+  ledger: (args) => {
+    const entry = ledgerEntryOf(args);
+    return entry && [
       "ledger",
       "add",
-      `--type=${String(type).replace(/[^\w-]/g, "")}`,
-      `--source=${from}`,
-      `--text=${String(text).slice(0, 500)}`,
-      ...(ids(appliesTo).length ? [`--applies-to=${ids(appliesTo).join(",")}`] : []),
+      `--type=${entry.type}`,
+      `--source=${entry.source}`,
+      `--text=${entry.text}`,
+      ...(entry.applies_to.length ? [`--applies-to=${entry.applies_to.join(",")}`] : []),
     ];
   },
   status: () => ["status"],
   stats: ({ taskIds } = {}) => ["stats", ...ids(taskIds)],
 };
+
+const ACTION_ARGS = {
+  reset: '`{"taskIds": ["<task id>"]}`',
+  run: '`{"taskId": "<task id>"}`, and a run started from a DAG file',
+  ledger: '`{"type": "<lowercase slug such as constraint, gotcha or api-shape>", "source": "<task id that found it>", "text": "<the finding>", "appliesTo": ["<task id that should see it>"]}`; only `appliesTo` is optional',
+};
+
+const supervisorCanCorrect = (name) => name === "ledger";
+
+const PROPOSED_ARGS_LOG_MAX = 2_000;
+export const proposedArgs = (entry) =>
+  entry.args === undefined ? "" : clip(JSON.stringify(entry.args), PROPOSED_ARGS_LOG_MAX);
 
 const LOOP_VERBS = /^(pass|passed|fail|failed|integrate|merge|schedule|start|close|skip)$/i;
 
@@ -103,6 +133,7 @@ export const supervisorCommands = (decision, { dagPath = null } = {}) => {
   const refused = [];
   for (const action of decision?.actions ?? []) {
     const name = String(action?.command ?? "").trim();
+    const args = action?.proposed ?? action?.args ?? {};
     const build = Object.prototype.hasOwnProperty.call(SUPERVISOR_ACTIONS, name)
       ? SUPERVISOR_ACTIONS[name]
       : null;
@@ -112,22 +143,28 @@ export const supervisorCommands = (decision, { dagPath = null } = {}) => {
         why: LOOP_VERBS.test(name)
           ? `\`${name}\` is a lifecycle transition; the supervisor does not own those and cannot ask for one`
           : `\`${name}\` is not an afk command the supervisor may propose`,
+        args,
+        malformed: false,
       });
       continue;
     }
     const argv = build({ ...(action?.args ?? {}), dagPath });
     if (!argv) {
-      refused.push({ command: name, why: `\`${name}\` was proposed without the arguments it needs` });
+      refused.push({
+        command: name,
+        why: `\`${name}\` was proposed without the arguments it needs: ${ACTION_ARGS[name]}`,
+        args,
+        malformed: supervisorCanCorrect(name),
+      });
       continue;
     }
-    commands.push({ argv, why: typeof action?.why === "string" ? action.why.trim() : null });
+    commands.push({
+      argv,
+      why: typeof action?.why === "string" ? action.why.trim() : null,
+      ...(name === "ledger" ? { ledgerEntry: ledgerEntryOf(action.args) } : {}),
+    });
   }
   return { commands, refused };
-};
-
-const clip = (value, budget) => {
-  const text = String(value ?? "");
-  return text.length > budget ? `${text.slice(0, budget)}\n…[${text.length - budget} more chars]` : text;
 };
 
 const CHECK_OUTPUT_BUDGET = 2_000;
@@ -520,6 +557,14 @@ const isoOrNull = (value) => {
   return Number.isFinite(at) ? new Date(at).toISOString() : null;
 };
 
+const isPlainObject = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+
+const argsOutsideTheSchema = ({ command: _command, why: _why, ...rest }) => {
+  const { args, ...misplaced } = rest;
+  if (Object.keys(misplaced).length) return rest;
+  return args === undefined || isPlainObject(args) ? undefined : args;
+};
+
 export const normalizeDecision = (value, event, fallback = {}) => ({
   classification: pickEnum(
     value?.classification,
@@ -538,11 +583,15 @@ export const normalizeDecision = (value, event, fallback = {}) => ({
   wake: value?.wake === true,
   actions: (Array.isArray(value?.actions) ? value.actions : [])
     .filter((entry) => entry && typeof entry === "object")
-    .map((entry) => ({
-      command: pickString(entry.command, ""),
-      args: entry.args && typeof entry.args === "object" && !Array.isArray(entry.args) ? entry.args : {},
-      why: pickString(entry.why),
-    })),
+    .map((entry) => {
+      const proposed = argsOutsideTheSchema(entry);
+      return {
+        command: pickString(entry.command, ""),
+        args: isPlainObject(entry.args) ? entry.args : {},
+        why: pickString(entry.why),
+        ...(proposed === undefined ? {} : { proposed }),
+      };
+    }),
 });
 
 export const mergeDecision = (priorDecision, model, event) => {
@@ -649,7 +698,7 @@ export const supervisorNotification = (decision) => {
   const title = {
     lane_failed: `${who} failed — ${decision.classification}`,
     integration_failed: `${who} did not integrate — ${decision.classification}`,
-    lane_blocked: `${who} is blocked`,
+    lane_blocked: isNoOpDecision(decision) ? `${who} needed no change — recorded as no-op` : `${who} is blocked`,
     gate_reached: `${who} is waiting on you`,
     epic_ended: decision.evidence?.delivery ? "epic NOT delivered" : "epic finished",
     question: "supervisor",
@@ -669,12 +718,25 @@ export const renderSupervisorOutcome = (decision, { dagPath = null } = {}) => {
     ...(decision.reasoning ? [`SUPERVISE: because ${decision.reasoning}`] : []),
     ...(decision.resetsAt ? [`SUPERVISE: quota resets at ${decision.resetsAt}`] : []),
     ...commands.map((entry) => `SUPERVISE: proposes \`afk ${entry.argv.join(" ")}\`${entry.why ? ` — ${entry.why}` : ""}`),
-    ...refused.map((entry) => `SUPERVISE: refused ${entry.command} — ${entry.why}`),
+    ...refused.map((entry) => `SUPERVISE: refused ${entry.command} — ${entry.why}; proposed ${proposedArgs(entry)}`),
     ...decision.problems.map((problem) => `SUPERVISE: ⚠️ ${problem}`),
     ...(decision.wake ? ["SUPERVISE: this is worth waking you for."] : []),
     "SUPERVISE: advisory. Nothing here changed run state; the runner owns the queue and the passed/failed transitions.",
   ].join("\n");
 };
+
+const withoutPings = (text) => String(text ?? "").replace(/@(?=[\w-])/g, "@\u200b");
+
+export const renderUnrecordedVerdict = (verdict, refused) => [
+  `### AFK supervisor: \`${verdict.classification}\` (${verdict.confidence} confidence), recommends \`${verdict.recommendation}\``,
+  `The supervisor judged \`${verdict.event}\` and asked to record it, but the runner could not carry that out. This is its answer, so it outlives the run's logs. It is one model's opinion and may be wrong: correct it here.`,
+  ...(verdict.answer ? [withoutPings(verdict.answer)] : []),
+  ...(verdict.reasoning ? [`**Why:** ${withoutPings(verdict.reasoning)}`] : []),
+  ...refused.flatMap((entry) => [
+    `Refused \`${entry.command}\`: ${withoutPings(entry.why)}. It proposed:`,
+    `    ${clip(JSON.stringify(entry.args ?? {}), PROPOSED_ARGS_LOG_MAX)}`,
+  ]),
+].join("\n\n").concat("\n");
 
 export const supervisorDir = (root, key) => resolve(root, ".afk", "supervisor", String(key));
 
@@ -758,6 +820,35 @@ export const spawnSupervisor = async ({ root, agent, promptPath, streamPath, key
   }
 };
 
+export const SUPERVISOR_RETRY_TIMEOUT_MS = 90_000;
+
+const malformedActions = (actions) =>
+  (actions ?? []).filter((action) => supervisorCommands({ actions: [action] }).refused.some((entry) => entry.malformed));
+
+const reissuePrompt = (prompt, answer, refused) => [
+  prompt.trimEnd(),
+  "---",
+  "You have already answered this event. Your answer was:",
+  `\`\`\`json\n${JSON.stringify(answer, null, 2)}\n\`\`\``,
+  "The runner kept your verdict and refused these actions:",
+  refused.map((entry) => `- ${entry.why}. You proposed: ${proposedArgs(entry)}`).join("\n"),
+  "This is your one chance to correct them. Do not investigate again. Emit the same `json` block with only the refused actions in `actions`, each with its arguments inside `args`. An action you leave out or get wrong again stays refused.",
+  "",
+].join("\n\n");
+
+export const replaceMalformed = (actions, reissued) => {
+  const malformed = new Set(malformedActions(actions));
+  const stillMalformed = new Set(malformedActions(reissued));
+  const available = [...reissued].sort((a, b) => stillMalformed.has(a) - stillMalformed.has(b));
+  const accepted = new Set(actions.filter((action) => !malformed.has(action)).map((action) => JSON.stringify([action.command, action.args])));
+  return actions.map((action) => {
+    if (!malformed.has(action)) return action;
+    const index = available.findIndex((next) =>
+      next.command === action.command && !accepted.has(JSON.stringify([next.command, next.args])));
+    return index === -1 ? action : available.splice(index, 1)[0];
+  });
+};
+
 export const runSupervisor = async ({
   root,
   config = {},
@@ -810,45 +901,39 @@ export const runSupervisor = async ({
   const role = roleFor("supervisor");
   const dir = supervisorDir(root, key);
   ensureDir(dir);
-  const promptPath = resolve(dir, "prompt.md");
-  const streamPath = resolve(dir, "stream.jsonl");
-  atomicWrite(
-    promptPath,
-    rolePrompt(role, config, {
-      event,
-      root,
-      question: event === "question" ? evidence.question : null,
-      evidence,
-      prior: priorDecision,
-      classifications: CLASSIFICATIONS[event] ?? [],
-      recommendations: RECOMMENDATIONS[event] ?? [],
-      actions: Object.keys(SUPERVISOR_ACTIONS),
-      schema: SUPERVISOR_JSON_SCHEMA,
-    }),
-  );
+  const prompt = rolePrompt(role, config, {
+    event,
+    root,
+    question: event === "question" ? evidence.question : null,
+    evidence,
+    prior: priorDecision,
+    classifications: CLASSIFICATIONS[event] ?? [],
+    recommendations: RECOMMENDATIONS[event] ?? [],
+    actions: Object.keys(SUPERVISOR_ACTIONS),
+    schema: SUPERVISOR_JSON_SCHEMA,
+  });
+  const firstAgent = supervisorAgent(role, config);
+  const session = async ({ prefix = "", body, agent = firstAgent, sessionKey = key }) => {
+    const promptPath = resolve(dir, `${prefix}prompt.md`);
+    const streamPath = resolve(dir, `${prefix}stream.jsonl`);
+    let result;
+    try {
+      atomicWrite(promptPath, body);
+      result = await runAgent({ root, agent, promptPath, streamPath, key: sessionKey, event });
+    } catch (error) {
+      result = { status: 1, timedOut: false, stderr: error.message };
+    }
+    let raw = "";
+    try {
+      raw = readFileSync(streamPath, "utf8");
+    } catch {
+      raw = `${result?.stdout ?? ""}${result?.stderr ?? ""}`;
+    }
+    return { result, raw, text: reportText(raw) || raw, promptPath, streamPath };
+  };
 
-  const agent = supervisorAgent(role, config);
   const startedAt = Date.now();
-  let result;
-  try {
-    result = await runAgent({
-      root,
-      agent,
-      promptPath,
-      streamPath,
-      key,
-      event,
-    });
-  } catch (error) {
-    result = { status: 1, timedOut: false, stderr: error.message };
-  }
-  let raw = "";
-  try {
-    raw = readFileSync(streamPath, "utf8");
-  } catch {
-    raw = `${result?.stdout ?? ""}${result?.stderr ?? ""}`;
-  }
-  const text = reportText(raw) || raw;
+  const { result, raw, text, promptPath, streamPath } = await session({ body: prompt });
 
   const decision = parseSupervisorOutput({
     event,
@@ -864,11 +949,28 @@ export const runSupervisor = async ({
     },
   });
   decision.modelCheck = modelCheck(raw);
+  let sessions = 1;
+  const malformed = supervisorCommands(decision).refused.filter((entry) => entry.malformed);
+  if (malformed.length && budget.calls + sessions < maxCalls()) {
+    sessions += 1;
+    const retry = await session({
+      prefix: "retry-",
+      body: reissuePrompt(prompt, lastJsonBlock(text), malformed),
+      agent: { ...firstAgent, timeoutMs: Math.min(firstAgent.timeoutMs ?? Infinity, SUPERVISOR_RETRY_TIMEOUT_MS) },
+      sessionKey: `${key}-retry`,
+    });
+    const answered = retry.result?.status === 0 && !retry.result.timedOut;
+    const reissued = answered ? lastJsonBlock(retry.text) : null;
+    if (reissued) decision.actions = replaceMalformed(decision.actions, normalizeDecision(reissued, event).actions);
+    decision.reprompted = { actions: malformed.map((entry) => entry.command), answered: Boolean(reissued) };
+    Object.assign(decision.artifacts, { retryPrompt: retry.promptPath, retryStream: retry.streamPath });
+    decision.durationMs = Date.now() - startedAt;
+  }
   try {
     ensureDir(resolve(root, ".afk", "supervisor"));
     atomicWrite(
       budgetPath(root),
-      `${JSON.stringify({ calls: budget.calls + 1, seen: { ...budget.seen, [signature]: key } }, null, 2)}\n`,
+      `${JSON.stringify({ calls: budget.calls + sessions, seen: { ...budget.seen, [signature]: key } }, null, 2)}\n`,
     );
   } catch {}
   return finish(decision);

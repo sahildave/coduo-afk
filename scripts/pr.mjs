@@ -203,7 +203,7 @@ export const findEpicPr = ({ repo, branch, exec = run, cwd }) => {
   const [owner] = String(repo).split("/");
   const newest = `state=all&head=${owner}:${encodeURIComponent(branch)}&per_page=1`;
   const [pull] = restGet({ path: `repos/${repo}/pulls?${newest}`, what: `list pull requests for ${repo}`, exec, cwd });
-  return pull ? { number: pull.number, state: prState(pull), isDraft: pull.draft, headRefOid: pull.head?.sha } : null;
+  return pull ? { number: pull.number, state: prState(pull), isDraft: pull.draft, headRefOid: pull.head?.sha, ...(pull.created_at ? { createdAt: pull.created_at } : {}) } : null;
 };
 
 const withBodyFile = (body, fn) => {
@@ -231,7 +231,10 @@ export const ensureDraftPr = ({
 }) => {
   const warnings = [];
   const notes = [];
-  const done = (action, number = null, failure = null) => ({ action, number, warnings, notes, ...(failure ? { failure } : {}) });
+  let createdAt = null;
+  const done = (action, number = null, failure = null) => ({
+    action, number, warnings, notes, ...(createdAt ? { createdAt } : {}), ...(failure ? { failure } : {}),
+  });
   const git = (command) => exec(command, { cwd: root });
 
   try {
@@ -306,6 +309,7 @@ export const ensureDraftPr = ({
         );
         return done("skipped", existing.number);
       }
+      createdAt = existing.createdAt ?? null;
       const edited = withBodyFile(body, (path) =>
         exec(
           `gh api -X PATCH ${shellQuote(`repos/${repo}/pulls/${existing.number}`)} -f ${shellQuote(`title=${title}`)} -F ${shellQuote(`body=@${path}`)}`,
@@ -340,7 +344,9 @@ export const ensureDraftPr = ({
       );
       return done("failed", null, { step: "create", message: ghFailure(created) });
     }
-    return done("created", JSON.parse(created.stdout).number);
+    const opened = JSON.parse(created.stdout);
+    createdAt = opened.created_at ?? null;
+    return done("created", opened.number);
   } catch (error) {
     warnings.push(
       `the epic's draft PR could not be reconciled: ${error.message}. If \`gh\` is unauthenticated or offline, \`gh auth login\`. The run continues; nothing reads the PR body.`,
@@ -364,11 +370,18 @@ export const applyPrDelivery = (state, outcome, at = new Date().toISOString()) =
   return false;
 };
 
-export const persistPrDelivery = (root, outcome) => {
+export const recordPrOpened = (state, outcome, mode) => {
+  if (mode !== PR_EACH || !outcome?.createdAt || state.prOpenedAt === outcome.createdAt) return false;
+  state.prOpenedAt = outcome.createdAt;
+  return true;
+};
+
+export const persistPrDelivery = (root, outcome, { mode = PR_ONCE } = {}) => {
   const path = resolve(root, ".afk", "state.json");
   if (!existsSync(path)) return false;
   const state = readRunState(root);
-  if (!applyPrDelivery(state, outcome)) return false;
+  const changed = [applyPrDelivery(state, outcome), recordPrOpened(state, outcome, mode)];
+  if (!changed.some(Boolean)) return false;
   state.updatedAt = new Date().toISOString();
   atomicWrite(path, `${JSON.stringify(state, null, 2)}\n`);
   return true;
