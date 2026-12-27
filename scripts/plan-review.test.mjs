@@ -501,14 +501,14 @@ const EPIC_YAML = [
   "      depends_on: [204]",
 ];
 const SCHEMA_BODY = "Create the Price table.\n\n## Acceptance criteria\n\n- The Price table exists\n";
-const epicIssue = ({ yaml = [], schemaBody = SCHEMA_BODY } = {}) => ({
+const epicIssue = ({ yaml = [], schemaBody = SCHEMA_BODY, schemaGate = null } = {}) => ({
   number: 203,
   title: "Stripe subscriptions",
   body: [
     "## Acceptance criteria",
     "- Checkout resolves prices by lookup_key.",
     "",
-    ...EPIC_YAML,
+    ...EPIC_YAML.flatMap((line) => (schemaGate && line === "    204:" ? [line, `      gate: ${schemaGate}`] : [line])),
     ...yaml,
     "```",
   ].join("\n"),
@@ -689,14 +689,21 @@ test("the human rendering prints the raised stop after the plan review", () => {
   rmSync(fx.dir, { recursive: true, force: true });
 });
 
-test("`afk validate --unattended --plan-review` refuses an unanswered needs_human stop by name, and is ready once it is parked", () => {
+test("`afk validate --unattended --plan-review` refuses a needs_human stop by name, unanswered or parked without a gate, and is ready once its task is gated and parked", () => {
   const open = fixture(NEEDS_HUMAN, { schemaBody: NEEDS_HUMAN_BODY });
   const refused = afk(open, ["validate", "203", "--repo=owner/afk", "--unattended", "--plan-review"]);
   assert.equal(refused.status, 1, `${refused.stdout}\n${refused.stderr}`);
   assert.equal(refused.stdout.trim().split("\n").at(-1), "UNATTENDED: refused: 1 stop unanswered (#204). Nothing was created.");
   rmSync(open.dir, { recursive: true, force: true });
 
-  const parked = fixture(NEEDS_HUMAN, { schemaBody: NEEDS_HUMAN_BODY, yaml: ["  stops:", "    204: park"] });
+  const ungated = fixture(NEEDS_HUMAN, { schemaBody: NEEDS_HUMAN_BODY, yaml: ["  stops:", "    204: park"] });
+  const unheld = afk(ungated, ["validate", "203", "--repo=owner/afk", "--unattended", "--plan-review"]);
+  assert.equal(unheld.status, 1, `${unheld.stdout}\n${unheld.stderr}`);
+  assert.match(unheld.stdout, /`park` refused: .*add `gate: before` to #204, or write the decision into the ticket\. Answer: none\.$/m);
+  assert.equal(unheld.stdout.trim().split("\n").at(-1), "UNATTENDED: refused: 1 stop unanswered (#204). Nothing was created.");
+  rmSync(ungated.dir, { recursive: true, force: true });
+
+  const parked = fixture(NEEDS_HUMAN, { schemaBody: NEEDS_HUMAN_BODY, schemaGate: "before", yaml: ["  stops:", "    204: park"] });
   const ready = afk(parked, ["validate", "203", "--repo=owner/afk", "--unattended", "--plan-review"]);
   assert.equal(ready.status, 0, `${ready.stdout}\n${ready.stderr}`);
   assert.equal(ready.stdout.trim().split("\n").at(-1), "UNATTENDED: ready. 1 stop, all answered.");
