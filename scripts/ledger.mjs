@@ -211,10 +211,7 @@ const withLock = (root, fn) => {
   }
 };
 
-export const addEntry = (
-  root = process.cwd(),
-  { type, source, text, appliesTo = [], now = () => new Date().toISOString() } = {},
-) => {
+export const normalizeEntry = ({ type, source, text, appliesTo = [] } = {}) => {
   const t = String(type ?? "").trim();
   const s = normalizeId(source ?? "").trim();
   const body = String(text ?? "").trim();
@@ -237,18 +234,33 @@ export const addEntry = (
       );
     }
   }
+  quote(body, "text");
+  return { type: t, source: s, applies_to: [...new Set(tags)], text: body };
+};
+
+const sameFinding = (a, b) =>
+  a.type === b.type && a.source === b.source && a.text === b.text
+  && [...a.applies_to].sort().join() === [...b.applies_to].sort().join();
+
+export const addEntry = (
+  root = process.cwd(),
+  { now = () => new Date().toISOString(), onlyIfNew = false, ...fields } = {},
+) => {
+  const finding = normalizeEntry(fields);
   return withLock(root, () => {
     const ledger = readLedger(root);
+    const recorded = onlyIfNew ? ledger.entries.find((entry) => sameFinding(entry, finding)) : null;
+    if (recorded) return recorded;
     const nextId = String(
       ledger.entries.reduce((max, entry) => Math.max(max, Number(entry.id)), 0) + 1,
     );
     const entry = {
       id: nextId,
-      type: t,
-      source: s,
-      applies_to: [...new Set(tags)],
+      type: finding.type,
+      source: finding.source,
+      applies_to: finding.applies_to,
       created_at: now(),
-      text: body,
+      text: finding.text,
     };
     const entries = [...ledger.entries, entry];
     atomicWrite(ledger.path, serializeLedger({ version: 1, entries }));

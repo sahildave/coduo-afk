@@ -990,6 +990,9 @@ destruction (`afk reset`) under an LLM's discretion, which is the authority
 split this design exists to keep. Pinned by a test. Reopen if you disagree — the
 change is one loop in `runAuto`.
 
+Changed for `ledger` only (#14): the runner writes that entry itself. It releases
+no gate and destroys no worktree, and unwritten it was lost with the run's log.
+
 ### 4.3 `MAX_PARALLEL_CEILING = 32` is invented
 
 Still OPEN, untouched by three lanes that each declined it as out of scope. No
