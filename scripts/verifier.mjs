@@ -7,7 +7,6 @@ import {
   ensureDir,
   isMainModule,
   loadConfig,
-  looksLikeAuthDeath,
   streamShowsAuthDeath,
   configPath,
   details,
@@ -543,7 +542,7 @@ export const parseVerifierOutput = ({
 }) => {
   const problems = [];
   let status = "ok";
-  if (streamShowsAuthDeath(raw) || looksLikeAuthDeath(text)) {
+  if (streamShowsAuthDeath(raw)) {
     status = "auth_failed";
     problems.push(
       "the claude login expired (run `claude auth login`, then rerun `afk verify`)",

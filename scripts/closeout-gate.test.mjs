@@ -21,6 +21,7 @@ import {
   readCloseoutGate,
   renderFixerMarkdown,
   reopenSetAsideReport,
+  writeProofLedger,
   runCloseoutGate,
   settleCloseoutFix,
 } from "./fixer.mjs";
@@ -1470,6 +1471,107 @@ test("a landing claim that names a commit off the branch leaves the task integra
     await closedOverFailedIntegration(t, { files: LANE_WORK, claim: ({ builderCommit }) => ({ task: "205", builderCommit, sha: builderCommit }) }),
     /is not on the branch the fix gate passed/,
   );
+});
+
+const claimOnlyAgent = ({ sha, builderCommit, proof = "true", prompts = [] }) => async ({ streamPath, promptPath }) => {
+  prompts.push(readFileSync(promptPath, "utf8"));
+  writeFileSync(streamPath, "```json\n" + JSON.stringify({
+    summary: "already on the branch",
+    fixed: [{ id: "F1", detail: "landed earlier", files: [], proof, lesson: { class: "none", reason: "one-off" }, landed: [{ task: "205", builderCommit, sha }] }],
+    deferred: [],
+  }) + "\n```\n");
+  return { status: 0 };
+};
+
+const landedWithoutProof = async (t) => {
+  const run = await closedOverFailedIntegration(t, {
+    ...wholeLanding,
+    fixAgent: async ({ root, streamPath }) => {
+      for (const [path, text] of Object.entries(LANE_WORK)) writeFileSync(join(root, path), text);
+      gitIn(root, "add", "-A");
+      gitIn(root, "commit", "-qm", "fix: closeout findings for #203");
+      const landed = [{ task: "205", builderCommit: gitIn(root, "rev-parse", "afk/task-205").trim(), sha: headOf(root) }];
+      writeFileSync(streamPath, "```json\n" + JSON.stringify({
+        summary: "repaired", fixed: [{ id: "F1", detail: "repaired", files: Object.keys(LANE_WORK), landed }], deferred: [],
+      }) + "\n```\n");
+      return { status: 0 };
+    },
+  });
+  staysFailed(run);
+  const sha = gitIn(run.repo, "log", "--format=%H", "--grep=^fix: closeout findings", "-1").trim();
+  const redo = async (over = {}) => {
+    await run.launch({
+      redoClose: true,
+      verify: async ({ root }) => verifierReport({ mustFix: ["task 205's feature is missing from the branch"], head: headOf(root) }),
+      fixAgent: claimOnlyAgent({ sha, builderCommit: run.built.sha, ...over }),
+    });
+    return { repo: run.repo, state: epicBranchState(run.repo) };
+  };
+  return { ...run, sha, redo };
+};
+
+test("a landing whose claim was lost for want of a proof is recorded by the next fix pass (#157)", async (t) => {
+  const { redo, sha } = await landedWithoutProof(t);
+  const prompts = [];
+  const { state } = await redo({ prompts });
+  assert.equal(state.tasks["205"].lifecycle, "passed");
+  assert.equal(state.tasks["205"].landedSha, sha);
+  assert.notEqual(state.epicClose.outcome, "incomplete");
+  assert.match(prompts[0], /an earlier fix pass may already have applied/);
+});
+
+test("an earlier landing claimed again with a failing proof stays integration_failed (#157)", async (t) => {
+  const { redo } = await landedWithoutProof(t);
+  staysFailed(await redo({ proof: "exit 1" }));
+});
+
+test("an earlier landing is not accepted while an earlier pass's proof fails, and nothing is set aside (#157)", async (t) => {
+  const { repo, sha, redo } = await landedWithoutProof(t);
+  writeProofLedger(repo, "203", [{ finding: "an older finding", command: "exit 1", fixedAt: sha }]);
+  const redone = await redo();
+  staysFailed(redone, /its claims are not accepted — a must-fix fixed in an earlier pass came back/);
+  assert.equal(redone.state.epicClose.fixGate.setAside, undefined);
+  assert.equal(inTip(repo, "feature.txt"), true);
+});
+
+test("an earlier landing that was undone since stays integration_failed (#157)", async (t) => {
+  const { repo, sha, redo } = await landedWithoutProof(t);
+  gitIn(repo, "revert", "--no-edit", sha);
+  staysFailed(await redo(), /was undone on the branch since/);
+});
+
+const claimedOverBranch = (t, prepare) => {
+  const claim = {};
+  const built = {};
+  return closedOverFailedIntegration(t, {
+    ...wholeLanding,
+    before: ({ repo, git }) => {
+      failedIntegration(built)({ repo, git });
+      Object.assign(claim, { builderCommit: built.sha, sha: prepare({ repo, git, built }) });
+    },
+    fixAgent: (args) => claimOnlyAgent(claim)(args),
+  });
+};
+
+test("a landing committed by a run that died before recording it is gated and recorded by the relaunch (#157)", async (t) => {
+  const { state, repo } = await claimedOverBranch(t, ({ repo, built }) => {
+    gitIn(repo, "cherry-pick", built.sha);
+    return headOf(repo);
+  });
+  assert.equal(state.tasks["205"].lifecycle, "passed", epicLog(repo));
+});
+
+test("a merge or a commit from before the lane is never an earlier landing (#157)", async (t) => {
+  staysFailed(await claimedOverBranch(t, ({ repo }) => headOf(repo)), /not a commit made on the branch itself since the task's lane started/);
+  staysFailed(await claimedOverBranch(t, ({ repo, git }) => {
+    git("checkout", "-q", "-b", "other-lane");
+    for (const path of Object.keys(LANE_WORK)) writeFileSync(join(repo, path), "another task's text\n");
+    git("add", "-A");
+    git("commit", "-qm", "task 204: other work");
+    git("checkout", "-q", "main");
+    git("merge", "-q", "--no-ff", "--no-edit", "other-lane");
+    return headOf(repo);
+  }), /not a commit made on the branch itself since the task's lane started/);
 });
 
 test("a landing whose fix gate goes red is set aside and leaves the task integration_failed (#20)", async (t) => {

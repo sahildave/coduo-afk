@@ -651,7 +651,7 @@ export const parseSupervisorOutput = ({
   let status = "ok";
   if (skipped) {
     status = "skipped";
-  } else if (streamShowsAuthDeath(raw) || looksLikeAuthDeath(text)) {
+  } else if (streamShowsAuthDeath(raw)) {
     status = "auth_failed";
     problems.push("the claude login expired (run `claude auth login`); the runner's own reading stands");
   } else if (timedOut) {

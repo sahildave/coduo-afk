@@ -3063,19 +3063,23 @@ const runAutoUntilStop = async ({
     let failed = [];
     let ledger = null;
     let unchecked = null;
+    const claimsEarlierLanding = headSha(root) === base && fixer.openLandingClaims({ dag, state, report: fixReport }).length > 0;
     try {
-      if (fixReport && headSha(root) !== base) {
-        const settled = await fixer.settleCloseoutFix({ root, config, dag, epicId, headBefore: base, items: fixReport.items, report: fixReport, say, onGateWait: totalGateWait });
+      if (fixReport && (headSha(root) !== base || claimsEarlierLanding)) {
+        const settled = await fixer.settleCloseoutFix({ claimsEarlierLanding, root, config, dag, epicId, headBefore: base, items: fixReport.items, report: fixReport, say, onGateWait: totalGateWait });
         unproven = settled.unproven;
         failed = settled.failed ?? [];
         ledger = settled.ledger;
-        if (!settled.ok) setAside = fixer.setAsideFixCommits({ root, epicId, headBefore: base, why: settled.problems.join("; ") });
+        if (!settled.ok && claimsEarlierLanding) {
+          unchecked = settled.problems.join("; ");
+          say(`AUTO: the fix pass made no commit and its claims are not accepted — ${unchecked}.`);
+        } else if (!settled.ok) setAside = fixer.setAsideFixCommits({ root, epicId, headBefore: base, why: settled.problems.join("; ") });
       }
     } catch (error) {
       unchecked = error.message;
       say(`AUTO: the closeout fix pass could not be checked or set aside (${error.message}); its commit is on the branch unproven and its findings are open again.`);
     }
-    let gate = await gateCloseoutFix(base);
+    let gate = await gateCloseoutFix(base, { force: claimsEarlierLanding });
     if (!setAside && gate?.status === "failed" && gate.fixSha && gate.fixSha !== base) {
       try {
         setAside = fixer.setAsideFixCommits({

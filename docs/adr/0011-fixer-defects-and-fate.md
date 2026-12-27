@@ -1147,9 +1147,21 @@ and starts the tasks that depend on it. So the claim must be the structured
 applied), the fix gate must have passed over the commit, and an unreadable
 answer from Git refuses.
 
-### `scripts/fixer.mjs`: `const missing = built.filter((file) => differs.has(file) && !appliedByPass.has(file));`
+### `scripts/fixer.mjs`: `const missing = built.filter((file) => differs.has(file) && !applied.has(file));`
 
-A file counts as carried when it equals the builder's version or the fix pass
+A file counts as carried when it equals the builder's version or the landing
 changed it. Patch equality would refuse a landing that resolved a conflict. This
 does not prove that a file the pass changed holds all of the builder's lines;
 the new review of the branch is what reads that.
+
+### `scripts/fixer.mjs`: `const madeOnBranchSince = (root, sha, laneBase, tip) => {`
+
+A landing can be on the branch before the pass that names it: the first claim had
+no proof, or the run died before it recorded one. Refusing every such commit left
+the task `integration_failed` for good (#157). An earlier commit gets no trust
+from "this pass made it", so it must be a non-merge commit on the branch's own
+first-parent line, made after the lane started. That leaves out another lane's
+work and its merge. It is compared with its own parent, not the pass's base.
+
+Fail direction: CLOSED. A landing an earlier pass split over several commits can
+be refused; a person then looks.

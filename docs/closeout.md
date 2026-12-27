@@ -218,8 +218,9 @@ Two consequences worth knowing before you read a closeout:
 - **A failed integration the fixer landed is the one exception, and the runner
   decides it.** A fixed item may name a task's builder commit and the commit that
   carries it (`fixed[].landed`). `fixerLandings` in `scripts/fixer.mjs` checks
-  that claim in Git: the fix gate passed, the fix pass made the commit, and it
-  covers every file the builder changed. The task is then `passed` with
+  that claim in Git: the fix gate passed, the commit is on the branch, and it
+  covers every file the builder changed. A commit from an earlier pass counts if it
+  was made on the branch itself after the lane started and was not undone since. The task is then `passed` with
   `landedBy: "fixer"` and `landedSha`, tasks that waited on it run, and the
   branch gets a new review before the epic closes. A fix for only the failing
   check does not land the task.

@@ -305,6 +305,12 @@ test("a review that read code quoting the expired-login text is not `auth_failed
   assert.notEqual(verifierDecision(report).recommendation, "inconclusive");
 });
 
+test("a review whose own prose quotes the expired-login text keeps its findings", () => {
+  const report = parsed({ raw: "{}", text: `The pattern matches authentication_error.\n${agentText()}` });
+  assert.equal(report.status, "ok");
+  assert.ok(report.findings.length > 0);
+});
+
 test("an empty-but-valid block is called out rather than read as clean", () => {
   const report = parsed({ text: agentText({ criteria: [], findings: [], mustFix: [] }) });
   assert.equal(report.status, "ok");

@@ -776,6 +776,7 @@ export const readFixerReport = (root, epicId) => {
 export const CLOSEOUT_GATE_VERSION = 1;
 
 export const GATE_OUTPUT_BYTES = 4_000;
+const REV_LIST_MAX_BUFFER = 64 * 1024 * 1024;
 
 export const closeoutGatePath = (root, epicId) => resolve(fixerDir(root, epicId), "gate.json");
 
@@ -1000,33 +1001,52 @@ const commitOf = (root, sha) => {
   return found.status === 0 ? found.stdout.trim() : null;
 };
 
+const madeOnBranchSince = (root, sha, laneBase, tip) => {
+  const listed = run(`git rev-list --first-parent --no-merges ${shellQuote(tip)} ${shellQuote(`^${laneBase}`)}`, { cwd: root, maxBuffer: REV_LIST_MAX_BUFFER });
+  if (listed.error || listed.status !== 0) throw new Error(`git rev-list ${laneBase}..${tip} failed: ${String(listed.stderr || listed.error?.message || "").trim()}`);
+  return listed.stdout.split("\n").includes(sha);
+};
+
 const landingProblem = ({ root, config, runtime, claim, passBase, gatedHead }) => {
   if (!runtime.commitSha || !runtime.commitSha.startsWith(claim.builderCommit))
     return { problem: `${claim.builderCommit} is not its builder commit (${runtime.commitSha ?? "none recorded"})` };
   const sha = commitOf(root, claim.sha);
   if (!sha || !isAncestor(root, sha, gatedHead)) return { problem: `${claim.sha} is not on the branch the fix gate passed` };
-  if (isAncestor(root, sha, passBase)) return { problem: `${claim.sha} was on the branch before the fix pass` };
   const laneBase = runtime.baseSha && isAncestor(root, runtime.baseSha, runtime.commitSha)
     ? runtime.baseSha
     : `${runtime.commitSha}^`;
+  const fromEarlierPass = isAncestor(root, sha, passBase);
+  if (fromEarlierPass && !madeOnBranchSince(root, sha, laneBase, passBase))
+    return { problem: `${claim.sha} is not a commit made on the branch itself since the task's lane started` };
+  const landingBase = fromEarlierPass ? `${sha}^` : passBase;
   const built = changedSince(root, laneBase, runtime.commitSha).filter((file) => !isBookkeeping(file, config));
   if (!built.length) return { problem: "its builder commit changes no file to look for" };
   const differs = new Set(changedSince(root, runtime.commitSha, sha));
-  const appliedByPass = new Set(changedSince(root, passBase, sha));
-  const missing = built.filter((file) => differs.has(file) && !appliedByPass.has(file));
+  const applied = new Set(changedSince(root, landingBase, sha));
+  const missing = built.filter((file) => differs.has(file) && !applied.has(file));
   if (missing.length)
     return { problem: `${claim.sha} leaves out ${missing.length} of the ${built.length} file(s) its builder changed: ${missing.slice(0, 5).join(", ")}${missing.length > 5 ? ", …" : ""}` };
+  if (fromEarlierPass) {
+    const stillApplied = new Set(changedSince(root, landingBase, gatedHead));
+    const undone = built.filter((file) => applied.has(file) && !stillApplied.has(file));
+    if (undone.length) return { problem: `${claim.sha} was undone on the branch since, in ${undone.slice(0, 5).join(", ")}${undone.length > 5 ? ", …" : ""}` };
+  }
   return { sha };
 };
+
+export const openLandingClaims = ({ dag, state, report }) => (report?.fixed ?? [])
+  .flatMap((entry) => entry.landed ?? [])
+  .filter((claim) => {
+    const task = (dag?.tasks ?? []).find((candidate) => String(candidate.id) === claim.task);
+    return task && lifecycleOf(task, state) === "integration_failed";
+  });
 
 export const fixerLandings = ({ root, config = {}, dag, state, report, gate, passBase }) => {
   const landed = [];
   const refused = [];
   const gatePassed = gate?.status === "passed" && Boolean(gate.fixSha);
-  for (const claim of (report?.fixed ?? []).flatMap((entry) => entry.landed ?? [])) {
+  for (const claim of openLandingClaims({ dag, state, report })) {
     if (landed.some((entry) => entry.taskId === claim.task)) continue;
-    const task = (dag?.tasks ?? []).find((candidate) => String(candidate.id) === claim.task);
-    if (!task || lifecycleOf(task, state) !== "integration_failed") continue;
     const refuse = (problem) => refused.push({ taskId: claim.task, problem });
     if (!gatePassed || !passBase) {
       refuse("the fix gate did not pass");
@@ -1064,10 +1084,11 @@ export const settleCloseoutFix = async ({
   say = () => {},
   runProof = (command, timeout) => runAsync(command, { cwd: root, timeout }),
   onGateWait = () => {},
+  claimsEarlierLanding = false,
 }) => {
   const id = normalizeId(epicId ?? null);
   const head = headSha(root);
-  if (!report || !headBefore || !head || head === headBefore) return { ok: true, problems: [], proofs: [], unproven: [], failed: [], ledger: null };
+  if (!report || !headBefore || !head || (head === headBefore && !claimsEarlierLanding)) return { ok: true, problems: [], proofs: [], unproven: [], failed: [], ledger: null };
 
   const scope = closeoutFixScope({ dag, items, report });
   const changed = changedSince(root, headBefore, head);
