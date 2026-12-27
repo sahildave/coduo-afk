@@ -779,6 +779,7 @@ test("ensureDraftPr picks the report up off disk, so no caller has to know the p
 });
 
 const { closeoutReviewMarker, reviewMarker } = await import("./pr.mjs");
+const { sweepRunArtefacts } = await import("./sweep.mjs");
 
 test("the closeout posts a review marker for the PR head only when a clean review of a complete epic still describes that head", (t) => {
   const root = mkdtempSync(join(tmpdir(), "afk-review-marker-"));
@@ -822,4 +823,53 @@ test("the closeout posts a review marker for the PR head only when a clean revie
   const moved = closeoutReviewMarker({ root, complete: true, verifier: clean, pr: pr(fixed) });
   assert.equal(moved.body, undefined);
   assert.match(moved.skip, /more than the runner's bookkeeping/);
+});
+
+test("the closeout posts its marker over the runner's own evidence sweep, not over a commit that also changes the product or adds evidence", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "afk-review-marker-sweep-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const git = (...args) => {
+    const result = spawnSync("git", args, { cwd: root, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  const put = (path, text) => {
+    mkdirSync(join(root, path, ".."), { recursive: true });
+    writeFileSync(join(root, path), text);
+  };
+  const commitAll = (message) => {
+    git("add", "-A");
+    git("commit", "-q", "-m", message);
+    return git("rev-parse", "HEAD");
+  };
+  git("init", "-q", "-b", "main");
+  git("config", "user.name", "t");
+  git("config", "user.email", "t@example.test");
+  put("src/app.js", "1\n");
+  put(".agents/evidence/7/01.png", "png\n");
+  put(".agents/evidence/7/Capture d\u2019\u00e9cran.png", "png\n");
+  put(".afk-runs/7/ACTION-REQUIRED.md", "x\n");
+  const reviewed = commitAll("reviewed");
+  const decide = (headRefOid) => closeoutReviewMarker({
+    root, complete: true, verifier: { head: reviewed, recommendation: "clean" }, pr: { number: 42, headRefOid, comments: [] },
+  });
+
+  const sweep = sweepRunArtefacts({ root, epicId: "7", ids: ["7"] });
+  assert.equal(sweep.removed.length, 3, JSON.stringify(sweep));
+  assert.equal(decide(sweep.commit).marker, reviewMarker(sweep.commit), JSON.stringify(decide(sweep.commit)));
+
+  const later = {
+    "a product edit beside the deletion": () => { rmSync(join(root, ".agents/evidence/7"), { recursive: true }); put("src/app.js", "2\n"); },
+    "a product file deleted beside the evidence": () => { rmSync(join(root, ".agents/evidence/7"), { recursive: true }); rmSync(join(root, "src/app.js")); },
+    "evidence moved into the product": () => { git("mv", ".agents/evidence/7/01.png", "src/01.png"); },
+    "evidence added": () => put(".agents/evidence/7/02.png", "png\n"),
+    "evidence edited": () => put(".agents/evidence/7/01.png", "other\n"),
+  };
+  for (const [name, change] of Object.entries(later)) {
+    git("reset", "-q", "--hard", reviewed);
+    change();
+    const result = decide(commitAll(name));
+    assert.equal(result.marker, undefined, name);
+    assert.match(result.skip, /more than the runner's bookkeeping/, name);
+  }
 });

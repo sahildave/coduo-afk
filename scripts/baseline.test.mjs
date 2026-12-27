@@ -372,6 +372,19 @@ test("a relaunch at the head a closeout fix gate passed skips the baseline (#176
   }
 });
 
+test("the closeout of a run whose baseline just passed does not run the chain again (#150)", async () => {
+  const fx = baselineRepo();
+  try {
+    assert.equal(await start(fx.repo), 0);
+    assert.equal(fx.runs(), 1, "fixture precondition: the baseline ran");
+    assert.equal(fx.chainRuns(), 1, "the closeout gate repeated the baseline");
+    assert.match(fx.log(), /closeout fix gate reused the green baseline at [0-9a-f]{12}/);
+    assert.match(fx.log(), /closeout tip .* gated: \*\*yes\*\* — no fix commit; the baseline ran the same 1 check/);
+  } finally {
+    fx.cleanup();
+  }
+});
+
 test("the runner's own artefact sweep after a green fix gate does not cost a baseline (#176 W2)", async () => {
   const fx = baselineRepo();
   try {

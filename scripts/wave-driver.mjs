@@ -4,7 +4,7 @@ const allPassed = (gate) => (gate.rerun?.passed
 
 export const renderCloseoutGateLine = (gate) => {
   const line = closeoutGateLine(gate);
-  return gate?.reusedAt && gate.status === "passed" && !gate.setAside
+  return gate?.reusedAt && gate.reusedAt !== gate.fixSha && gate.status === "passed" && !gate.setAside
     ? `${line} Reused at \`${gate.reusedAt}\`: only runner status commits since, so the chain was not re-run.`
     : line;
 };
@@ -20,6 +20,9 @@ const closeoutGateLine = (gate) => {
   const count = gate.checks?.length ?? 0;
   if (gate.status === "no_commit") {
     return `closeout fix gated: **n/a** — the fix pass committed nothing, so it added nothing after the gates; the tip is ${at}.`;
+  }
+  if (gate.source === "baseline" && gate.status === "passed") {
+    return `closeout tip ${at} gated: **yes** — ${gate.head === gate.headBefore ? "no fix commit; " : ""}the baseline ran the same ${count} check(s) over it and ${allPassed(gate)}.`;
   }
   const tipOnly = Boolean(gate.fixSha && gate.fixSha === gate.headBefore);
   if (tipOnly && gate.status === "passed") {

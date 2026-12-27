@@ -85,6 +85,8 @@ export const COMMAND_FLAGS = {
 
 const ROOT_AS_CWD = new Set(["reset", "salvage"]);
 
+export const suiteConcurrency = (cores) => Math.max(2, Math.min(3, cores - 1), Math.floor(cores / 2));
+
 const DASHDASH_TAIL = new Set(["cos"]);
 
 export const HELP_SECTIONS = {
@@ -822,7 +824,7 @@ export const main = async (argv, { backend } = {}) => {
         ]
       : null;
   const nodeArgs = testFiles
-    ? ["--test", `--test-concurrency=${Math.max(2, Math.floor(availableParallelism() / 2))}`, ...testFiles, ...args]
+    ? ["--test", `--test-concurrency=${suiteConcurrency(availableParallelism())}`, ...testFiles, ...args]
     : [resolve(scriptsDir, script), ...prefix, ...args];
   const suiteWorktrees = testFiles
     ? mkdtempSync(join(tmpdir(), "afk-suite-worktrees-"))

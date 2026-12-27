@@ -20,6 +20,7 @@ import { loadConfig } from "./lib.mjs";
 import { parseDelegateFlags } from "./epic.mjs";
 import { runAuto } from "./auto.mjs";
 import { freePort } from "./free-port.mjs";
+import { sweepRunArtefacts } from "./sweep.mjs";
 import { readConfig, restPull, writeConfig } from "./test-helpers.mjs";
 
 process.env.AFK_WORKTREE_ROOT ??= mkdtempSync(join(tmpdir(), "afk-guards-worktrees-"));
@@ -180,6 +181,26 @@ test("review-at-head passes over the head or status commits, fails on a real com
     const none = guard("review-at-head", fx, { state: { branch: "feat" } });
     assert.equal(none.status, "fail");
     assert.match(none.evidence, /no closeout review in the run state/);
+  } finally {
+    cleanup(fx);
+  }
+});
+
+test("the review and fix-gate guards pass over the runner's evidence sweep, and fail when the same deletion comes with a product file", () => {
+  const fx = makeRepo({ headFiles: { "src/app.js": "export const app = 1;\n", ".agents/evidence/204/01.png": "png\n" } });
+  const names = ["review-at-head", "must-fix-cleared"];
+  try {
+    writeCloseout(fx.root, fx.head, { gate: "passed" });
+    assert.ok(sweepRunArtefacts({ root: fx.root, epicId: EPIC, ids: ["204"] }).commit);
+    for (const name of names) {
+      const ok = guard(name, fx);
+      assert.equal(ok.status, "pass", `${name}: ${ok.evidence}`);
+    }
+
+    git(fx.root, "reset", "-q", "--hard", fx.head);
+    rmSync(join(fx.root, ".agents/evidence/204"), { recursive: true });
+    commit(fx.root, { "src/app.js": "export const app = 2;\n" }, "afk: sweep run artefacts for epic 203");
+    for (const name of names) assert.equal(guard(name, fx).status, "fail", name);
   } finally {
     cleanup(fx);
   }
@@ -391,7 +412,7 @@ const ciHistory = ({ head = [], commits, at = {} }) => fakeGh([
   readyPrList,
   checks(head),
   [/^gh api 'repos\/acme\/app\/pulls\/42'/, { stdout: JSON.stringify({ commits: commits.length + 1, head: { sha: CI_HEAD } }) }],
-  ...commits.map(({ sha, files, parents }) => [new RegExp(`/commits/${sha}'`), { stdout: JSON.stringify({ files: files.map((filename) => ({ filename })), parents: parents.map((parent) => ({ sha: parent })) }) }]),
+  ...commits.map(({ sha, files, parents }) => [new RegExp(`/commits/${sha}'`), { stdout: JSON.stringify({ files: files.map((file) => (typeof file === "string" ? { filename: file } : file)), parents: parents.map((parent) => ({ sha: parent })) }) }]),
   ...Object.entries(at).flatMap(([sha, answer]) => [
     [new RegExp(`/commits/${sha}/check-runs\\?`), Array.isArray(answer) ? { stdout: JSON.stringify(restRuns(answer.filter((node) => !node.context))) } : answer],
     [new RegExp(`/commits/${sha}/status\\?`), Array.isArray(answer) ? { stdout: JSON.stringify(restStatuses(answer.filter((node) => node.context))) } : answer],
@@ -412,6 +433,21 @@ test("ci-green: a head with no checks passes on the green checks before the runn
       at: { [CI_MIDDLE]: [], [CI_CODE]: green },
     }) });
     assert.equal(two.status, "pass", two.evidence);
+  } finally {
+    cleanup(fx);
+  }
+});
+
+test("ci-green: a head that is only the evidence sweep counts the green check before it, unless a product file or added evidence rides along", () => {
+  const fx = makeRepo();
+  try {
+    const removed = { filename: ".agents/evidence/204/01.png", status: "removed" };
+    const statusFor = (files) => guard("ci-green", fx, { gh: ciHistory({ commits: [{ ...statusCommit, files }], at: { [CI_CODE]: [checkRun("check", "SUCCESS")] } }) }).status;
+    assert.equal(statusFor([removed]), "pass");
+    assert.equal(statusFor([removed, { filename: "src/app.js", status: "modified" }]), "fail");
+    assert.equal(statusFor([removed, { filename: "src/app.js", status: "removed" }]), "fail");
+    assert.equal(statusFor([{ ...removed, status: "added" }]), "fail");
+    assert.equal(statusFor([{ filename: ".afk/01.png", previous_filename: removed.filename, status: "renamed" }]), "fail");
   } finally {
     cleanup(fx);
   }

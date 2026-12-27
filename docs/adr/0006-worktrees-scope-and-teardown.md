@@ -241,9 +241,23 @@ And deliberately NARROWER than `isBookkeeping`, which also admits
 `.afk-setup/config.yaml` — a config edit changes HOW the gates run, so a
 commit carrying one is not a commit that changed nothing a reviewer read.
 
-### `scripts/lib.mjs`: `export const isStatusFlushCommit = (files, inert = isStatusFlushPath) => files.length > 0 && files.every(inert);`
+### `scripts/lib.mjs`: `export const isReviewInertChange = (path, deleted) =>`
 
-The rule for one commit, given its paths. `onlyStatusFlushSince` applies it to
+The changes a closeout review, a fix gate or a CI run survives: the runner's
+status paths, plus a DELETION under `.agents/evidence/` (#151). The closeout's
+own sweep makes that deletion after the review, and it cost three clean epics
+their review marker and a second full review. Evidence added or edited after a
+review is still a change, because a reviewer reads it.
+
+Fails toward "changed", so toward one more review: `deleted` must be exactly
+true, and a rename counts as no deletion.
+
+Not a wider `isStatusFlushPath`, for the reason `isBaselineInertPath` gives
+(0003): that list also decides whether a branch carries work.
+
+### `scripts/lib.mjs`: `export const isStatusFlushCommit = (changes, inert = isStatusFlushPath) =>`
+
+The rule for one commit, given its changes, each `{ path, deleted }`. `onlyStatusFlushSince` applies it to
 a local `git log`, and scripts/merge-checks.mjs to commits read from GitHub, so
 the two cannot disagree. An empty list is not a status commit: a merge lists
 none.
@@ -252,13 +266,16 @@ none.
 
 Does `head` still hold what `recorded` held, for anyone who does not read the
 runner's own bookkeeping? True when they are the same commit, or when every
-commit between them touches only `isStatusFlushPath` paths. `flushStatuses`
+commit between them makes only changes `inert` admits (by default,
+`isStatusFlushPath` paths). `flushStatuses`
 commits the progress table after every verdict, so a strict sha comparison
 says "moved" after every run that decided anything — the same trap
 `markStaleEvidence` in verifier.mjs already steps around.
 
-`--no-renames`, because `--name-only` otherwise names only a rename's
-destination, and moving `src/a.js` into `.afk/` would read as bookkeeping.
+`--no-renames`, because `--name-status` otherwise reports a rename as one
+entry, and moving `src/a.js` into `.afk/` would read as bookkeeping.
+`core.quotePath=false`, because git otherwise quotes a screenshot name with a
+non-ASCII letter and the prefix no longer matches.
 
 Fails closed, toward "moved": no sha on either side, `recorded` not an
 ancestor of `head`, a `git log` that could not run, or a commit whose paths it
@@ -270,7 +287,7 @@ did not list (a merge lists none).
 
 Is the stored closeout review still a review of this branch? Yes when it
 read the head, or a commit the head differs from only by the runner's own
-status commits. Without the second half, accepting a gate (which commits
+status commits and evidence sweep (`isReviewInertChange`). Without the second half, accepting a gate (which commits
 the progress table) made every review stale the moment it was signed over.
 
 The one test both `--accept` (scripts/auto.mjs) and the `review-at-head`
@@ -342,7 +359,7 @@ the Orchestrator reads them from the commit before the sweep and uploads them
 PR. PRs from before that date hotlink evidence by commit sha, and a sha-keyed
 URL keeps resolving after the path leaves the tree.
 
-### `scripts/sweep.mjs`: `export const ARTEFACT_PREFIXES = [".afk-runs/", ".agents/evidence/"];`
+### `scripts/sweep.mjs`: `export const ARTEFACT_PREFIXES = [".afk-runs/", EVIDENCE_PREFIX];`
 
 The prefixes an epic's artefacts live under, keyed by task id.
 
