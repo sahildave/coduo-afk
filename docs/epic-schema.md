@@ -692,7 +692,10 @@ mitigation is wider, shallower graphs.
 **4. A restart can see a changed DAG.** The accepted cost of holding no local
 copy. The restart path diffs the re-fetched graph against the shape recorded in
 `.afk/state.json` at run start and **refuses** on a structural change. A child
-issue closed mid-run stops the runner; it does not silently orphan a lane.
+issue closed mid-run stops the runner; it does not silently orphan a lane. One
+change is accepted: a graph that only adds tasks, with every recorded task's
+edges and gates as they were. The new tasks are seeded and the rest keep their
+state.
 
 **5. `gate: after` needed a lifecycle of its own.** `gate: before` maps onto the
 existing `humanGated` skip. `gate: after` maps onto nothing: an acceptance gate

@@ -2,6 +2,9 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **A task added to a running epic is picked up at the next launch (2026-12-27).**
+  `afk epic <n>` refused every graph change, so adding one task meant `afk reset all` and `afk archive`, which rebuilt the passed ones. A graph that only adds tasks is now accepted: the new tasks are seeded and scheduled, and every other task keeps its state. A removed task, or a changed edge or gate on a task the run already knew, is still refused, and so is a state file whose recorded graph is missing or does not match its hash. The refusal now also names a changed `gate: after`. No config change.
+
 - **A run records its base as `epicBase` in `.afk/state.json` (2026-12-27).**
   `afk review plan`, `afk close --redo` and `afk finish --push` already read that key, but nothing wrote it, so an epic on a base other than `main` was checked, re-reviewed and given a PR against `main`. Every start now writes the base it was given. A run started before this has no key until it is started again; until then pass `--base=` to `review plan` and `close`. No config change.
 

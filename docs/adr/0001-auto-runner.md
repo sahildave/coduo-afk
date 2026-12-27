@@ -393,6 +393,10 @@ unlinked, or a dependency rewritten mid-run. Refuse, and say what moved — a
 silently orphaned lane is the outcome this exists to prevent. Shape only:
 ids, edges and gates, so a retitled issue cannot halt a six-hour run.
 
+A graph that only adds tasks is accepted (`addedTasksOnly`): no recorded lane
+is touched, and the only other route, `afk reset all` and `afk archive`, rebuilt
+passed tasks whose lanes were gone.
+
 ### `scripts/auto.mjs`: `let tiers;`
 
 `routing.tiers` (#294), refused here, before anything has started: a

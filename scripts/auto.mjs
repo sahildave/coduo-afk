@@ -92,7 +92,7 @@ import {
 } from "./worktree.mjs";
 import { evaluateMergeGuards, guardsNotPassed, guardsPassed, mergeDelegations, renderDelegations, renderGuard } from "./merge-guards.mjs";
 import { builderRunDir, laneResponded, priorAttemptsFor, runBuilder, STAGGER_MAX_WAIT_MS, staggerGate } from "./worker.mjs";
-import { describeShapeChange, graphShapeHash } from "./epic.mjs";
+import { addedTasksOnly, describeShapeChange, graphShapeHash } from "./epic.mjs";
 import {
   gateChecklist,
   readVerifierReport,
@@ -1100,15 +1100,21 @@ export const runAuto = async ({
 
   const shapeHash = graphShapeHash(dag);
   if (state.graphShapeHash && state.graphShapeHash !== shapeHash) {
-    const changes = describeShapeChange(state.dag ?? { tasks: [] }, dag);
-    refuse(
-      [
-        "AUTO: the epic's graph has changed since this run started; refusing to continue.",
-        ...changes.map((line) => `  - ${line}`),
-        "Finish or abandon this run (reset the tasks, or remove .afk/state.json) before running the new shape.",
-      ].join("\n"),
-    );
-    return 1;
+    const added = addedTasksOnly({ recorded: state.dag, recordedHash: state.graphShapeHash, current: dag });
+    if (!added) {
+      const changes = graphShapeHash(state.dag) === state.graphShapeHash
+        ? describeShapeChange(state.dag, dag)
+        : ["the graph recorded in .afk/state.json is missing or does not match its own hash, so what changed cannot be told"];
+      refuse(
+        [
+          "AUTO: the epic's graph has changed since this run started; refusing to continue.",
+          ...changes.map((line) => `  - ${line}`),
+          "Only added tasks are accepted mid-run. Undo every other change above, or finish or abandon this run (reset the tasks, or remove .afk/state.json) before running the new shape.",
+        ].join("\n"),
+      );
+      return 1;
+    }
+    say(`AUTO: accepting the epic's new graph: it only adds task(s) ${added.join(", ")}; every recorded task keeps its state.`);
   }
   let tiers;
   try {
