@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { basename, relative, resolve } from "node:path";
 import {
-  atomicWrite, buildAgentCommand, currentRepo, ensureDir, headSha, normalizeId, runAsync,
+  atomicWrite, buildAgentCommand, checkFailed, currentRepo, ensureDir, headSha, normalizeId, runAsync,
   runnerRoot,
 } from "./lib.mjs";
 import { roleAgent, roleFor, rolePrompt, settingsArg } from "./roles.mjs";
@@ -43,7 +43,7 @@ const reportIsNotable = (source) => {
     return report.passed === false || report.blocked === true || report.timedOut === true
       || report.agentDied === true || report.rateLimited === true || report.authFailure === true
       || (report.passed === undefined && !report.tokens)
-      || (report.checks ?? []).some((check) => check.code !== 0);
+      || (report.checks ?? []).some(checkFailed);
   } catch {
     return true;
   }
