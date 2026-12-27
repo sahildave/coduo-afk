@@ -2,6 +2,9 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **Work that failed the secret scan is no longer pushed to origin (2026-12-27).**
+  With `pr: each`, a failed attempt's saved commit went to `refs/afk/attempts/` on origin even when the check that failed was the project's secret scan. It is now saved on the machine only, and the log says why. A retry that starts from that work is held back too until the scan passes. The runner knows the scan by a scanner named in the check's command (`gitleaks`, `trufflehog`, `secretlint`, …), by a name such as `secrets:scan` or `check-secrets`, or by the finding a scanner prints inside a wider check; a scan with none of these is not recognised, so rename it. Any other failed attempt is pushed as before. No config change.
+
 - **The epic-ended message is written from the open items, not their count (2026-12-27).**
   The supervisor's `epic_ended` evidence held only counts such as "1 must-fix item". It now holds each must-fix item's text, each unmet or partial criterion's id and text, whether the fix pass repaired it, the number of open minor findings, and the paths of the review report and `closeout.md`. In `decision.json`, `evidence.verifier.mustFix` is now a list of `{ text, fixedByFixPass }`, or null when no usable review was read; the counts it held are in `blocking`. No config change.
 

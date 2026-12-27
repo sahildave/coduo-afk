@@ -182,13 +182,29 @@ and `afk reset` both reuse the attempt number. The commit's short sha is in it b
 started over, here or on another machine, counts from 1 again and would overwrite the first save.
 Fail direction: closed. When the save fails the worktree is not reset.
 
-### `scripts/auto.mjs`: `const pushProblem = pr === PR_EACH ? pushSavedAttempt({ root, saved: dispatched.saved }) : null;`
+### `scripts/auto.mjs`: `const pushProblem = pr === PR_EACH && !secretScan ? pushSavedAttempt({ root, saved: dispatched.saved }) : null;`
 
 Pushed only under `pr: each`, the one mode that pushes the epic branch during a run. It is pushed
 before the worktree is reset, because the machine can go at any moment after that. The push skips the
 pre-push hook, as the per-ticket push does: the hook checks code that is about to be shared, and
 this commit is known to be red. Fail direction: open. The work is already saved here, and a
 run must not stop because origin did not answer.
+
+### `scripts/auto.mjs`: `const secretScan = unpassedSecretScan(result?.verification?.checks, dispatched.unpassedSecretScan);`
+
+Work that failed the project's secret scan is saved here and not pushed: origin may be public, and a
+pushed secret stays readable after the ref is deleted (#136). A retry starts from that work, so its
+own save is held back too until the same scan passes, even when it stops before the scan. The fact is
+kept on the dispatch as well as the save, so a save that failed on a full disk and is tried again
+later still knows it. Fail direction: closed. A save wrongly held back costs a rebuild if the machine
+is lost; a secret wrongly pushed cannot be taken back.
+
+### `scripts/secret-scan.mjs`: `const NAMES_A_SCAN = [SCANNER, SCAN_THEN_SECRET, SECRET_THEN_SCAN];`
+
+The runner has no secret scan of its own, so it knows the project's by the check's command: a known
+scanner, or a name that puts "secret" beside scan, check, lint and the like. For a scan wrapped in a
+wider script it reads the finding a scanner prints, never its all-clear, so a wider check that failed
+on something else is still pushed. A scan with neither is not recognised and its save is pushed.
 
 ### `scripts/worktree.mjs`: `const RETRY_STARTS_HERE = 'Afk-Retry: starts-here';`
 
