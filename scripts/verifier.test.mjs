@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -2371,4 +2371,35 @@ test("a gate that could not run is not described to the verifier as checks the r
   assert.match(prompt, /could not run the project's checks over `abc1234` \(gate lock timed out\)/);
   assert.match(prompt, /`unknown`/);
   assert.doesNotMatch(prompt, /\{\{|\}\}/, "no section marker leaks");
+});
+
+test("collectReach finds an integrated lane's out-of-scope files after its branch and note are gone", () => {
+  const repo = mkdtempSync(join(tmpdir(), "afk-reach-scope-"));
+  const git = (...args) => spawnSync("git", args, { cwd: repo, encoding: "utf8" });
+  git("init", "-b", "main");
+  git("config", "user.email", "runner@example.test");
+  git("config", "user.name", "Runner Test");
+  git("commit", "--allow-empty", "-m", "base");
+  mkdirSync(join(repo, ".afk"));
+  writeFileSync(join(repo, ".afk", "state.json"), JSON.stringify({ tasks: {
+    1: { taskVerification: { keptOutsideDeclaredPaths: ["src/b/x.js"] } },
+    2: { taskVerification: { keptOutsideDeclaredPaths: null } },
+  } }));
+  const reach = collectReach({ root: repo, branch: "main", baseBranch: "main", dag: { tasks: [{ id: "1" }, { id: "2" }] }, config: {} });
+  assert.deepEqual(reach.undeclaredWrites, [{ taskId: "1", paths: ["src/b/x.js"] }]);
+  assert.deepEqual(reach.scopeUnchecked, ["2"]);
+  const prompt = rolePrompt(roleFor("verifier"), null, {
+    epic: { id: 9 }, branch: "main", schema: "{}", criteria: [], tasks: [], reach: { ...reach, undeclaredWrites: [] },
+  });
+  assert.match(prompt, /not checked for #2/);
+  rmSync(repo, { recursive: true, force: true });
+});
+
+test("the verifier prompt caps a lane's out-of-scope paths and counts the rest", () => {
+  const paths = Array.from({ length: 10000 }, (_, i) => `gen/file-${i}.js`);
+  const prompt = rolePrompt(roleFor("verifier"), null, {
+    epic: { id: 9 }, branch: "main", schema: "{}", criteria: [], tasks: [], reach: { undeclaredWrites: [{ taskId: "1", paths }] },
+  });
+  assert.match(prompt, /- #1: `gen\/file-0\.js`, .*`gen\/file-24\.js` and 9975 more$/m);
+  assert.ok(!prompt.includes("gen/file-25.js"));
 });

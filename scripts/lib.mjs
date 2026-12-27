@@ -450,6 +450,16 @@ export const globToRegExp = (pattern) =>
 export const pathAllowed = (file, patterns) =>
   patterns.some((pattern) => globToRegExp(pattern).test(file));
 
+export const declaredTicketPaths = (task) => {
+  const declared = task?.ticketPaths ?? task?.allowedPaths ?? [];
+  return !declared.length || declared.includes("**") ? null : declared;
+};
+
+export const outsideTicketPaths = (files, task) => {
+  const declared = declaredTicketPaths(task);
+  return declared && files.filter((file) => !pathAllowed(file, declared));
+};
+
 export const ownScope = (pattern) => {
   const segments = String(pattern).replace(/\/+$/, "").split("/");
   const globbed = segments.findIndex((segment) => /[*?[]/.test(segment));

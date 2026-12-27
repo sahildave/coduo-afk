@@ -66,6 +66,14 @@ under the outcome: `Gate waits: lock 3357s over 3 gates, quiet host 775s`. The
 total covers baseline, integration, fix and proof gates, across relaunches, and
 lives in `state.gateWaits`.
 
+## Files outside a ticket's Allowed paths
+
+The closeout lists, per task, the files its lane changed outside the ticket's
+Allowed paths, then the new files no ticket allows, then the tasks that were not
+checked because their ticket declares no paths (or the lane was salvaged). It is
+advisory: those edits were merged. The section is left out when every lane was
+checked and stayed inside. Each list shows 25 paths and a count of the rest.
+
 ## When the review comes back as prose
 
 The verifier is asked for a fenced `json` block as the last thing in its final

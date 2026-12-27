@@ -1920,6 +1920,46 @@ test("a re-entry retry whose post throws logs it and does not stop the run (#57 
   assert.match(state.epicClose.closeout.issueCommentError, /ENOSPC/);
 });
 
+const scopeState = (verifications) => {
+  const state = closedState();
+  state.tasks = Object.fromEntries(Object.entries(verifications)
+    .map(([id, taskVerification]) => [id, { lifecycle: "passed", taskVerification }]));
+  return state;
+};
+const SCOPE_HEADING = "## Files outside a ticket's Allowed paths";
+
+test("the closeout lists each task's out-of-scope files and names the new files no ticket allows", () => {
+  const dag = dagOf(
+    task("204", { ticketPaths: ["src/a", "src/a/**"] }),
+    task("205", { ticketPaths: ["src/b", "src/b/**"] }),
+    task("206", { ticketPaths: ["**"] }),
+  );
+  const markdown = renderCloseout(dag, scopeState({
+    204: { keptOutsideDeclaredPaths: ["src/b/new.js", "src/c/new.js", "src/c/old.js"], newFilesOutsideDeclaredPaths: ["src/b/new.js", "src/c/new.js"] },
+    205: { keptOutsideDeclaredPaths: [], newFilesOutsideDeclaredPaths: [] },
+    206: { keptOutsideDeclaredPaths: null },
+  }), null);
+  const section = markdown.slice(markdown.indexOf(SCOPE_HEADING)).split("\n## ")[0];
+  assert.match(section, /^- \*\*204\*\*: `src\/b\/new\.js`, `src\/c\/new\.js`, `src\/c\/old\.js`$/m);
+  assert.match(section, /^New files no ticket allows: `src\/c\/new\.js` \(204\)$/m, "205 allows src/b, and 206 allows nothing by declaring nothing");
+  assert.doesNotMatch(section, /\*\*205\*\*/, "a lane that stayed in scope has no line");
+  assert.match(section, /^Not checked[^\n]*: 206$/m);
+});
+
+test("the closeout says nothing about scope when every checked lane stayed inside its ticket", () => {
+  const dag = dagOf(task("204", { ticketPaths: ["src/a", "src/a/**"] }));
+  assert.equal(renderCloseout(dag, scopeState({ 204: { keptOutsideDeclaredPaths: [] } }), null).includes(SCOPE_HEADING), false);
+});
+
+test("a lane whose new files could not be read says so, and a long list is cut with its count", () => {
+  const dag = dagOf(task("204", { ticketPaths: ["src/a", "src/a/**"] }));
+  const kept = Array.from({ length: 30 }, (_, index) => `gen/f${index}.js`);
+  const markdown = renderCloseout(dag, scopeState({ 204: { keptOutsideDeclaredPaths: kept, newFilesOutsideDeclaredPaths: null } }), null);
+  assert.match(markdown, /`gen\/f24\.js` and 5 more$/m);
+  assert.doesNotMatch(markdown, /gen\/f25\.js/);
+  assert.match(markdown, /^New files could not be read for: 204$/m);
+});
+
 test("epic_ended evidence names an unwired symbol that only appears inside another word of a must-fix line (#152)", () => {
   const review = { status: "ok", mustFix: ["the target is not saved"], unwired: [{ symbol: "get", file: "api.ts" }] };
   assert.deepEqual(reviewItemsForOwner(review).mustFix.map((entry) => entry.text),

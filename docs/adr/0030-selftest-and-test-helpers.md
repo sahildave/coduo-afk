@@ -1258,3 +1258,15 @@ What the sandbox does when the metadata directory was not granted.
 ### `scripts/worker.test.mjs`: `fs.appendFileSync(process.env.AFK_FAKE_BROKER_PATH, process.env.AFK_FAKE_BROKER_LINES);`
 
 What the permission broker does while the agent runs: append its rulings to broker.jsonl in the attempt's run directory.
+
+### `scripts/test-fake-claude.mjs`: `export const fakeClaudeOnPath = () => {`
+
+A test that starts a run without a fake `claude` starts the logged-in CLI and
+spends real tokens (#36). The fake records the directory each call came from, so
+a test asserts its own run reached the fake: a PATH change that bypasses it goes
+red instead of quietly reaching the real CLI again.
+
+### `scripts/selftest.mjs`: `process.env.TMPDIR = scratchDir("afk-selftest-");`
+
+Every fixture this file makes lands under one directory that goes when the
+process exits, so a run leaves nothing of its own in the temp directory.

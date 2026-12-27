@@ -101,13 +101,27 @@ The lanes that kept an edit outside their declared paths.
 
 `keptOutsideDeclaredPaths` is written by `scripts/worker.mjs` and read by
 `scripts/supervisor.mjs`, and lives as a git note on the task commit
-(`refs/notes/afk-verification/<id>`). Nothing has ever shown it to a
-reviewer — an empty array means "nothing was reverted", never "the lane
-stayed in scope", and #642 shipped three out-of-scope lanes with every gate
-green.
+(`refs/notes/afk-verification/<id>`) until the task branch is deleted, and in
+`state.tasks[id].taskVerification` after that. Until #3 the worker compared
+against `**`, so it was always empty and #642 shipped three out-of-scope lanes
+with every gate green. Now `[]` means checked and inside, and `null` means the
+ticket declares no paths (`scopeUnchecked`).
 
 @param {Record<string, object>} verifications taskId → verification record
 @returns {{taskId: string, paths: string[]}[]}
+
+### `scripts/reach.mjs`: `const unclaimedNewFiles = (dag, verifications) => {`
+
+A new file no ticket allows is the one no later task can carry an edge to (#3).
+A ticket with no Allowed paths claims nothing here: read as `**`, one such ticket
+would hide every unowned file in the epic.
+
+### `scripts/reach.mjs`: `const LISTED_PATHS_MAX = 25;`
+
+The closeout is posted as one GitHub comment, which GitHub refuses above 65,536
+characters. A lane that commits a generated folder must not cost the epic its
+whole closeout. The full list stays in `verification.json`. The closeout reviewer's
+prompt (`renderReachBlock`) uses the same cap, so it cannot fill that agent's context.
 
 ### `scripts/reach.mjs`: `export const untouchedAllowed = (allowedPaths, changedFiles) =>`
 
@@ -211,7 +225,7 @@ update task status` commits, belongs to neither.
 ### `scripts/reach.test.mjs`: `const verification = JSON.parse(`
 
 The committed gitproj-demo artifact, unedited: `keptOutsideDeclaredPaths`
-is `[]`, which means nothing was reverted.
+is `[]`, recorded before #3, when the worker checked against `**`.
 
 ### `scripts/reach.test.mjs`: `const verifications = {`
 
@@ -1134,6 +1148,12 @@ Two of these run per closeout, back to back, and each is a whole static
 analysis of the project. Bounded well above knip's ~1 min on atlas-workspace
 and well below the closeout review it sits inside, because the failure to
 avoid is the six-hour stall, not a slow tool.
+
+### `scripts/verifier.mjs`: `const integratedVerifications = (root) => {`
+
+Deleting an integrated lane's branch drops its note (`dropLaneVerification`), so
+at closeout the notes of every passed task are gone and state holds the only copy.
+Fails open to no records.
 
 ### `scripts/verifier.mjs`: `export const collectReach = ({ root, branch, baseBranch = "main", dag = { tasks: [] }, config = {} }) => {`
 

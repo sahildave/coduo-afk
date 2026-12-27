@@ -194,3 +194,16 @@ test("the reflector lists findings with a code shape that got no rule lesson", (
   assert.match(learnings, /`lesson` fields? in `fixes\.json`/);
   assert.match(learnings, /`missing`/);
 });
+
+test("every role that runs checks is told to run them in the foreground of its turn", () => {
+  for (const role of ["implementer", "fixer", "verifier"]) {
+    assert.match(rendered(role, { task: TASK, taskText: "SPEC" }), /in the foreground of your (own|current) turn,? and wait for (it|them) there/, role);
+  }
+});
+
+test("the builder and the fixer read a check's exit code before ending the turn", () => {
+  for (const role of ["implementer", "fixer"]) {
+    const ownShellLine = rendered(role, { task: TASK, taskText: "SPEC" }).split("\n").find((line) => /in your own shell, in the foreground/.test(line));
+    assert.match(ownShellLine ?? "", /read (its|each) exit code before you end the turn/, role);
+  }
+});

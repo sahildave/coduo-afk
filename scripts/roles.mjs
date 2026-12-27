@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { worktreeRoot } from './worktree.mjs';
 import { defaultPromptPath, promptFor } from './prompts.mjs';
 import { planReviewPrompt } from './plan-review.mjs';
+import { listed } from './reach.mjs';
 
 export const CWD = '<cwd>';
 
@@ -101,6 +102,7 @@ const renderReachBlock = (reach) => {
   }
   const seams = reach.seams ?? [];
   const undeclared = reach.undeclaredWrites ?? [];
+  const unchecked = reach.scopeUnchecked ?? [];
   const unreadable = reach.unreadableNotes ?? [];
   const untouched = reach.untouchedAllowed ?? [];
   const unwired = reach.unwired;
@@ -115,9 +117,11 @@ const renderReachBlock = (reach) => {
     '',
     undeclared.length
       ? `Lanes that kept an edit outside their declared paths (${undeclared.length}):\n${undeclared
-        .map((entry) => `- #${entry.taskId}: ${entry.paths.map((p) => `\`${p}\``).join(', ')}`).join('\n')}`
-      : 'Out-of-scope writes: none recorded. An empty list means nothing was reverted, which is'
-        + ' not the same as a lane having stayed in scope — check the shared files above anyway.',
+        .map((entry) => `- #${entry.taskId}: ${listed(entry.paths.map((p) => `\`${p}\``))}`).join('\n')}`
+      : 'Out-of-scope writes: none recorded.',
+    ...(unchecked.length
+      ? [`Out-of-scope writes were not checked for #${unchecked.join(', #')}: no Allowed paths on the ticket, or a salvaged lane.`]
+      : []),
     '',
     ...(unreadable.length
       ? [`Lanes whose verification note could not be read, so their out-of-scope writes are unknown (${unreadable.length}):\n${unreadable

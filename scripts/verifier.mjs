@@ -27,6 +27,7 @@ import {
   filesByTask,
   newUnusedExports,
   parseKnipReport,
+  scopeUnchecked,
   seamFiles,
   undeclaredWrites,
   untouchedAllowed,
@@ -1028,6 +1029,15 @@ const reachReportAt = ({ root, key, ref, command, setup, timeout }) => {
 
 const REACH_REPORT_TIMEOUT_MS = 10 * 60 * 1000;
 
+const integratedVerifications = (root) => {
+  try {
+    const { tasks } = JSON.parse(readFileSync(resolve(root, ".afk", "state.json"), "utf8"));
+    return Object.fromEntries(Object.entries(tasks ?? {}).map(([id, runtime]) => [id, runtime?.taskVerification ?? null]));
+  } catch {
+    return {};
+  }
+};
+
 export const collectReach = ({ root, branch, baseBranch = "main", dag = { tasks: [] }, config = {} }) => {
   if (!branch) return null;
   try {
@@ -1039,12 +1049,14 @@ export const collectReach = ({ root, branch, baseBranch = "main", dag = { tasks:
     const byTask = filesByTask(log.stdout);
     const seams = seamFiles(log.stdout);
     const verifications = {};
+    const integrated = integratedVerifications(root);
     const unreadableNotes = [];
     const untouched = [];
     for (const task of dag.tasks ?? []) {
       const { note, unreadable } = readLaneNote(root, task.id, taskBranch(task.id));
-      if (note) verifications[task.id] = note;
-      if (unreadable) unreadableNotes.push({ taskId: String(task.id), reason: unreadable });
+      const verification = note ?? integrated[task.id];
+      if (verification) verifications[task.id] = verification;
+      if (unreadable && !verification) unreadableNotes.push({ taskId: String(task.id), reason: unreadable });
       const files = byTask.get(String(task.id)) ?? [];
       if (files.length === 0) continue;
       const paths = untouchedAllowed(task.allowedPaths ?? [], files);
@@ -1053,6 +1065,7 @@ export const collectReach = ({ root, branch, baseBranch = "main", dag = { tasks:
     return {
       seams,
       undeclaredWrites: undeclaredWrites(verifications),
+      scopeUnchecked: scopeUnchecked(verifications),
       unreadableNotes,
       untouchedAllowed: untouched,
       unwired: collectUnwired({ root, branch, baseBranch, dag, config }),
