@@ -34,7 +34,8 @@ the DAG in code, and the only thing an agent can move is `completed` →
    re-run over the commit it left. `runCloseoutGate` in `scripts/fixer.mjs`.
    The same chain also runs over the tip before step 1, and the verifier cites
    that record instead of running the checks in its sandbox; with no fix commit,
-   this step reuses it.
+   this step reuses it. A green baseline over the same tree and the same
+   commands, with no check skipped, is reused too, and the log names it.
 4. **PR render** — `ensureDraftPr` rewrites the epic's draft PR body from run
    state, now carrying the review. `scripts/pr.mjs`.
 5. **Run-account comment** — the rendered closeout plus what the fixer changed,

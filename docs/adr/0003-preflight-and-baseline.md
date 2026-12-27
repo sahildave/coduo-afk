@@ -66,12 +66,14 @@ The tasks whose criteria the closeout fix pass never queues: lanes that did
 not land (#145), and every `gate: after` task (#78), whose criteria are the
 human's checklist, even in a review saved before they were left out of it.
 
-### `scripts/auto.mjs`: `export { onlyStatusFlushSince };`
+### `scripts/auto.mjs`: `export { onlyStatusFlushSince, sameGreenBaseline };`
 
 `onlyStatusFlushSince` moved to scripts/lib.mjs (#188) so the merge guardrails
-share the review-at-head test with `--accept`; re-exported for its callers.
+share the review-at-head test with `--accept`; `sameGreenBaseline` followed (#150)
+so the closeout fix gate shares the baseline's rule. Both are re-exported for
+their callers.
 
-### `scripts/auto.mjs`: `export const sameGreenBaseline = (record, { headSha: sha, commands }, isCurrent = (a, b) => a === b) =>`
+### `scripts/lib.mjs`: `export const sameGreenBaseline = (record, { headSha: sha, commands }, isCurrent = (a, b) => a === b) =>`
 
 May this start skip the baseline? Only when the last green baseline ran at
 this head — or at a commit the head differs from only by the runner's status

@@ -452,7 +452,7 @@ test("a closeout that commits a repair leaves the chain re-run over that commit"
     run.head,
     `the chain never ran over the fix commit; it saw ${JSON.stringify(run.gateHeads)}`,
   );
-  assert.equal(run.gateHeads.length, 3, "the run's baseline, the gate before the review, then the gate over the fix commit");
+  assert.equal(run.gateHeads.length, 2, "the run's baseline, which the gate before the review reuses, then the gate over the fix commit");
   assert.equal(readCloseoutGate(run.repo, "203").fixSha, run.head);
   assert.equal(run.state.epicClose.lifecycle, "closed");
 });
@@ -509,19 +509,19 @@ test("a closeout that commits nothing pays for no chain run after the pre-review
   assert.ok(gate, "the close recorded no gate at all");
   assert.equal(gate.status, "passed");
   assert.equal(gate.fixSha, run.head);
-  assert.equal(run.gateHeads.length, 2, "the run's baseline and the gate before the review, nothing after the fixer");
+  assert.equal(run.gateHeads.length, 1, "the run's baseline, which the gate before the review reuses, nothing after the fixer");
 });
 
 test("runAuto's closeout gate records an environment rerun in state.gateReruns (#77 review)", async (t) => {
   const run = await closedEpic({
-    mustFix: [],
-    commit: false,
+    mustFix: ["reroute the appearance test"],
+    commit: true,
     baselineCheck: (marker) => `n=$(cat '${marker}' 2>/dev/null | wc -l); git rev-parse HEAD >> '${marker}'; `
       + `if [ "$n" -eq 1 ]; then echo 'Error: listen EADDRINUSE: address already in use :::5173' >&2; exit 1; fi`,
   });
   t.after(run.cleanup);
 
-  assert.equal(run.gateHeads.length, 3, "baseline, the red gate, then its one rerun");
+  assert.equal(run.gateHeads.length, 3, "baseline, the red gate over the fix commit, then its one rerun");
   const gate = run.state.epicClose.fixGate;
   assert.equal(gate.status, "passed", JSON.stringify(gate));
   const reruns = (run.state.gateReruns ?? []).filter((entry) => entry.kind === "fix");
@@ -1226,4 +1226,89 @@ test("the fix pass may edit a protected file a finding names, and only that one"
   assert.equal(named.ok, true, named.problems.join("; "));
   const other = await settleEdit(t, "apps/Calm/AGENTS.md", { section: "- `apps/Calm/**`", items });
   assert.equal(other.ok, false, "a finding on one AGENTS.md opened another");
+});
+
+const baselineGateFixture = (t) => {
+  const root = mkdtempSync(join(tmpdir(), "afk-gate-baseline-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  seedRepo(root);
+  const commands = ["npm run lint", "npm test"];
+  const lastGreenBaseline = { headSha: headOf(root), commands, at: "2026-12-27T10:00:00.000Z" };
+  const said = [];
+  const ran = [];
+  const commit = (path) => {
+    mkdirSync(join(root, path, ".."), { recursive: true });
+    writeFileSync(join(root, path), "changed\n");
+    gitIn(root, "add", "-A");
+    gitIn(root, "commit", "-qm", path);
+  };
+  const gate = ({ baseline = {}, outcome = { ok: true } } = {}) => runCloseoutGate({
+    root,
+    config: { baselineChecks: commands },
+    epicId: "150",
+    headBefore: headOf(root),
+    force: true,
+    state: { lastGreenBaseline: { ...lastGreenBaseline, ...baseline } },
+    runChecks: async (args) => { ran.push(args.commands); return outcome; },
+    say: (line) => said.push(line),
+  });
+  return { root, commands, green: lastGreenBaseline, said, ran, commit, gate };
+};
+
+test("a green baseline at the same head and commands is the closeout gate's pass, and the log names it (#150)", async (t) => {
+  const fx = baselineGateFixture(t);
+  const gate = await fx.gate();
+  assert.deepEqual(fx.ran, [], "the baseline had just run these commands over this tree");
+  assert.equal(gate.status, "passed");
+  assert.equal(gate.fixSha, fx.green.headSha);
+  assert.equal(gate.ranAt, fx.green.at);
+  assert.deepEqual(gate.checks, fx.commands);
+  assert.deepEqual(readCloseoutGate(fx.root, "150"), gate, "the pass is on disk for the next reader");
+  assert.match(fx.said.join("\n"), new RegExp(`reused the green baseline at ${fx.green.headSha.slice(0, 12)}`));
+  assert.match(renderCloseoutGateLine(gate), /the baseline ran the same 2 check\(s\)/);
+  assert.doesNotMatch(renderCloseoutGateLine(gate), /status commits since/);
+});
+
+test("bookkeeping and evidence commits on top of the baseline keep its reuse (#150)", async (t) => {
+  const fx = baselineGateFixture(t);
+  fx.commit("docs/progress/150.md");
+  fx.commit(".agents/evidence/150/after.png");
+  const gate = await fx.gate();
+  assert.deepEqual(fx.ran, []);
+  assert.equal(gate.status, "passed");
+  assert.equal(gate.fixSha, fx.green.headSha);
+  assert.equal(gate.head, headOf(fx.root));
+  assert.match(renderCloseoutGateLine(gate), /Reused at .*only runner status commits since/);
+});
+
+test("a product commit on top of the baseline runs the closeout gate (#150)", async (t) => {
+  const fx = baselineGateFixture(t);
+  fx.commit("src/app.js");
+  const gate = await fx.gate();
+  assert.deepEqual(fx.ran, [fx.commands]);
+  assert.equal(gate.fixSha, headOf(fx.root));
+  assert.equal(gate.source, undefined);
+});
+
+for (const [why, baseline] of [
+  ["ran different commands", { commands: ["npm test"] }],
+  ["skipped a check", { skipped: [{ command: "npm test", skipped: true, code: null, reason: "no Rust-relevant change" }] }],
+]) {
+  test(`a baseline that ${why} runs the closeout gate (#150)`, async (t) => {
+    const fx = baselineGateFixture(t);
+    await fx.gate({ baseline });
+    assert.deepEqual(fx.ran, [fx.commands]);
+  });
+}
+
+test("a gate that went red over the same tree after the baseline outweighs its green (#150)", async (t) => {
+  const fx = baselineGateFixture(t);
+  await fx.gate({ baseline: { commands: [] }, outcome: { ok: false, command: "npm test", result: { status: 1, stdout: "", stderr: "boom" } } });
+  fx.commit("docs/progress/150.md");
+  await fx.gate();
+  assert.equal(fx.ran.length, 2, "the older green baseline must not hide the red");
+  fx.commit("docs/progress/151.md");
+  writeFileSync(closeoutGatePath(fx.root, "150"), JSON.stringify({ ...readCloseoutGate(fx.root, "150"), status: "failed" }));
+  await fx.gate({ baseline: { at: "2999-01-01T00:00:00.000Z" } });
+  assert.equal(fx.ran.length, 2, "a baseline that went green after the red is the newer answer");
 });

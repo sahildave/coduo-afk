@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
-import { atomicWrite, baselineCommands, isBookkeeping, isProtectedPath, pathAllowed, run, shellQuote, buildAgentCommand, CHECK_TIMEOUT_EXIT_CODE, DEFAULT_BASELINE_TIMEOUT_MS, withTimeBudget, checkFailed, details, ensureDir, headSha, isStatusFlushPath, lifecycleOf, normalizeId, onlyStatusFlushSince, runAsync } from "./lib.mjs";
+import { atomicWrite, baselineCommands, isBookkeeping, isProtectedPath, pathAllowed, run, shellQuote, buildAgentCommand, CHECK_TIMEOUT_EXIT_CODE, DEFAULT_BASELINE_TIMEOUT_MS, withTimeBudget, checkFailed, details, ensureDir, headSha, isStatusFlushPath, lifecycleOf, normalizeId, onlyStatusFlushSince, runAsync, sameGreenBaseline } from "./lib.mjs";
 import { reportText } from "./agent-stats.mjs";
 import { modelCheck } from "./model-check.mjs";
 import { recordGate } from "./measure.mjs";
@@ -11,6 +11,7 @@ import { findingId, readFates } from "./fate.mjs";
 import { lastJsonBlock, readVerifierReport, verifierReportCounts } from "./verifier.mjs";
 import { gitMetadataDirs, taskBranch } from "./worktree.mjs";
 import { changedPaths } from "./lane-context.mjs";
+import { isBaselineInertPath } from "./sweep.mjs";
 
 export const FIXER_REPORT_VERSION = 1;
 
@@ -723,6 +724,15 @@ const readGateFailure = (outcome, changedFiles) => classifyGateFailure({
   changedFiles: changedFiles(),
 });
 
+const greenBaselineFor = ({ root, state, gate, head, commands }) => {
+  const baseline = state?.lastGreenBaseline;
+  const sameTree = (from, to) => onlyStatusFlushSince(root, from, to, isBaselineInertPath);
+  if (baseline?.skipped?.length || !sameGreenBaseline(baseline, { headSha: head, commands }, sameTree)) return null;
+  const redSinceBaseline = gate?.status === "failed" && sameTree(gate.fixSha, head)
+    && !(Date.parse(baseline.at) > Date.parse(gate.ranAt));
+  return redSinceBaseline ? null : baseline;
+};
+
 export const runCloseoutGate = async ({
   root,
   config,
@@ -741,11 +751,11 @@ export const runCloseoutGate = async ({
   const head = headSha(root);
   const commands = baselineCommands(config);
   const integration = config?.integrationChecks;
+  const existing = reuse ? readCloseoutGate(root, id) : null;
   const tipUngated = Array.isArray(integration) && commands.some((command) => !integration.includes(command));
-  if (reuse) {
-    const existing = readCloseoutGate(root, id);
-    if (existing && (existing.head ?? null) === (head ?? null)) return existing;
-    if (existing?.status === "passed" && existing.fixSha
+  if (existing) {
+    if ((existing.head ?? null) === (head ?? null)) return existing;
+    if (existing.status === "passed" && existing.fixSha
       && JSON.stringify(existing.checks ?? null) === JSON.stringify(commands)
       && onlyStatusFlushSince(root, existing.fixSha, head ?? null, isStatusFlushPath)) {
       say(`AUTO: closeout fix gate reused the green pass at ${existing.fixSha.slice(0, 12)} — only runner status commits since, up to ${String(head).slice(0, 12)}; not re-running its ${commands.length} check(s).`);
@@ -770,7 +780,17 @@ export const runCloseoutGate = async ({
     problem: null,
   };
   if (headBefore && head && (force || head !== headBefore || tipUngated)) {
-    if (!commands.length) {
+    const baseline = reuse ? greenBaselineFor({ root, state, gate: existing, head, commands }) : null;
+    if (commands.length && baseline) {
+      record.ranAt = baseline.at ?? record.ranAt;
+      record.fixSha = baseline.headSha;
+      record.status = "passed";
+      record.checks = [...commands];
+      record.source = "baseline";
+      record.reusedAt = head;
+      const since = baseline.headSha === head ? "the same head" : `only runner status commits since, up to ${head.slice(0, 12)}`;
+      say(`AUTO: closeout fix gate reused the green baseline at ${baseline.headSha.slice(0, 12)} — ${since}; not re-running its ${commands.length} check(s).`);
+    } else if (!commands.length) {
       record.fixSha = head;
       record.status = "unavailable";
       record.problem = "this project declares no checks to re-run";

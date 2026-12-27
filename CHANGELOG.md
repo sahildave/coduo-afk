@@ -2,6 +2,9 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **The closeout fix gate no longer repeats a baseline that just passed (2026-12-27).**
+  After a relaunch the baseline ran over the epic branch and the closeout then ran the same commands over the same head. The gate now records `passed` from `lastGreenBaseline` when the commands are the same, no check was skipped and only the runner's own commits came after it; the log and the closeout name the baseline and its commit. A product commit, a merged task, or a gate that went red since still runs the chain. `.afk/fixer/<epic>/gate.json` then has `source: "baseline"`. No config change.
+
 - **The runner's evidence sweep no longer makes a clean closeout review stale (2026-12-27).**
   The sweep commits deletions under `.agents/evidence/` after the review, so the PR got no review marker, `afk merge` refused it and it needed a second review. A commit that only deletes files there, or changes the runner's status files, now leaves the review, the fix gate and an earlier green CI run or `mergeChecks` status valid. Evidence added or edited after the review, or any other file in the same commit, still counts as a change. No config change.
 

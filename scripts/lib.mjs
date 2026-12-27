@@ -892,6 +892,10 @@ export const onlyStatusFlushSince = (root, recorded, head, inert = isStatusFlush
   return commits.length > 0 && commits.every((changes) => isStatusFlushCommit(changes, inert));
 };
 
+export const sameGreenBaseline = (record, { headSha: sha, commands }, isCurrent = (a, b) => a === b) =>
+  Boolean(record && sha && record.headSha && isCurrent(record.headSha, sha))
+  && JSON.stringify(record.commands ?? null) === JSON.stringify(commands);
+
 export const reviewIsCurrentAt = (root, verifier, head, exec = run) => Boolean(verifier && !verifier.skipped
   && onlyStatusFlushSince(root, verifier.head ?? null, head ?? null, isReviewInertChange, exec));
 
