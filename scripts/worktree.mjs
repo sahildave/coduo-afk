@@ -2,7 +2,7 @@ import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdtempSync, readF
 import { createHash } from 'node:crypto';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { basename, dirname, isAbsolute, relative, resolve } from 'node:path';
-import { ensureDir, normalizeId, parseStatusPaths, run, shellQuote } from './lib.mjs';
+import { configPath, ensureDir, loadConfig, normalizeId, parseStatusPaths, run, shellQuote } from './lib.mjs';
 import { pidAlive } from './dashboard-data.mjs';
 
 export const taskBranch = (id) => `afk/task-${id}`;
@@ -235,7 +235,14 @@ export const ownedEpicParent = ({ root, main, epicId }) => {
   return null;
 };
 
-export const createEpicWorktree = ({ root, branch, epicId, setup }) => {
+const epicWorktreeSetup = ({ root, worktree }) => {
+  const source = [worktree, root].find((checkout) => existsSync(configPath(checkout)));
+  if (!source) return null;
+  try { return loadConfig(source).worktreeSetup ?? null; }
+  catch (error) { throw new Error(`${configPath(source)} did not load: ${error.message}`); }
+};
+
+export const createEpicWorktree = ({ root, branch, epicId }) => {
   if (!process.env.AFK_EPIC_ROOT) claimRepo(root);
   const worktree = epicWorktree(root, epicId);
   if (existsSync(worktree)) {
@@ -245,12 +252,14 @@ export const createEpicWorktree = ({ root, branch, epicId, setup }) => {
         `Existing epic worktree ${worktree} is on ${actual.stdout.trim() || 'an unknown branch'}, not ${branch}. `
         + 'Remove it with `git worktree remove` if that run is over.',
       );
-    return { worktree, reused: true, setup: bootstrapWorktree({ root, worktree, setup }) };
+    const worktreeSetup = epicWorktreeSetup({ root, worktree });
+    return { worktree, reused: true, worktreeSetup, setup: bootstrapWorktree({ root, worktree, setup: worktreeSetup }) };
   }
   const result = git(root, `worktree add ${shellQuote(worktree)} ${shellQuote(branch)}`);
   if (result.status !== 0)
     throw new Error(`Cannot create the epic worktree at ${worktree}: ${result.stderr || result.stdout}`);
-  return { worktree, reused: false, setup: bootstrapWorktree({ root, worktree, setup }) };
+  const worktreeSetup = epicWorktreeSetup({ root, worktree });
+  return { worktree, reused: false, worktreeSetup, setup: bootstrapWorktree({ root, worktree, setup: worktreeSetup }) };
 };
 
 const LANE_EXCLUDES = ['.afk-report.json', '.pnpm-store/'];
