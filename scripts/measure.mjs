@@ -18,6 +18,8 @@ export const measurePath = (project) => resolve(measureRoot(), `${project}.jsonl
 
 export const gateEventsPath = (afkDir) => resolve(afkDir, "runs", "gate-events.jsonl");
 
+export const stopRecordsPath = (afkDir) => resolve(afkDir, "runs", "stops.jsonl");
+
 const closeMarkerPath = (afkDir) => resolve(afkDir, "runs", "measure-close.json");
 
 export const measureProject = (root) => {
@@ -47,11 +49,63 @@ const readJsonl = (path) => {
   }
 };
 
+const readJsonlSkippingBadLines = (path) => (existsSync(path)
+  ? readFileSync(path, "utf8").split("\n").flatMap((line) => {
+    try { return line.trim() ? [JSON.parse(line)] : []; } catch { return []; }
+  })
+  : null);
+
 export const readGateEvents = (afkDir) => readJsonl(gateEventsPath(afkDir)) ?? [];
 
 const appendRow = (path, row) => {
   ensureDir(dirname(path));
   appendFileSync(path, `${JSON.stringify(row)}\n`);
+};
+
+export const STOP_KINDS = {
+  fatal: "fatal",
+  halt: "halt",
+  signal: "signal",
+  humanGate: "human gate",
+  redGate: "red gate halt",
+  refused: "start refused",
+  finished: "finished",
+  unknown: "unknown",
+};
+
+export const NO_EXIT_RECORDED = "unknown (no exit recorded)";
+
+export const readStopRecords = (afkDir) => (readJsonlSkippingBadLines(stopRecordsPath(afkDir)) ?? [])
+  .filter((record) => Object.values(STOP_KINDS).includes(record?.kind) && Number.isFinite(Date.parse(record.at)));
+
+const leftNoStopRecord = (previous, records) => (previous.launchedAt
+  ? !records.some((record) => record.launchedAt === previous.launchedAt)
+  : Boolean(previous.orchestratorPid));
+
+export const runStopRecorder = ({ root, say = say0 }) => {
+  const afkDir = resolve(root, ".afk");
+  let launchedAt = null;
+  let recorded = false;
+  const append = (record) => {
+    try {
+      appendRow(stopRecordsPath(afkDir), { schema: MEASURE_SCHEMA, at: new Date().toISOString(), ...record });
+    } catch (error) {
+      say(`MEASURE: could not record why the run stopped (${error.message}).`);
+    }
+  };
+  return {
+    launched: ({ at, previous = null }) => {
+      if (previous && leftNoStopRecord(previous, readStopRecords(afkDir))) {
+        append({ launchedAt: previous.launchedAt ?? null, pid: previous.orchestratorPid ?? null, kind: STOP_KINDS.unknown, reason: NO_EXIT_RECORDED });
+      }
+      launchedAt = at;
+    },
+    stopped: (kind, reason = null) => {
+      if (!launchedAt || recorded) return;
+      recorded = true;
+      append({ launchedAt, pid: process.pid, kind, reason });
+    },
+  };
 };
 
 const shas = (root) => {
@@ -292,7 +346,7 @@ const firstLoggedLaneStart = (afkDir, since, tasks) => {
   return null;
 };
 
-const stopsOf = (launches, events, close) => {
+const stopsOf = (launches, events, close, records) => {
   if (!launches) return null;
   const stops = [];
   launches.forEach((launch, index) => {
@@ -300,16 +354,19 @@ const stopsOf = (launches, events, close) => {
     const until = next ? ms(next.at) : Infinity;
     const window = (events ?? []).filter((event) => ms(event.at) >= ms(launch.at) && ms(event.at) < until);
     const last = window.at(-1);
-    const stoppedAt = last?.at ?? launch.at;
+    const record = records.find((entry) => ms(entry.at) >= ms(launch.at) && ms(entry.at) < until);
+    const known = record && record.kind !== STOP_KINDS.unknown;
+    const stoppedAt = known ? record.at : last?.at ?? launch.at;
     if (!next) {
       if (close?.lifecycle === "closed" || close?.closedAt || !close) return;
-      stops.push({ kind: close.lifecycle === "awaiting_acceptance" ? "human gate" : "unknown", at: stoppedAt, parkedMs: null });
+      const inferred = close.lifecycle === "awaiting_acceptance" ? STOP_KINDS.humanGate : STOP_KINDS.unknown;
+      stops.push({ kind: record?.kind ?? inferred, at: stoppedAt, parkedMs: null });
       return;
     }
-    const kind = next.release ? "human gate"
-      : last?.kind === "baseline" && red(last) ? "red gate halt"
-        : "fatal";
-    stops.push({ kind, at: stoppedAt, parkedMs: Math.max(0, ms(next.at) - ms(stoppedAt)) });
+    const inferred = next.release ? STOP_KINDS.humanGate
+      : last?.kind === "baseline" && red(last) ? STOP_KINDS.redGate
+        : STOP_KINDS.unknown;
+    stops.push({ kind: record?.kind ?? inferred, at: stoppedAt, parkedMs: Math.max(0, ms(next.at) - ms(stoppedAt)) });
   });
   return stops;
 };
@@ -429,7 +486,7 @@ export const buildCloseRow = async ({ afkDir, project, epicId = null, launchRows
     runtime: launches?.at(-1)?.runtime ?? null,
     gateReleases: launches ? launches.filter((row) => row.release?.task).length : null,
     acceptances: close ? Object.keys(close.acceptances ?? {}).length + (close.voidedAcceptances?.length ?? 0) : null,
-    stops: stopsOf(launches, events, close),
+    stops: stopsOf(launches, events, close, readStopRecords(afkDir)),
     ...gateFields(events, readDecisions(afkDir)),
     integrationRetries,
     tasks: state?.tasks
@@ -452,7 +509,7 @@ export const buildCloseRow = async ({ afkDir, project, epicId = null, launchRows
     times: {
       launch: launches?.[0]?.at ?? state?.startedAt ?? null,
       firstLaneStart: starts[0] ?? firstLoggedLaneStart(afkDir, since, state?.tasks),
-      prOpened: null,
+      prOpened: state?.prOpenedAt ?? null,
       closed: close?.closedAt ?? null,
     },
     lanes: await laneFields(lanes, { project, epicId: id }),
@@ -471,11 +528,7 @@ export const appendCloseRow = async ({ root, afkDir = resolve(root, ".afk"), epi
     const closedAt = readJson(resolve(afkDir, "state.json"))?.epicClose?.closedAt ?? null;
     if (once && (readJsonl(closeMarkerPath(afkDir)) ?? []).some((marker) => marker.closedAt === closedAt)) return null;
     const path = measurePath(name);
-    const launchRows = existsSync(path)
-      ? readFileSync(path, "utf8").split("\n").flatMap((line) => {
-        try { return line.trim() ? [JSON.parse(line)] : []; } catch { return []; }
-      })
-      : null;
+    const launchRows = readJsonlSkippingBadLines(path);
     const row = await buildCloseRow({ afkDir, project: name, epicId, launchRows });
     appendRow(path, row);
     if (mark) {
