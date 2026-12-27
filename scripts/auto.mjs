@@ -2060,7 +2060,7 @@ const runAutoUntilStop = async ({
     const asked = roleAgent(roleFor("implementer"), config, route?.backend);
     const interruptedTier = resume ? taskRuntime.builderRuns?.at(-1)?.tier : null;
     const heldScan = savedAttempt?.unpassedSecretScan
-      ?? (savedAttempt?.branch ? taskRuntime.builderRuns?.at(-1)?.unpassedSecretScan : null);
+      ?? (resume || savedAttempt?.branch ? taskRuntime.builderRuns?.at(-1)?.unpassedSecretScan : null);
     (taskRuntime.builderRuns ??= []).push({
       attempt: taskRuntime.builderAttempt,
       dispatch: dispatchAttempt,
