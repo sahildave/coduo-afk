@@ -8,6 +8,7 @@ import { createEpicWorktree, createTaskWorktree, epicWorktree, foreignLane, list
   from './worktree.mjs';
 import { mainCheckout } from './runtime-herdr.mjs';
 import { pruneLanes, removeEpicWorktree } from './finish.mjs';
+import { writeConfig } from './test-helpers.mjs';
 
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' });
 
@@ -111,6 +112,67 @@ test('the epic worktree is created on its branch and reused on a restart', (t) =
   const again = createEpicWorktree({ root: main, branch: 'feat/7-thing', epicId: '7' });
   assert.equal(again.reused, true);
   assert.equal(again.worktree, first.worktree);
+});
+
+const epicBranchWithSetup = (t, { launching, branch }) => {
+  const { base, main } = fixture(t);
+  useRoots(t, base);
+  const launchBranch = git(main, 'rev-parse', '--abbrev-ref', 'HEAD').trim();
+  const commitConfig = (setup) => {
+    writeConfig(main, { worktreeSetup: setup });
+    git(main, 'add', '-A');
+    git(main, 'commit', '-qm', 'config');
+  };
+  if (launching) commitConfig(launching);
+  git(main, 'checkout', '-q', '-b', 'feat/7-thing');
+  if (branch) commitConfig(branch);
+  git(main, 'checkout', '-q', launchBranch);
+  return { main, open: () => createEpicWorktree({ root: main, branch: 'feat/7-thing', epicId: '7' }) };
+};
+
+test('the epic worktree is set up by its own branch\'s worktreeSetup, not the launching checkout\'s', (t) => {
+  const { main, open } = epicBranchWithSetup(t, { launching: { run: [] }, branch: { run: ['echo ran > from-branch.txt'] } });
+  const made = open();
+  assert.equal(readFileSync(join(made.worktree, 'from-branch.txt'), 'utf8'), 'ran\n');
+  assert.deepEqual(made.worktreeSetup, { run: ['echo ran > from-branch.txt'] });
+  assert.equal(existsSync(join(main, 'from-branch.txt')), false);
+});
+
+test('the launching checkout\'s worktreeSetup is not run when the epic branch has its own', (t) => {
+  const { open } = epicBranchWithSetup(t, { launching: { run: ['touch from-launcher.txt'] }, branch: { run: [] } });
+  assert.equal(existsSync(join(open().worktree, 'from-launcher.txt')), false);
+});
+
+test('a reused epic worktree keeps what its setup linked, copied and installed', (t) => {
+  const { main, open } = epicBranchWithSetup(t, {
+    launching: { run: [] },
+    branch: { link: ['cache'], copy: ['.env.local'], run: ['mkdir -p deps && echo installed > deps/pkg'] },
+  });
+  mkdirSync(join(main, 'cache'));
+  writeFileSync(join(main, '.env.local'), 'KEY=1\n');
+  const { worktree } = open();
+  writeFileSync(join(worktree, '.env.local'), 'KEY=edited\n');
+
+  const again = open();
+  assert.equal(again.reused, true);
+  assert.deepEqual(again.setup.linked, []);
+  assert.deepEqual(again.setup.copied, []);
+  assert.equal(realpathSync(join(worktree, 'cache')), join(main, 'cache'));
+  assert.equal(readFileSync(join(worktree, '.env.local'), 'utf8'), 'KEY=edited\n');
+  assert.equal(readFileSync(join(worktree, 'deps', 'pkg'), 'utf8'), 'installed\n');
+});
+
+test('an epic branch with no config file is set up by the launching checkout\'s, which may be untracked', (t) => {
+  const { main, open } = epicBranchWithSetup(t, {});
+  writeConfig(main, { worktreeSetup: { run: ['touch from-launcher.txt'] } });
+  assert.equal(existsSync(join(open().worktree, 'from-launcher.txt')), true);
+});
+
+test('a broken config on the epic branch is refused by the path of the file to fix', (t) => {
+  const { open } = epicBranchWithSetup(t, { launching: { run: [] }, branch: { run: ['true'] } });
+  const { worktree } = open();
+  writeFileSync(join(worktree, '.afk-setup', 'config.yaml'), 'cloud: nope\n');
+  assert.throws(open, (error) => error.message.includes(join(worktree, '.afk-setup', 'config.yaml')));
 });
 
 test('an epic worktree on the wrong branch is refused, not moved', (t) => {
@@ -412,7 +474,7 @@ test('a new epic and its lane land under ~/code/worktrees/<repo>/, each in its o
   git(main, 'commit', '-qm', 'init');
   git(main, 'branch', 'feat/232');
   const out = withDefaults(home, `
-    const epic = wt.createEpicWorktree({ root: ${JSON.stringify(main)}, branch: 'feat/232', epicId: '232', setup: {} }).worktree;
+    const epic = wt.createEpicWorktree({ root: ${JSON.stringify(main)}, branch: 'feat/232', epicId: '232' }).worktree;
     const sha = wt.currentBaseSha(epic, 'feat/232');
     const lane = wt.createTaskWorktree({ root: epic, id: '5', baseSha: sha, setup: {} }).worktree;
     const lane2 = wt.taskWorktree(epic, '6');
@@ -555,7 +617,7 @@ test('an existing run keeps the paths it recorded under the old roots', (t) => {
     const epic = wt.epicWorktree(root, '233');
     return {
       epic,
-      reused: wt.createEpicWorktree({ root, branch: 'feat/233', epicId: '233', setup: {} }).reused,
+      reused: wt.createEpicWorktree({ root, branch: 'feat/233', epicId: '233' }).reused,
       isEpic: wt.isEpicCheckout(epic),
       lane: wt.taskWorktree(epic, '9'),
       lanes: wt.listAfkWorktrees(epic).map((entry) => entry.worktree),
@@ -592,7 +654,7 @@ test('two repos that share a directory name get their own folders under ~/code/w
   const two = repo(join(home, 'side', 'app'));
   const out = withDefaults(home, `
     const made = (root) => {
-      const epic = wt.createEpicWorktree({ root, branch: 'feat/12', epicId: '12', setup: {} });
+      const epic = wt.createEpicWorktree({ root, branch: 'feat/12', epicId: '12' });
       const lane = wt.createTaskWorktree({ root: epic.worktree, id: '13', baseSha: wt.currentBaseSha(epic.worktree, 'feat/12'), setup: {} });
       return { epic: epic.worktree, reused: epic.reused, lane: lane.worktree, laneReused: lane.reused };
     };

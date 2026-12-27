@@ -1013,6 +1013,10 @@ Where the branch actually gets checked out. `--worktree` puts it in a
 worktree of its own so this checkout keeps whatever you had open; without
 the flag the run takes the checkout over, as it always has.
 
+`worktreeSetup` then comes from the epic worktree's branch, and the run gets the same value, so
+the lanes and the epic worktree are never set up from two configs. Every other key still comes
+from the launching checkout, which is the config the epic was validated against.
+
 ### `scripts/epic.mjs`: `const { prMode, PR_EACH, ensureDraftPr, persistPrDelivery, readRunState, renderPrOutcome } = await import("./pr.mjs");`
 
 The epic's draft PR, opened here and nowhere else — feature-branch creation

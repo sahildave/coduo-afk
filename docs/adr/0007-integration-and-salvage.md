@@ -199,11 +199,41 @@ The integrator's extra writable paths. Empty when git names none: a
 merge that then fails on a lock file is recoverable, while granting
 the wrong directory would widen the sandbox.
 
-### `scripts/integrate.mjs`: `const dirtyBeforeChecks = parseStatusPaths(run('git status --porcelain -uall', { cwd: root }).stdout)`
+### `scripts/integrate.mjs`: `const launchFailureOf = ({ runtime, result, raw, rateLimited }) => {`
+
+Did the merger never start? On the direct runtime that is a non-zero exit with an
+empty stream: both CLIs print an event before they do anything. Herdr writes no
+stream, so an empty one proves nothing there, and `runHerdrRole` says so itself
+(`launchFailed`). A timeout is never a launch failure: a free retry could hold the
+serial queue for another whole `agent.timeoutMs`.
+
+FAIL DIRECTION: when it cannot tell, it is a merger that ran, which spends an
+attempt as before. Calling a real failure a launch failure is the worse error: it
+would park the lane and hide the merge problem behind "never started".
+
+### `scripts/integrate.mjs`: `stderrToPipe: true,`
+
+Only the merger's stderr is kept apart from its stream. With `2>&1` a shell's
+"command not found" made the stream non-empty, so a merger that never started
+looked like one that ran. The rate-limit check still reads both.
+
+### `scripts/integrate.mjs`: `for (let launch = 1; ; launch += 1) {`
+
+The retries are inside one integration, so they cannot spend an attempt and the
+record of each launch survives in `launchFailures`, also when a later one merges.
+The pid is cleared before the wait, so a restart never signals a reused pid. Each
+herdr launch has its own agent name, because a start that timed out can still hold
+the old one.
+
+### `scripts/integrate.mjs`: `const dirtyBeforeChecks = parseStatusPaths(run('git status --porcelain -z -uall', { cwd: root }).stdout)`
 
 An unrelated untracked file sitting in the tree once failed an integration
 whose conflicts were resolved correctly and whose checks would have passed.
 Only dirt this integration introduced counts.
+
+`preexisting` comes from `git ls-files -z` and this list from `git status -z`, so
+both hold real names. With one side quoted, a file called `café.txt` from before the
+merge never matched its own entry and failed the integration.
 
 ### `scripts/integrate.mjs`: `let redoneNoFf = null;`
 

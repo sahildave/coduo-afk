@@ -920,7 +920,7 @@ const cliEpic = async ({
 
   const runRoot = useWorktree ? epicWorktree(root, report.epic.id) : root;
   if (!useWorktree || existsSync(runRoot)) {
-    const dirty = parseStatusPaths(run("git status --porcelain", { cwd: runRoot }).stdout);
+    const dirty = parseStatusPaths(run("git status --porcelain -z", { cwd: runRoot }).stdout);
     if (dirty.length) {
       for (const line of dirtyTreeLines(dirty, "EPIC", "Nothing was created."))
         console.error(line);
@@ -1030,11 +1030,11 @@ const cliEpic = async ({
     }
     console.log(`EPIC: created ${branch} from ${takenOver?.age ? "origin" : baseBranch}.`);
   }
+  let worktreeSetup = config.worktreeSetup;
   if (useWorktree) {
     try {
-      const made = createEpicWorktree({
-        root, branch, epicId: report.epic.id, setup: config.worktreeSetup,
-      });
+      const made = createEpicWorktree({ root, branch, epicId: report.epic.id });
+      worktreeSetup = made.worktreeSetup;
       console.log(
         `EPIC: ${made.reused ? "reusing" : "created"} the epic worktree at ${made.worktree}`
         + ` on ${branch}; ${root} is untouched.`,
@@ -1069,7 +1069,7 @@ const cliEpic = async ({
 
   try {
     return await runAuto({
-      config: { ...withCommittedBaselineTimeout({ config, runRoot, branch }), maxParallel: report.effectiveMaxParallel },
+      config: { ...withCommittedBaselineTimeout({ config, runRoot, branch }), worktreeSetup, maxParallel: report.effectiveMaxParallel },
       dag: report.dag,
       root: runRoot,
       baseBranch: branch,

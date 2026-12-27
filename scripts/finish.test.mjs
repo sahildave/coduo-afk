@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { pruneLanes, renderFinishHooks } from './finish.mjs';
+import { laneUntracked, pruneLanes, renderFinishHooks } from './finish.mjs';
 import { removeTaskWorktree, teardownWorktree, worktreeRoot } from './worktree.mjs';
 
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' });
@@ -50,6 +50,12 @@ test('the finish hook runs once per pruned worktree, in that worktree, and a fai
     'FINISH: finish hook afk/task-1: printf \'%s\\n\' "$PWD" >> ' + JSON.stringify(log) + '; echo kept nothing; exit 1 → exit 1\n  kept nothing',
     'FINISH: finish hook afk/task-2: printf \'%s\\n\' "$PWD" >> ' + JSON.stringify(log) + '; echo kept nothing; exit 1 → exit 1\n  kept nothing',
   ]);
+});
+
+test('an untracked lane file with a non-ASCII name is reported under its real name', (t) => {
+  const { main, lanes } = fixture(t);
+  writeFileSync(join(lanes[0], 'café notes.md'), 'x\n');
+  assert.deepEqual(laneUntracked(main).map((lane) => [lane.taskId, lane.files]), [['1', ['café notes.md']]]);
 });
 
 test('no finish hook configured prunes exactly as before, and a pruned branch takes its verification note with it', (t) => {

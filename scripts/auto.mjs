@@ -30,6 +30,7 @@ import {
   details,
   renderTaskGraphSection,
   resolveBackend,
+  compactVerification,
   builderFailureReason,
   baselineCommands,
   DEFAULT_BASELINE_TIMEOUT_MS,
@@ -343,21 +344,6 @@ const LIMIT_MAX_SLEEP_MS = 20 * 60_000;
 const LIMIT_TOTAL_MAX_MS = 12 * 60 * 60_000;
 const quotaResetLabel = (epochSec) =>
   new Date(epochSec * 1000).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" });
-
-function compactVerification(verification) {
-  return {
-    ...verification,
-    checks: (verification.checks ?? []).map((check) => ({
-      ...check,
-      ...(typeof check.output === "string"
-        ? { output: check.output.slice(-4000) }
-        : {}),
-    })),
-    ...(verification.checkReruns ? {
-      checkReruns: verification.checkReruns.map((rerun) => ({ ...rerun, firstOutput: String(rerun.firstOutput ?? "").slice(-4000) })),
-    } : {}),
-  };
-}
 
 export const normalizeDag = (dag, config = {}) => ({
   epic: dag.epic ?? null,
@@ -1448,7 +1434,7 @@ const runAutoUntilStop = async ({
     }
   }
 
-  const dirty = parseStatusPaths(run("git status --porcelain", { cwd: root }).stdout);
+  const dirty = parseStatusPaths(run("git status --porcelain -z", { cwd: root }).stdout);
   if (dirty.length) {
     for (const line of dirtyTreeLines(dirty, "AUTO")) refuse(line);
     return 1;
@@ -1826,7 +1812,7 @@ const runAutoUntilStop = async ({
   let ledgerCheckFailing = false;
   const ledgerDirty = () => {
     if (!existsSync(resolve(root, LEDGER_RELATIVE))) return false;
-    const status = run(`git status --porcelain --ignored -- ${shellQuote(LEDGER_RELATIVE)}`, {
+    const status = run(`git status --porcelain -z --ignored -- ${shellQuote(LEDGER_RELATIVE)}`, {
       cwd: root,
     });
     if (status.error) {
@@ -2696,6 +2682,7 @@ const runAutoUntilStop = async ({
     taskRuntime.integrationAttempt = (taskRuntime.integrationAttempt ?? 0) + 1;
     taskRuntime.lifecycle = "integrating";
     taskRuntime.integrationRetryAt = null;
+    delete taskRuntime.mergerLaunchFailure;
     const integrationBase = currentBaseSha(root, baseBranch);
     state.activeIntegrator = {
       taskId,
@@ -2787,6 +2774,13 @@ const runAutoUntilStop = async ({
         `AUTO: integration ${taskId} hit a full disk — ${line}. ${baseBranch} restored; the lane is kept ready_to_integrate and not retried this run. Free space, then restart.`,
       );
       recordOutcome(taskId, true, 0, { neverReachedApi: true });
+    } else if (result.outcome === "launch_failed") {
+      taskRuntime.lifecycle = "ready_to_integrate";
+      taskRuntime.integrationAttempt = Math.max(0, (taskRuntime.integrationAttempt ?? 1) - 1);
+      taskRuntime.mergerLaunchFailure = { at: new Date().toISOString(), reason: result.failureReason };
+      say(
+        `AUTO: integration ${taskId}: ${result.failureReason}; gave up after ${result.verification?.launchFailures?.length ?? 1} launches. ${baseBranch} restored; the lane is kept ready_to_integrate, no integration attempt spent. Fix the launch, then restart.`,
+      );
     } else if (result.outcome === "passed") {
       taskRuntime.lifecycle = "passed";
       taskRuntime.integrationBase = result.integrationBase;
@@ -3683,16 +3677,23 @@ const runAutoUntilStop = async ({
       if (event.type === "builder") finishBuilder(event);
       if (event.type === "integration") finishIntegration(event);
     }
-    const parked = dag.tasks
-      .filter((task) => state.tasks[task.id]?.lifecycle === "ready_to_integrate" && state.tasks[task.id]?.diskFull?.where === "integration" && !state.integrationQueue?.includes(task.id))
+    const parkedBy = (isCause) => dag.tasks
+      .filter((task) => state.tasks[task.id]?.lifecycle === "ready_to_integrate" && isCause(state.tasks[task.id]) && !state.integrationQueue?.includes(task.id))
       .map((task) => task.id);
+    const neverMerged = parkedBy((runtime) => runtime.mergerLaunchFailure);
+    const parked = parkedBy((runtime) => runtime.diskFull?.where === "integration" && !runtime.mergerLaunchFailure);
     if (parked.length) {
       say(`AUTO: ${parked.join(", ")} parked after a full disk during integration; free space, then restart.`);
+      exitCode = 1;
+    }
+    if (neverMerged.length) {
+      say(`AUTO: ${neverMerged.join(", ")} parked because the merger never started; fix the launch, then restart.`);
       exitCode = 1;
     }
     const outcomeAtStop = explicitTaskId ? null : epicOutcome(dag, state);
     if (halted) runStop.stopped(STOP_KINDS.halt, halted);
     else if (parked.length) runStop.stopped(STOP_KINDS.halt, `full disk during the integration of ${parked.join(", ")}`);
+    else if (neverMerged.length) runStop.stopped(STOP_KINDS.halt, `the merger never started for ${neverMerged.join(", ")}`);
     else if (outcomeAtStop?.status === "awaiting_acceptance" || (gatedReady.length && !["complete", "incomplete"].includes(outcomeAtStop?.status)))
       runStop.stopped(STOP_KINDS.humanGate, `waiting on ${[...gatedReady, ...(outcomeAtStop?.awaiting ?? [])].join(", ")}`);
     else runStop.stopped(STOP_KINDS.finished, outcomeAtStop?.reason ?? `task ${explicitTaskId}`);
