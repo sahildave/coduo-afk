@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { buildForecast, declaredGates, unattendedVerdict, withReviewStops } from "./forecast.mjs";
 import { parseEpicBlock, validateEpicSpec } from "./epic-spec.mjs";
 import { renderValidation, validateEpic } from "./epic.mjs";
-import { GH_NO_PULLS_ROUTE, ghIssueRoutes, ghRepoRoute, writeConfig } from "./test-helpers.mjs";
+import { GH_NO_PULLS_ROUTE, ghIssueRoutes, ghReleasesRoute, ghRepoRoute, restRelease, writeConfig } from "./test-helpers.mjs";
 
 const AFK = fileURLToPath(new URL("../afk.mjs", import.meta.url));
 
@@ -49,13 +49,13 @@ const CHILDREN = IDS.map((id) => ({
 }));
 const epicOf = (body) => ({ number: 203, title: "Stripe subscriptions", body, children: CHILDREN });
 const noBranch = () => ({ exists: false });
-const CONFIG = { maxParallel: 2, defaultChecks: ["true"], launchStatus: "pre-launch", roles: { implementer: { always: [] } } };
+const CONFIG = { maxParallel: 2, defaultChecks: ["true"], roles: { implementer: { always: [] } } };
 
 const specOf = (options) => parseEpicBlock(blockFor(options));
 
 test("an 8-task epic with a before root and an after leaf forecasts two stops, 3 of 8 parked", () => {
-  const forecast = buildForecast({ spec: specOf(), config: CONFIG });
-  assert.deepEqual(forecast.launchStatus, { value: "pre-launch", declared: true });
+  const forecast = buildForecast({ spec: specOf(), launch: { value: "pre-launch", evidence: "no published release" } });
+  assert.deepEqual(forecast.launchStatus, { value: "pre-launch", evidence: "no published release" });
   assert.equal(forecast.stops.length, 2);
   const [before, after] = forecast.stops;
   assert.deepEqual(before, {
@@ -88,7 +88,7 @@ test("two before stops whose dependants overlap count each shared task once", ()
       5: {},
     },
   };
-  const forecast = buildForecast({ spec, config: CONFIG });
+  const forecast = buildForecast({ spec });
   assert.deepEqual(forecast.stops.map((stop) => stop.blocks), [["1", "3", "4"], ["2", "3", "4"]]);
   assert.deepEqual(forecast.parked, { tasks: 4, total: 5, share: 0.8 });
 });
@@ -115,7 +115,7 @@ test("park and delegate answers are accepted and appear on their stops", () => {
   const spec = specOf({ stops: { 204: "park", 211: '"delegate: zero must-fix left after the fixer"' } });
   const result = validateEpicSpec(spec);
   assert.deepEqual(result.errors, []);
-  const forecast = buildForecast({ spec, config: CONFIG });
+  const forecast = buildForecast({ spec });
   assert.deepEqual(forecast.stops[0].answer, { kind: "park" });
   assert.deepEqual(forecast.stops[1].answer, { kind: "delegate", condition: "zero must-fix left after the fixer" });
   assert.equal(forecast.unanswered, 0);
@@ -149,7 +149,7 @@ test("`last` on a stop with an ungated dependant is refused; on a leaf gate it p
 test("`last` on a needs_human stop with an ungated dependant is refused and left unanswered; on a leaf it holds", () => {
   const raise = (task) => ({ kind: "needs_human", tasks: [task], evidence: "the client signs the DPA" });
   const spec = specOf({ stops: { 206: "last", 210: "last" } });
-  const forecast = withReviewStops(buildForecast({ spec, config: CONFIG }), { spec, findings: [raise("206"), raise("210")] });
+  const forecast = withReviewStops(buildForecast({ spec }), { spec, findings: [raise("206"), raise("210")] });
   const byTask = new Map(forecast.stops.map((stop) => [stop.task, stop]));
   assert.equal(byTask.get("206").answer, null, "#207 and #209 wait behind #206 with no stop of their own");
   assert.match(byTask.get("206").note, /`last` refused: #207, #209 wait behind it with no stop of their own/);
@@ -172,28 +172,65 @@ test("two epic bodies that differ only in stops: hash to the same graph shape", 
   assert.equal(answered.graphShapeHash, plain.graphShapeHash);
 });
 
-test("launchStatus: pre-launch heads the forecast; a missing key warns; beta is refused", () => {
-  const declared = validateEpic({ epic: epicOf(blockFor()), config: CONFIG, branchStatus: noBranch });
-  assert.match(renderValidation(declared), /^Stop forecast \(launch status: pre-launch\):$/m);
-  assert.ok(!declared.warnings.some((warning) => warning.code === "no_launch_status"));
+const PRE_RELEASE = restRelease("v0.9.0", "2026-10-01", { prerelease: true });
+const FULL_RELEASE = restRelease("v1.5.0", "2026-11-02");
+const disagreement = (out) => out.split("\n").find((line) => line.includes("`launchStatus:"));
 
-  const { launchStatus: _, ...undeclaredConfig } = CONFIG;
-  const missing = validateEpic({ epic: epicOf(blockFor()), config: undeclaredConfig, branchStatus: noBranch });
-  assert.equal(missing.ok, true);
-  assert.match(renderValidation(missing), /^Stop forecast \(launch status: not declared, treated as launched\):$/m);
-  const warning = missing.warnings.find((entry) => entry.code === "no_launch_status");
-  assert.ok(warning, "no_launch_status warning");
-  assert.match(warning.message, /launch status: not declared, treated as launched/);
+test("afk validate heads the forecast with the status and its evidence, read from the repository's releases", (t) => {
+  const cases = [
+    [[PRE_RELEASE], "pre-launch: only pre-releases, newest v0.9.0, 2026-10-01"],
+    [[PRE_RELEASE, FULL_RELEASE], "launched: release v1.5.0, 2026-11-02"],
+  ];
+  for (const [releases, status] of cases) {
+    const { code, stdout, said } = cliFixture(t, { body: blockFor(), releases }).afk("validate", "203");
+    assert.equal(code, 0, said);
+    assert.ok(stdout.includes(`\nStop forecast (${status}):\n`), stdout);
+    assert.equal(disagreement(stdout), undefined, "no key in config, so nothing to warn about");
+  }
+});
 
-  const beta = validateEpic({ epic: epicOf(blockFor()), config: { ...CONFIG, launchStatus: "beta" }, branchStatus: noBranch });
-  assert.equal(beta.ok, false);
-  assert.ok(beta.errors.some((error) => error.code === "launch_status" && /"beta"/.test(error.message)));
+test("afk validate warns with both values when config disagrees, and the derived value wins", (t) => {
+  const cases = [
+    ["pre-launch", [FULL_RELEASE], "launched: release v1.5.0, 2026-11-02"],
+    ["launched", [PRE_RELEASE], "pre-launch: only pre-releases, newest v0.9.0, 2026-10-01"],
+    ["beta", [FULL_RELEASE], "launched: release v1.5.0, 2026-11-02"],
+  ];
+  for (const [configured, releases, status] of cases) {
+    const { code, stdout, said } = cliFixture(t, { body: blockFor(), config: { ...CONFIG, launchStatus: configured }, releases }).afk("validate", "203");
+    assert.equal(code, 0, said);
+    assert.ok(stdout.includes(`\nStop forecast (${status}):\n`), stdout);
+    const warning = disagreement(stdout);
+    assert.ok(warning?.includes(`\`launchStatus: ${configured}\``) && warning.includes(status), stdout);
+  }
+  const agreed = cliFixture(t, { body: blockFor(), config: { ...CONFIG, launchStatus: "launched" }, releases: [FULL_RELEASE] }).afk("validate", "203");
+  assert.equal(disagreement(agreed.stdout), undefined, agreed.stdout);
+});
+
+test("afk validate counts a project as launched when GitHub does not answer for its releases", (t) => {
+  const { code, stdout, said } = cliFixture(t, { body: blockFor(), config: { ...CONFIG, launchStatus: "pre-launch" }, releases: null }).afk("validate", "203");
+  assert.equal(code, 0, said);
+  assert.match(stdout, /^Stop forecast \(launched: GitHub releases could not be read \(.*releases are down.*\)\):$/m);
+  assert.match(disagreement(stdout), /`launchStatus: pre-launch`/);
+});
+
+test("afk validate decides a monorepo epic from the apps its tickets may touch", (t) => {
+  const releases = [restRelease("mico/v1.0.0", "2026-11-02"), restRelease("calendar/v0.3.0", "2026-12-01", { prerelease: true })];
+  const allowed = (path) => (child) => ({ ...child, body: `## Allowed paths\n\n- \`${path}\`\n\n${child.body}` });
+  const cases = [
+    ["apps/calendar/**", "pre-launch: calendar has only pre-releases, newest calendar/v0.3.0, 2026-12-01"],
+    ["apps/mico/**", "launched: release mico/v1.0.0, 2026-11-02"],
+    ["packages/ui/**", "launched: release mico/v1.0.0, 2026-11-02"],
+  ];
+  for (const [path, status] of cases) {
+    const { stdout } = cliFixture(t, { body: blockFor(), releases, children: CHILDREN.map(allowed(path)) }).afk("validate", "203");
+    assert.ok(stdout.includes(`\nStop forecast (${status}):\n`), `${path}:\n${stdout}`);
+  }
 });
 
 test("an epic with no gate prints `no declared stop` and the UNATTENDED line", () => {
-  const report = validateEpic({ epic: epicOf(blockFor({ gate204: null }).replace("      gate: after\n", "")), config: CONFIG, branchStatus: noBranch });
+  const report = validateEpic({ epic: epicOf(blockFor({ gate204: null }).replace("      gate: after\n", "")), config: CONFIG, branchStatus: noBranch, releases: () => [{ tag: "v1.5.0", publishedAt: "2026-11-02T09:00:00Z", prerelease: false, draft: false }] });
   const text = renderValidation(report);
-  assert.match(text, /^Stop forecast: no declared stop\.$/m);
+  assert.match(text, /^Stop forecast \(launched: release v1\.5\.0, 2026-11-02\): no declared stop\.$/m);
   assert.match(text, /^UNATTENDED: not checked\. Run `afk validate 203 --unattended` before saying nobody will be needed\.$/m);
 });
 
@@ -210,7 +247,7 @@ process.stdin.on('end', () => {
 });
 `;
 
-const cliFixture = (t, { body, config = CONFIG }) => {
+const cliFixture = (t, { body, config = CONFIG, releases = [], children = CHILDREN }) => {
   const dir = mkdtempSync(join(tmpdir(), "afk-forecast-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const repo = join(dir, "work");
@@ -220,7 +257,8 @@ const cliFixture = (t, { body, config = CONFIG }) => {
   writeFileSync(join(bin, "gh"), [
     "#!/bin/sh",
     'case "$1 $2" in',
-    ...ghIssueRoutes(dir, epicOf(body)),
+    ...ghIssueRoutes(dir, { ...epicOf(body), children }),
+    releases ? ghReleasesRoute(dir, releases) : '  "api repos/"*"/releases?"*) echo "releases are down" >&2; exit 1 ;;',
     ghRepoRoute("owner/forecast"),
     GH_NO_PULLS_ROUTE,
     "esac",
@@ -262,7 +300,7 @@ test("plain afk validate prints the stop forecast and the UNATTENDED line, ends 
   const out = result.stdout;
   const section = out.slice(out.indexOf("Stop forecast"), out.indexOf("UNATTENDED"));
   assert.equal(section, [
-    "Stop forecast (launch status: pre-launch):",
+    "Stop forecast (pre-launch: no published release):",
     "  #204 gate: before. Parks 3 of 8 tasks (#204, #205, #208). Needs two launches: --task=204, then a plain relaunch. Answer: park.",
     "  #211 gate: after. The epic cannot close until #211 is accepted. Answer: none.",
     "  3 of 8 tasks (38%) cannot start until a human acts. 1 stop unanswered.",
@@ -305,7 +343,7 @@ test("afk validate --json carries the forecast", (t) => {
   const result = fx.afk("validate", "203", "--json");
   assert.equal(result.code, 0, result.said);
   const { forecast } = JSON.parse(result.stdout);
-  assert.deepEqual(forecast.launchStatus, { value: "pre-launch", declared: true });
+  assert.deepEqual(forecast.launchStatus, { value: "pre-launch", evidence: "no published release" });
   assert.deepEqual(forecast.parked, { tasks: 3, total: 8, share: 0.375 });
   assert.equal(forecast.unanswered, 1);
   for (const stop of forecast.stops) {

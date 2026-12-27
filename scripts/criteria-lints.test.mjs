@@ -312,7 +312,7 @@ test("an epic with none of these patterns and no `oneWayDoors` validates as befo
   assert.deepEqual(report.errors, []);
   assert.deepEqual(
     report.warnings.filter((entry) => entry.code !== "stories_uncited").map((entry) => entry.code),
-    ["no_roles", "no_launch_status", "checks_unrelated"],
+    ["no_roles", "checks_unrelated"],
   );
   assert.deepEqual(lintWarnings(report).map((entry) => entry.code), ["stories_uncited"]);
 });

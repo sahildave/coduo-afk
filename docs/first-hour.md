@@ -169,8 +169,9 @@ parser the epic's `afk:` block uses, so the runner stays dependency-free.
   (`scripts/merge-guards.mjs`) before a delegate accepts a gate or a merge
   goes ahead unattended. Four optional keys; any other key under `merge:` is a
   validation error:
-  - `userFacing`: globs of paths a user sees. A project with `launchStatus:
-    launched` must declare it, or the `launch-status` guardrail fails.
+  - `userFacing`: globs of paths a user sees. A launched project (one with a full
+    GitHub Release, see `docs/epic-schema.md`) must declare it, or the
+    `launch-status` guardrail fails.
   - `screenshotBaselines`: globs of the PNG baselines that cover those paths. A
     user-facing change passes when every changed user-facing path is a baseline
     whose pixels moved by 1% or less (8-bit RGB or RGBA, not interlaced; a new,

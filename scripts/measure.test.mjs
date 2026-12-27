@@ -134,10 +134,10 @@ test("a fixture epic that closes clean writes one launch row and one close row, 
 
 test("a launch row carries the stop forecast, with the same stops as its humanGates", (t) => {
   const { root } = fixture(t);
-  const launch = appendLaunchRow({ root, dag: DAG, config: { launchStatus: "pre-launch" }, say: quiet });
+  const launch = appendLaunchRow({ root, dag: DAG, config: {}, say: quiet });
   assert.deepEqual(launch.humanGates, [{ taskId: "2", gate: "before", blocked: ["2", "3"] }]);
   assert.deepEqual(launch.forecast, {
-    launchStatus: { value: "pre-launch", declared: true },
+    launchStatus: null,
     stops: [{
       task: "2", kind: "gate_before", blocks: ["2", "3"], share: 2 / 3,
       note: "needs two launches: --task=2, then a plain relaunch", answer: null,

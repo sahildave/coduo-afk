@@ -16,7 +16,6 @@ import { createEpicWorktree, epicWorktree, liveEpics, sharedBuildPaths } from ".
 import { preflightConfigErrors, supabaseJourneyBlockers } from "./scheduler.mjs";
 import {
   buildForecast,
-  LAUNCH_STATUSES,
   renderForecast,
   renderParked,
   renderStop,
@@ -25,7 +24,8 @@ import {
 } from "./forecast.mjs";
 import { childLints, epicLints, sectionNamed } from "./criteria-lints.mjs";
 import { mergeDelegations } from "./merge-guards.mjs";
-import { restGet, restList } from "./gh-rest.mjs";
+import { readReleases, restGet, restList } from "./gh-rest.mjs";
+import { configuredLaunchStatus, deriveLaunchStatus, renderLaunchStatus } from "./launch-status.mjs";
 import { renderTakeOver, takeOverEpic } from "./take-over.mjs";
 
 export class EpicBridgeError extends Error {
@@ -389,7 +389,14 @@ export const unrelatedChecks = (dag, modifiedPaths) => {
   return [...byCommand.values()];
 };
 
-export const validateEpic = ({ epic, config, branchStatus, liveEpics = [], hasFeatureMap = true, root = null }) => {
+const declaredPaths = (spec, children) =>
+  [...new Set(Object.keys(spec.tasks ?? {}).flatMap((id) => ticketPaths(children.get(id)?.body ?? "")))];
+
+const noReleaseReader = () => {
+  throw new Error("validate was given no way to read them");
+};
+
+export const validateEpic = ({ epic, config, branchStatus, liveEpics = [], hasFeatureMap = true, root = null, releases = noReleaseReader }) => {
   const errors = [];
   const warnings = [];
   const report = {
@@ -554,19 +561,14 @@ export const validateEpic = ({ epic, config, branchStatus, liveEpics = [], hasFe
     return report;
   }
 
-  report.forecast = buildForecast({ spec, config });
-  const launch = report.forecast.launchStatus;
-  if (!launch.declared) {
+  const launch = deriveLaunchStatus({ releases, paths: declaredPaths(spec, children) });
+  report.forecast = buildForecast({ spec, launch });
+  const staleStatus = configuredLaunchStatus(config, launch);
+  if (staleStatus) {
     warnings.push({
-      code: "no_launch_status",
+      code: "launch_status_disagrees",
       taskId: null,
-      message: `launch status: not declared, treated as launched. Set \`launchStatus:\` to ${LAUNCH_STATUSES.join(" or ")} in .afk-setup/config.yaml.`,
-    });
-  } else if (!LAUNCH_STATUSES.includes(launch.value)) {
-    errors.push({
-      code: "launch_status",
-      taskId: null,
-      message: `.afk-setup/config.yaml's \`launchStatus\` must be ${LAUNCH_STATUSES.join(" or ")}, got ${JSON.stringify(launch.value)}`,
+      message: `.afk-setup/config.yaml says \`launchStatus: ${staleStatus}\`, but the derived launch status is ${renderLaunchStatus(launch)}. The derived status is used. \`launchStatus\` is deprecated: delete the key.`,
     });
   }
 
@@ -758,6 +760,7 @@ export const loadReport = ({ root, repo, number, baseBranch, bodyPath, takeOver 
       liveEpics: liveEpics({ root, exclude: number }),
       hasFeatureMap: featureMapExists(root),
       root,
+      releases: () => readReleases({ repo, cwd: root }),
     }),
   };
 };

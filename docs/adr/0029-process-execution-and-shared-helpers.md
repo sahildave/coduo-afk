@@ -264,6 +264,12 @@ An edge to a task outside this DAG would draw a phantom node with no
 status, which reads as a task that never ran rather than one that is not
 part of this epic. Cross-epic edges belong in the ticket, not here.
 
+### `scripts/gh-rest.mjs`: `export const readReleases = ({ repo, exec = run, cwd }) =>`
+
+REST rather than `gh release list`, which uses GraphQL, and a cloud session refuses
+that. A caller with push access is also sent drafts, so `draft` is kept for the
+reader to drop.
+
 ### `scripts/gh-rest.mjs`: `export const restList = ({ path, what, exec = run, cwd }) => {`
 
 Pages are asked for by number rather than with `gh api --paginate`, whose next link points at
