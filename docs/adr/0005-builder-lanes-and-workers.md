@@ -231,6 +231,31 @@ must not end the run.
 The two retry paths below reset the lane, which re-runs its bootstrap — the
 `npm ci` that hit ENOSPC on epic #865 was a retry's.
 
+### `scripts/auto.mjs`: `rememberSession(taskRuntime, result.outcome === "rate_limited" ? result.resume : null);`
+
+Set before anything can return, so a lane whose work could not be saved still knows its
+session. Every other outcome forgets it: only an interrupted session is worth continuing.
+The id stays while the resumed run is going, which is how a restart finds it.
+A full-disk failure never gets here and keeps it too, since that worktree is not reset.
+
+### `scripts/auto.mjs`: `const prepareResume = (task) => {`
+
+Runs before routing, because the session belongs to the backend and model it started on.
+Fail direction: a fresh builder. A resume that is wrongly refused costs a rebuild; one that is
+wrongly tried runs an agent on a tree it does not know. Setup is run again because the
+teardown hook ran when the lane stopped. It can fail on half-done work (an `npm ci` on a
+half-edited manifest), and that must not end the run.
+
+### `scripts/auto.mjs`: `taskRuntime.retryAt = result.rateLimit.resetsAt * 1000 + LIMIT_RESET_MARGIN_MS;`
+
+`infra_failed` is runnable, so without a time the scheduler sent the lane straight back into
+the same limit, and each try would now add a turn to the kept session. The scheduler
+does not wait for an `infra_failed` task, so the run still ends.
+
+### `scripts/auto.mjs`: `} else if (result.resumeFailed) {`
+
+Costs no retry: the ticket was not tried. It cannot loop, because the session is forgotten by then.
+
 ### `scripts/auto.mjs`: `failLaneOnFullDisk(taskId, error, "the retry's worktree reset");`
 
 Any reset failure is infra, not the ticket and not a reason to end the
@@ -1733,6 +1758,23 @@ lane writes no stream.jsonl, so this line is the only place its quota shows.
 > agent edit to a file the hook ALSO dirtied is masked. The alternative is
 > hashing every bootstrapped path on every lane, which costs more than the
 > case is worth.
+
+### `scripts/worker.mjs`: `const bootstrapped = new Set(resume ? resume.bootstrapped : statusPaths(worktree));`
+
+A kept worktree is dirty with the builder's own work, so the exemption for what worktree
+setup changed is the list from the first run. Reading it again would exempt a protected
+edit made by a resumed run that a restart cut short. Fail direction: closed.
+
+### `scripts/worker.mjs`: `const revertedProtected = [...new Set([...(resume?.revertedProtected ?? []), ...protectedFiles])];`
+
+A protected edit reverted before the limit is reported at the end too. The resumed agent may
+not repeat it, and a green lane would then hide it.
+
+### `scripts/worker.mjs`: `const resumeFailed = Boolean(resume) && !rateLimited && !agentResult.timedOut`
+
+Not `neverReachedApi`: that is false once files are produced, and a kept worktree always has some.
+It reads the tokens in the stream instead. A stream with no usage counts as not reached; the
+worst case is a rebuild, with the work saved under `refs/afk/attempts/`.
 
 ### `scripts/worker.mjs`: `if (savedAttempt && !savedAttempt.branch) {`
 

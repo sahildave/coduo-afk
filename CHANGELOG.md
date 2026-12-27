@@ -2,6 +2,9 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **A Claude lane stopped by a session limit keeps its worktree and resumes its session (2026-12-27).**
+  The runner used to reset the worktree before the retry, so the ticket started over. After the limit resets it now runs `claude -p --resume <session id>` on the kept worktree with a short prompt. If that exits without reaching the API, or the worktree is gone, it starts a fresh builder on a clean tree as before. A limit past the 12h wait budget is still `infra_failed` but keeps both, so `afk reset <id>`, or a relaunch after the reset, resumes too. The runner no longer sends such a lane back into the same limit before its reset time; `afk reset <id>` overrides that. To start a stopped lane fresh, remove its worktree first. Direct runtime only: Codex and Herdr lanes start over as before. No config change.
+
 - **A restart continues from a task branch nobody verified, instead of rebuilding it (2026-12-27).**
   A hand commit on `afk/task-<id>` has no verification note, so a restart started the task from scratch and left the commit only in a patch nobody read. The next builder now starts on top of that tip, is told what it holds, and must pass the lane checks before it integrates. The log says `kept unverified branch <branch> (<n> commits past base); the builder will continue from it`. The patch is still written to `.afk/recovery/`. This also holds after `afk reset`, and for a branch whose worktree is gone: to start clean, first reset the branch to its merge base. Protected files changed on the branch are still reverted and reported; `afk salvage` lands them. No config change.
 

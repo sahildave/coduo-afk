@@ -298,6 +298,18 @@ export const implementerChecklistPath = (taskId, attempt) =>
     'checklist.md',
   );
 
+export const canResumeSession = (config, backend) =>
+  (config.agent?.runtime || 'direct') === 'direct' && (backend ?? DEFAULT_BACKEND) === 'claude';
+
+const spentTokens = (stats) => stats.contextTokens > 0 || stats.outputTokens > 0;
+
+export const resumePrompt = ({ checklistPath, commits = 0, baseSha, revertedProtected = [] }) => [
+  'The session limit has reset; continue the task from where you stopped. Your worktree holds the files as you left them, and your time budget starts again now. Processes you had started are gone.',
+  `Your checklist moved to \`${checklistPath}\`; its old path no longer exists. Read it and keep it up to date there, or write it again if it is missing.`,
+  ...(commits ? [keptBranchStart({ commits, baseSha })] : []),
+  ...(revertedProtected.length ? [`The runner reverted your edits to these protected files and will report them; do not make them again: ${revertedProtected.join(', ')}.`] : []),
+].join('\n\n');
+
 export const IMPLEMENTER_CHECKLIST_MARK = '@@AFK_CHECKLIST_PATH@@';
 
 const readBrokerDecisions = (runDir) => {
@@ -310,8 +322,8 @@ const readBrokerDecisions = (runDir) => {
   return { allowed: entries.length - denied, denied, entries };
 };
 
-export const runBuilder = async ({ root, config, task, worktree, branch, baseSha, attempt, backend = undefined, model = null, reasoningEffort = null, backendFallbackReason = null, customInstructions = null, ledgerNotes = null, priorAttempts = null, savedAttempt = null, onPid = () => {}, say = console.log, runHerdr = runHerdrRole, startGate = null }) => {
-  const bootstrapped = new Set(statusPaths(worktree));
+export const runBuilder = async ({ root, config, task, worktree, branch, baseSha, attempt, backend = undefined, model = null, reasoningEffort = null, backendFallbackReason = null, customInstructions = null, ledgerNotes = null, priorAttempts = null, savedAttempt = null, onPid = () => {}, say = console.log, runHerdr = runHerdrRole, startGate = null, resume = null }) => {
+  const bootstrapped = new Set(resume ? resume.bootstrapped : statusPaths(worktree));
   if (savedAttempt && !savedAttempt.branch) {
     moveBranchKeepingFiles({ worktree, sha: baseSha });
     for (const file of bootstrapEditsInSavedAttempt(worktree, baseSha, config)) bootstrapped.add(file);
@@ -321,22 +333,32 @@ export const runBuilder = async ({ root, config, task, worktree, branch, baseSha
   ensureDir(runDir);
   rmSync(resolve(runDir, BROKER_LOG_FILE), { force: true });
   rmSync(resolve(runDir, 'verification.json'), { force: true });
-  const promptPath = resolve(runDir, 'prompt.md');
+  const promptPath = resolve(runDir, resume ? 'resume.md' : 'prompt.md');
   const streamPath = resolve(runDir, 'stream.jsonl');
   const taskText = task.body ?? '';
   const role = roleFor('implementer');
   const checklistScratch = implementerChecklistPath(task.id, attempt);
-  atomicWrite(
-    promptPath,
-    rolePrompt(role, config, { task, taskText, customInstructions, ledgerNotes, priorAttempts, backend })
-      .replaceAll(IMPLEMENTER_CHECKLIST_MARK, checklistScratch),
-  );
+  if (resume) {
+    atomicWrite(promptPath, `${resumePrompt({
+      checklistPath: checklistScratch,
+      commits: Number(run(`git rev-list --count ${shellQuote(baseSha)}..HEAD`, { cwd: worktree }).stdout.trim()),
+      baseSha,
+      revertedProtected: resume.revertedProtected,
+    })}\n`);
+  } else {
+    atomicWrite(
+      promptPath,
+      rolePrompt(role, config, { task, taskText, customInstructions, ledgerNotes, priorAttempts, backend })
+        .replaceAll(IMPLEMENTER_CHECKLIST_MARK, checklistScratch),
+    );
+  }
 
   const routed = roleAgent(role, config, backend, root, worktree, task.ticketPaths ?? null);
   const agent = withTimeBudget({
     ...routed,
     ...(model ? { model } : {}),
     ...(reasoningEffort ? { reasoningEffort } : {}),
+    ...(resume ? { resume: resume.sessionId } : {}),
   }, runDir);
   const runtime = config.agent?.runtime || 'direct';
   const startedAt = Date.now();
@@ -345,6 +367,9 @@ export const runBuilder = async ({ root, config, task, worktree, branch, baseSha
   mkdirSync(scratchParent, { recursive: true, mode: 0o700 });
   chmodSync(scratchParent, 0o700);
   mkdirSync(dirname(checklistScratch), { mode: 0o700 });
+  if (resume?.checklistPath) {
+    try { atomicWrite(checklistScratch, readFileSync(resume.checklistPath, 'utf8')); } catch {}
+  }
   let checklistPath = null;
   const continuationRaws = [];
   try {
@@ -417,6 +442,8 @@ export const runBuilder = async ({ root, config, task, worktree, branch, baseSha
     || (firstRaw.length <= 600 && LIMIT_RE.test(firstRaw));
   const quotaRejected = codexFailure === 'quota';
   const authFailure = agentResult.authFailure === true || codexFailure === 'auth';
+  const resumeFailed = Boolean(resume) && !rateLimited && !agentResult.timedOut
+    && agentResult.status !== 0 && !spentTokens(firstStats);
   const models = modelCheck(raw);
   const switchLine = modelSwitchLine(`builder ${task.id} (attempt ${attempt})`, models);
   if (switchLine) say(`WORKER: ${switchLine}`);
@@ -469,8 +496,9 @@ export const runBuilder = async ({ root, config, task, worktree, branch, baseSha
     try { return readFileSync(resolve(worktree, file), 'utf8'); } catch { return ''; }
   };
   const unrunTests = unregisteredTestScripts(produced, manifestText, config.testScripts ?? DEFAULT_TEST_SCRIPTS, readSibling);
-  const needsHumanAction = [...protectedActionItems(protectedFiles), ...unrunTestActionItems(unrunTests)];
-  const checksInvalidated = checksInvalidatedBy(protectedFiles);
+  const revertedProtected = [...new Set([...(resume?.revertedProtected ?? []), ...protectedFiles])];
+  const needsHumanAction = [...protectedActionItems(revertedProtected), ...unrunTestActionItems(unrunTests)];
+  const checksInvalidated = checksInvalidatedBy(revertedProtected);
 
   const siblings = listAfkWorktrees(root)
     .map((entry) => entry.worktree)
@@ -531,7 +559,8 @@ export const runBuilder = async ({ root, config, task, worktree, branch, baseSha
     ...(agentResult.agentStillRunning ? { agentStillRunning: true } : {}),
     ...(agentResult.report ? { report: agentResult.report } : {}),
     ...(brokerDecisions ? { brokerDecisions } : {}),
-    revertedProtected: protectedFiles,
+    revertedProtected,
+    ...(resume ? { resumedSessionId: resume.sessionId } : {}),
     ...(keptProtectedEdits.length ? { keptProtectedEdits } : {}),
     ...(needsHumanAction.length ? { needsHumanAction } : {}),
     ...(unrunTests.length ? { unrunTestScripts: unrunTests } : {}),
@@ -555,7 +584,19 @@ export const runBuilder = async ({ root, config, task, worktree, branch, baseSha
   }
 
   if (escaped.length) return { outcome: 'failed', verification };
-  if (rateLimited) return { outcome: 'rate_limited', verification, rateLimit: stats.rateLimit ?? agentResult.rateLimit, ...(quotaRejected ? { quotaRejected } : {}) };
+  if (rateLimited) {
+    const sessionId = canResumeSession(config, agent.backend) ? sessionIdOf(raw) ?? resume?.sessionId : null;
+    return {
+      outcome: 'rate_limited', verification, rateLimit: stats.rateLimit ?? agentResult.rateLimit,
+      ...(quotaRejected ? { quotaRejected } : {}),
+      ...(sessionId ? { resume: {
+        sessionId, checklistPath: checklistPath ?? resume?.checklistPath ?? null, revertedProtected,
+        bootstrapped: [...bootstrapped].filter(isProtectedPath),
+        agent: agentEvidence(agent), backendFallbackReason,
+      } } : {}),
+    };
+  }
+  if (resumeFailed) return { outcome: 'failed', verification, resumeFailed };
   if (blocked) return { outcome: 'blocked', verification };
   if (!ok) return { outcome: 'failed', verification };
 
