@@ -190,14 +190,17 @@ pre-push hook, as the per-ticket push does: the hook checks code that is about t
 this commit is known to be red. Fail direction: open. The work is already saved here, and a
 run must not stop because origin did not answer.
 
-### `scripts/auto.mjs`: `const secretScan = unpassedSecretScan(result?.verification?.checks, dispatched.unpassedSecretScan);`
+### `scripts/auto.mjs`: `const secretScan = unpassedSecretScan(verification?.checks, dispatched.unpassedSecretScan);`
 
 Work that failed the project's secret scan is saved here and not pushed: origin may be public, and a
 pushed secret stays readable after the ref is deleted (#136). A retry starts from that work, so its
 own save is held back too until the same scan passes, even when it stops before the scan. The fact is
 kept on the dispatch as well as the save, so a save that failed on a full disk and is tried again
-later still knows it. Fail direction: closed. A save wrongly held back costs a rebuild if the machine
-is lost; a secret wrongly pushed cannot be taken back.
+later still knows it. The post-merge gate records it too: a scan listed only in `baselineChecks` or
+`integrationChecks` never runs in the lane, and a lane that failed there is saved only when it is
+rebuilt, with no result left to read. (After `afk reset` a lane whose tip still has its verification
+note is integrated again; one with a commit on top is rebuilt.) Fail direction: closed. A save wrongly
+held back costs a rebuild if the machine is lost; a secret wrongly pushed cannot be taken back.
 
 ### `scripts/secret-scan.mjs`: `const NAMES_A_SCAN = [SCANNER, SCAN_THEN_SECRET, SECRET_THEN_SCAN];`
 

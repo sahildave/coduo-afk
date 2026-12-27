@@ -10,6 +10,7 @@ test("a check is a secret scan by its scanner or by its name", () => {
   for (const command of [
     "gitleaks detect --no-banner", "npx secretlint '**/*'", "trufflehog git file://.", "npm run secrets:scan", "pnpm scan:secrets",
     "scripts/secret-scan", "scripts/check-secrets.sh", "node scripts/scan-for-secrets.mjs", "npm run checkSecrets", "scripts/no-secrets",
+    "git secrets --scan", "git-secrets --scan", "git secrets --scan-history",
   ]) assert.equal(isSecretScan(command), true, command);
 });
 
@@ -21,7 +22,7 @@ test("a check that only mentions a secret is not a secret scan", () => {
 });
 
 test("a scanner's finding counts inside a wider check, and its all-clear does not", () => {
-  for (const output of ["WRN leaks found: 2", "Found verified result", "ERROR: Potential secrets about to be committed to git repo!"])
+  for (const output of ["WRN leaks found: 2", "Found verified result", "ERROR: Potential secrets about to be committed to git repo!", "[ERROR] Matched one or more prohibited patterns"])
     assert.equal(unpassedSecretScan([red("npm run check", output)]), "npm run check", output);
   assert.equal(unpassedSecretScan([red("npm run check", "INF no leaks found\nnot ok 1 - adds")]), null);
   assert.equal(unpassedSecretScan([green("npm test", "ok 1 - prints leaks found: 2")]), null);

@@ -1,6 +1,6 @@
 import { checkFailed } from "./lib.mjs";
 
-const SCANNER = /\b(gitleaks|betterleaks|trufflehog|detect-secrets|secretlint|ggshield|git-secrets)\b/i;
+const SCANNER = /\b(gitleaks|betterleaks|trufflehog|detect-secrets|secretlint|ggshield|git[- ]secrets)\b/i;
 const SCAN_THEN_SECRET = /(scan|check|lint|detect|find|audit|no)(ning)?([-_:./ ]?(for|the|leaked|staged))*[-_:./ ]?secrets?(?![a-z])/i;
 const SECRET_THEN_SCAN = /secrets?[-_:./ ]?(scan|check|lint|detect|audit|leak)/i;
 const NAMES_A_SCAN = [SCANNER, SCAN_THEN_SECRET, SECRET_THEN_SCAN];
@@ -10,6 +10,7 @@ const FINDING_IN_OUTPUT = [
   /\bfound (un)?verified result/i,
   /potential secrets? about to be committed/i,
   /@secretlint\/secretlint-rule/i,
+  /matched one or more prohibited patterns/i,
   /\b[1-9]\d* incidents? (has|have) been found/i,
 ];
 

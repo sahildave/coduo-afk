@@ -331,6 +331,28 @@ test("a retry that passes the secret scan and fails another check is pushed", as
   assert.equal(attemptsOn(origin.refs()).length, 1, fx.log());
 });
 
+test("under pr: each work whose secret scan failed at the post-merge gate is not pushed when its lane is rebuilt", async (t) => {
+  const fx = fixture(t, { pr: "each" });
+  const origin = fx.origin();
+  await fx.run({
+    integrate: async ({ root, onPid }) => {
+      const integrationBase = git(root, "rev-parse", "HEAD");
+      onPid(null, integrationBase);
+      return {
+        outcome: "integration_failed", integrationBase, failureReason: "check failed: gitleaks detect", checkRerun: true, removed: [],
+        verification: { passed: false, checks: [{ command: "gitleaks detect", code: 1, output: "leaks found: 1" }], checkReruns: [] },
+      };
+    },
+  });
+  assert.equal(fx.task().lifecycle, "integration_failed", fx.log());
+  git(fx.task().worktree, "commit", "-q", "--allow-empty", "-m", "a commit on top, which no verification note covers");
+  fx.reset();
+  await fx.run();
+  assert.equal(git(fx.repo, "show", `${fx.firstSave()}:feature.test.ts`), "89 minutes of work");
+  assert.deepEqual(attemptsOn(origin.refs()), []);
+  assert.match(fx.log(), new RegExp(`did not push ${fx.firstSave()} to origin.*gitleaks detect`));
+});
+
 test("without pr: each a saved attempt stays in this clone, like the epic branch", async (t) => {
   const fx = fixture(t, { redRuns: 1, output: CODE_RED });
   const origin = fx.origin();

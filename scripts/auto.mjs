@@ -1823,13 +1823,17 @@ export const runAuto = async ({
     }
   };
 
+  const recordUnpassedSecretScan = (dispatched, verification) => {
+    const secretScan = unpassedSecretScan(verification?.checks, dispatched.unpassedSecretScan);
+    if (secretScan) dispatched.unpassedSecretScan = secretScan;
+    else delete dispatched.unpassedSecretScan;
+    return secretScan;
+  };
   const saveAttempt = (taskId, result) => {
     const taskRuntime = state.tasks[taskId];
     const dispatched = taskRuntime.builderRuns?.at(-1);
     if (!dispatched || !taskRuntime.baseSha || !existsSync(taskRuntime.worktree ?? "")) return null;
-    const secretScan = unpassedSecretScan(result?.verification?.checks, dispatched.unpassedSecretScan);
-    if (secretScan) dispatched.unpassedSecretScan = secretScan;
-    else delete dispatched.unpassedSecretScan;
+    const secretScan = recordUnpassedSecretScan(dispatched, result?.verification);
     dispatched.saved = saveUnverifiedAttempt({
       worktree: taskRuntime.worktree,
       baseSha: taskRuntime.baseSha,
@@ -2545,6 +2549,8 @@ export const runAuto = async ({
     state.activeIntegrator = null;
     const task = dag.tasks.find((candidate) => candidate.id === taskId);
     const taskRuntime = state.tasks[taskId];
+    const integrated = taskRuntime.builderRuns?.at(-1);
+    if (integrated) recordUnpassedSecretScan(integrated, result.verification);
     if (!result.verification?.agentStillRunning)
       sayHooks(taskId, teardownWorktree({ worktree: root, setup: config.worktreeSetup }));
     sayModelSwitch(`integrator for ${taskId}`, result.verification?.modelCheck);
