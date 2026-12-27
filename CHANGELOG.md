@@ -2,6 +2,9 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **An epic can add checks to all its lanes with `laneChecks:` (2026-12-27).**
+  A gate that only integration ran could fail a lane only after its whole build was done. New optional key in the epic's `afk:` block: `laneChecks: [npm run build:web]`, a non-empty list of commands added to every task's checks, after its own `checks:` or after `defaultChecks`. Anything else under the key is a validate error, `laneChecks`. A ticket's criteria may name a `baselineChecks` command that is in `laneChecks:`. `afk validate` prints one new warning, `baseline_not_in_lanes`, naming the `baselineChecks` commands no task runs; it never refuses for that. An older runner refuses a block with this key as unknown, so update the runner first. No config change.
+
 - **The builder and the fixer run their checks in the foreground (2026-12-27).**
   A lane that put a long check in the background ended its turn waiting for it, with nothing left running, and stalled until its deadline. `prompts/implementer.md` and `prompts/fixer.md` now say to run each check in the foreground of the current turn and to read its exit code before ending the turn, as the verifier's prompt already said of the foreground. If your project overrides either prompt, add the same sentence. No config change.
 

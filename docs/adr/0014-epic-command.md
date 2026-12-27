@@ -299,7 +299,7 @@ in scripts/auto.mjs, so the epic path and the `--dag=` path admit exactly
 the same tasks. `config === null` means no .afk-setup/config.yaml was found at all,
 which `afk validate` tolerates so it stays useful in an unconfigured repo.
 
-### `scripts/epic.mjs`: `const checks = [`
+### `scripts/epic.mjs`: `const withLaneChecks = (checks, spec) => [...new Set([...(checks ?? []), ...(spec.laneChecks ?? [])])];`
 
 Copied, not aliased: without the spread every defaulted task shares ONE
 array with .afk-setup/config.yaml, so one downstream mutation would rewrite the
