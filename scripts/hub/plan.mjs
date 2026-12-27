@@ -55,7 +55,7 @@ export const latestPlan = (events) => {
 
 const LINE = /^\[([^\]]+)\] AUTO: (.*)$/;
 const LAUNCH = /^(dashboard (started|ready) at |warning: the dashboard did not start; carrying on without it)/;
-const BASELINE_CLOSE = /^(continuous scheduler started|baseline check skipped —|baseline check failed before scheduling)/;
+const BASELINE_CLOSE = /^(continuous scheduler started|baseline check skipped —|baseline check failed before scheduling|baseline red —)/;
 const GATE_OPEN = /^(\S+) is a `gate: after` acceptance gate/;
 const GATE_CLOSE = /^gate (\S+) accepted/;
 const BUILD_OPEN = /^builder (\S+) attempt \d+ started/;

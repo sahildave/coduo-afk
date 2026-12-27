@@ -325,12 +325,12 @@ export const withGateLock = async ({
   }
 };
 
-export const recordGateWait = (state, { lockWaitS = 0, quietWaitS = 0 }) => {
+export const recordGateWait = (state, { lockWaitS = 0, quietWaitS = 0, newGate = true }) => {
   const total = state.gateWaits ?? { lockWaitS: 0, quietWaitS: 0, gates: 0 };
   state.gateWaits = {
     lockWaitS: total.lockWaitS + lockWaitS,
     quietWaitS: total.quietWaitS + quietWaitS,
-    gates: total.gates + (lockWaitS + quietWaitS > 0 ? 1 : 0),
+    gates: total.gates + (newGate && lockWaitS + quietWaitS > 0 ? 1 : 0),
   };
 };
 

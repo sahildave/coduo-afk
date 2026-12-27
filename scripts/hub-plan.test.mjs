@@ -294,6 +294,18 @@ test("a run carrying on without a dashboard is launched at its warning line", as
   ]);
 });
 
+test("a baseline that ends red closes its bar, even when every red check timed out (#75)", async () => {
+  const { readActuals } = await import("./hub/plan.mjs");
+  const m = machine();
+  const root = checkout(m.home, "143", [
+    "[2026-10-15T19:02:00.000Z] AUTO: dashboard started at http://localhost:4430 (pid 62115).",
+    "[2026-10-15T19:12:00.000Z] AUTO: baseline red — 1 of 1 check(s) failed at 16031e7083d0; no builders were spawned.",
+    "AUTO: baseline check timed out after 600s (baselineTimeoutMs): swift test",
+  ].join("\n"));
+  const { bars } = readActuals({ root, since: Date.parse(RUN_AT), now: Date.parse(NOW) });
+  assert.deepEqual(bars.map(({ kind, end, open }) => ({ kind, end, open })), [{ kind: "baseline", end: "2026-10-15T19:12:00.000Z", open: false }]);
+});
+
 test("the hub artifact draws a planned epic that has no run yet: the snapshot carries it and the Gantt shows planned bars, not launched", async () => {
   const m = machine();
   assert.equal(m.cos("plan", `--file=${writePlan(m, SAMPLE)}`).status, 0);
