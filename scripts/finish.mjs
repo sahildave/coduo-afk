@@ -1,6 +1,6 @@
 import { cpSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { configPath, currentRepo, die, ensureDir, existsSync, isMainModule, loadConfig, normalizeId, parseStatusPaths, run, shellQuote } from './lib.mjs';
+import { configPath, currentRepo, die, ensureDir, existsSync, isMainModule, loadConfig, normalizeId, parseStatusPaths, run, shellQuote, statusEntries } from './lib.mjs';
 import { TASK_SUCCESS, epicCloseSummary } from './scheduler.mjs';
 import { readVerifierReport, renderVerifierOutcome } from './verifier.mjs';
 import { closeHerdrEpic, mainCheckout } from './runtime-herdr.mjs';
@@ -9,12 +9,9 @@ import { dropLaneVerification, dropSavedAttempts, listAfkWorktrees, ownedEpicPar
 const IN_FLIGHT = new Set(['pending', 'running', 'ready_to_integrate', 'integrating']);
 
 const untrackedIn = (worktree) => {
-  const result = run('git status --porcelain -uall', { cwd: worktree });
+  const result = run('git status --porcelain -z -uall', { cwd: worktree });
   if (result.status !== 0) return [];
-  return result.stdout.split('\n')
-    .filter((line) => line.startsWith('?? '))
-    .map((line) => line.slice(3).trim())
-    .filter(Boolean);
+  return statusEntries(result.stdout).filter(({ code }) => code === '??').map(({ path }) => path);
 };
 
 export const laneUntracked = (root, { list = listAfkWorktrees, untracked = untrackedIn } = {}) =>
@@ -89,7 +86,7 @@ export const removeEpicWorktree = ({ root, epicId, setup = null, main = mainChec
   if (!parent) return { refused: `${root} is not the worktree afk created for epic ${epicId}` };
   const hooks = teardownWorktree({ worktree: root, setup, hook: 'finish' });
 
-  const status = run('git status --porcelain -uall', { cwd: root });
+  const status = run('git status --porcelain -z -uall', { cwd: root });
   if (status.status !== 0) return { kept: `${root} — cannot read its status: ${status.stderr.trim()}`, hooks };
   const own = ['.afk', ...(setup?.link ?? []), ...(setup?.copy ?? [])].map((entry) => String(entry).replace(/\/+$/, ''));
   const isOwn = (path) => own.some((entry) => path === entry || path.startsWith(`${entry}/`));
@@ -102,10 +99,10 @@ export const removeEpicWorktree = ({ root, epicId, setup = null, main = mainChec
     return { kept: `${root} — its HEAD is on no local branch, so its commits would be unreachable once it is removed`, hooks };
 
   const isCache = (path) => existsSync(resolve(path, 'CACHEDIR.TAG'));
-  const ignoredStatus = run('git status --porcelain --ignored -unormal', { cwd: root });
-  const ignoredLines = ignoredStatus.stdout.split('\n').filter((line) => line.startsWith('!!')).join('\n');
-  const ignored = [...new Set(parseStatusPaths(ignoredLines)
-    .map((path) => path.replace(/\/+$/, '').split('/')[0]))]
+  const ignoredStatus = run('git status --porcelain -z --ignored -unormal', { cwd: root });
+  const ignored = [...new Set(statusEntries(ignoredStatus.stdout)
+    .filter(({ code }) => code === '!!')
+    .map(({ path }) => path.replace(/\/+$/, '').split('/')[0]))]
     .filter((entry) => !isOwn(entry) && !isCache(resolve(root, entry)));
 
   let archived = null;

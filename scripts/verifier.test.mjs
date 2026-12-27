@@ -1814,6 +1814,34 @@ test("collectReach leaves unwired null when the project declares no reachReport"
   rmSync(dir, { recursive: true, force: true });
 });
 
+test("collectReach reads an over-1 MiB note, and names a lane whose note cannot be read", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "afk-reach-notes-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const git = (...args) => {
+    const result = spawnSync("git", args, { cwd: dir, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+  };
+  git("init", "-q", "-b", "main");
+  git("config", "user.email", "runner@example.test");
+  git("config", "user.name", "Runner Test");
+  git("commit", "-q", "--allow-empty", "-m", "base");
+  for (const id of ["1", "2", "3"]) git("branch", `afk/task-${id}`);
+  const attach = (id, text) => {
+    writeFileSync(join(dir, "note.json"), text);
+    git("notes", `--ref=refs/notes/afk-verification/${id}`, "add", "-F", "note.json", "main");
+  };
+  attach("1", JSON.stringify({ keptOutsideDeclaredPaths: ["extra.txt"], checks: [{ output: "x".repeat(1_200_000) }] }));
+  attach("2", "{ not json");
+
+  const reach = collectReach({ root: dir, branch: "main", baseBranch: "main", dag: { tasks: [{ id: "1" }, { id: "2" }, { id: "3" }] } });
+  assert.deepEqual(reach.undeclaredWrites, [{ taskId: "1", paths: ["extra.txt"] }]);
+  assert.deepEqual(reach.unreadableNotes, [{ taskId: "2", reason: "does not parse" }]);
+  const prompt = rolePrompt(roleFor("verifier"), null, {
+    epic: { id: 1 }, branch: "main", schema: "{}", criteria: [], tasks: [], reach,
+  });
+  assert.match(prompt, /could not be read[^\n]*\n- #2: does not parse/);
+});
+
 test("a computed unwired list replaces the model's, and the runner blocks on it", () => {
   const report = parseVerifierOutput({
     text: agentText({ summary: "Nothing unwired here.", unwired: [] }),

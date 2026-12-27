@@ -1106,6 +1106,12 @@ worker.mjs and integrate.mjs already chose.
 The alias is cleared when the process exits: a vanished agent means
 the claude process died. Fail fast instead of waiting out the clock.
 
+### `scripts/runtime-herdr.mjs`: `const didNothing = !died.tokens && !last && lastPhase === null;`
+
+A process that died with no transcript usage and no report never acted. Codex has
+no usage here, so its missing report is the only sign: the prompt asks for one at
+the start of the first phase. Any sign of work makes it an agent that ran.
+
 ### `scripts/runtime-herdr.mjs`: `const worthIt = continuations < MAX_CHECKLIST_CONTINUATIONS`
 
 Idle is a report, not proof of done (lib.mjs `openChecklistItems`).
@@ -1141,6 +1147,12 @@ either happens the reason this lane stopped is unrecoverable.
 
 The parent pane runs beside its lanes, and serialized integration means
 one agent at a time there by design.
+
+### `scripts/runtime-herdr.mjs`: `if (err.code) throw err;`
+
+A herdr that does not answer used to reject here and end the whole run as fatal; it
+is a launch failure now. An error with a code comes from the filesystem, and a full
+disk has its own path in `auto.mjs`.
 
 ### `scripts/runtime-herdr.mjs`: `try { await herdr('pane', 'rename', paneId, agentLabel(key, attempt)); } catch {}`
 

@@ -383,6 +383,34 @@ test("--worktree runs the whole epic without touching the checkout", { timeout: 
   assert.equal(onBranch(fx, "file-302.txt").status, 0, output);
 });
 
+test("--worktree --base: the base branch's worktreeSetup reaches the epic worktree and every lane", { timeout: 300_000 }, (t) => {
+  const fx = fixture(payloadFor(UNGATED_BODY, [CHILD(301, "Provision"), CHILD(302, "Widget")]));
+  t.after(() => rmSync(fx.dir, { recursive: true, force: true }));
+  const ranIn = join(fx.dir, "ran-in.log");
+  const config = { ...readConfig(fx.repo), defaultChecks: ["test -f deps/yaml"] };
+  const commitConfig = (run) => {
+    writeConfig(fx.repo, { ...config, worktreeSetup: { run } });
+    writeFileSync(join(fx.repo, ".gitignore"), ".afk/\ndeps/\n");
+    fx.git("add", ".");
+    fx.git("commit", "-m", "worktreeSetup");
+  };
+  commitConfig([]);
+  fx.git("checkout", "-q", "-b", "chore/setup");
+  commitConfig([`mkdir -p deps && touch deps/yaml && pwd >> ${ranIn}`]);
+  fx.git("checkout", "-q", "main");
+
+  const result = epic(fx, ["--worktree", "--base=chore/setup"]);
+  const output = `${result.stdout}\n${result.stderr}`;
+  assert.equal(result.status, 0, output);
+  const runRoot = join(fx.epics, readdirSync(fx.epics)[0], basename(fx.repo));
+  const state = JSON.parse(readFileSync(join(runRoot, ".afk", "state.json"), "utf8"));
+  assert.deepEqual(["301", "302"].map((id) => state.tasks[id].lifecycle), ["passed", "passed"], output);
+  const places = readFileSync(ranIn, "utf8").trim().split("\n");
+  assert.ok(places.some((place) => place.includes("/epics/")), places.join("\n"));
+  for (const id of ["301", "302"])
+    assert.ok(places.some((place) => place.includes("/worktrees/") && place.includes(`/${id}/`)), places.join("\n"));
+});
+
 test("the PR is pushed and re-rendered on every merge, not only at the close", { timeout: 300_000 }, (t) => {
   const fx = fixture(payloadFor(UNGATED_BODY, [CHILD(301, "Provision"), CHILD(302, "Widget")]));
   writeConfig(fx.repo, { maxParallel: 2, defaultChecks: ["true"], baselineChecks: [], agent: { command: "claude", timeoutMs: 30_000, runtime: "direct" }, pr: "each" });

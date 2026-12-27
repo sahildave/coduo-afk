@@ -2017,7 +2017,7 @@ box is not proof of missing work; an unreadable checklist records nothing.
 > this lane while the file it wrote elsewhere stayed exactly where it is —
 > the evidence destroyed and the escape kept.
 
-### `scripts/worker.mjs`: `const noteError = attachLaneVerification({ worktree, id: task.id, file: resolve(runDir, 'verification.json') });`
+### `scripts/worker.mjs`: `const noteError = attachLaneVerification({ worktree, id: task.id, verification });`
 
 > The record the crash sweep and the restart path read back off this branch.
 > A note that could not be written is said out loud and recorded, not

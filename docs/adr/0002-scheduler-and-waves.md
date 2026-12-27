@@ -2398,7 +2398,7 @@ Read whether or not it is used: the refusal is the one moment the two
 shas matter, and reconstructing them afterwards from the ledger is what
 #74 cost a morning.
 
-### `scripts/wave.mjs`: `const status = git(root, "status --porcelain").stdout;`
+### `scripts/wave.mjs`: `const status = git(root, "status --porcelain -z").stdout;`
 
 A human's uncommitted edit to a TRACKED file, made during the wave, is
 carried across the boundary rather than run over. The `reset --hard`

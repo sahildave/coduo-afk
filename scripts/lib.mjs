@@ -475,13 +475,24 @@ export const ownsOverlap = (left, right) => {
   return a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
 };
 
-export const parseStatusPaths = (porcelain, { includeUntracked = true } = {}) =>
-  porcelain
-    .split("\n")
-    .filter((line) => line.length > 3 && (includeUntracked || !line.startsWith("??")))
-    .map((line) =>
-      line.slice(2).trim().split(" -> ").pop().replace(/^"|"$/g, ""),
-    );
+export const nulRecords = (output) => output.split("\0").filter(Boolean);
+
+export const statusEntries = (porcelainZ) => {
+  const records = nulRecords(porcelainZ);
+  const entries = [];
+  for (let index = 0; index < records.length; index += 1) {
+    const code = records[index].slice(0, 2);
+    entries.push({ code, path: records[index].slice(3) });
+    const originalPathFollows = /[RC]/.test(code);
+    if (originalPathFollows) index += 1;
+  }
+  return entries;
+};
+
+export const parseStatusPaths = (porcelainZ, { includeUntracked = true } = {}) =>
+  statusEntries(porcelainZ)
+    .filter(({ code }) => includeUntracked || code !== "??")
+    .map(({ path }) => path);
 
 export const dirtyTreeLines = (dirty, prefix, note = "") => {
   const setup = dirty.filter((path) => path.startsWith(".afk-setup/"));
@@ -690,8 +701,11 @@ export const buildAgentCommand = (agent, paths) =>
     ? codexAgentCommand(agent, paths)
     : claudeAgentCommand(agent, paths);
 
+const agentRedirects = ({ promptPath, streamPath, stderrToPipe = false }) =>
+  ` < ${shellQuote(promptPath)} > ${shellQuote(streamPath)}${stderrToPipe ? "" : " 2>&1"}`;
+
 const codexAgentCommand = (agent, paths) => {
-  const { nodeBin, promptPath, streamPath, taskId, processName, cwd, addDirs = [] } = paths;
+  const { nodeBin, taskId, processName, cwd, addDirs = [] } = paths;
   const model = codexModel(agent.model, "the Codex agent's model");
   const effort = shellQuote(
     `model_reasoning_effort=${codexReasoningEffort(agent.reasoningEffort, "the Codex agent's reasoningEffort")}`,
@@ -706,7 +720,7 @@ const codexAgentCommand = (agent, paths) => {
   return (
     `${launchPrefix(nodeBin, taskId, processName)}${shellQuote(agent.command)} --ask-for-approval ${approval} exec --json` +
     ` --model ${shellQuote(model)} -c ${effort}${env} --sandbox ${sandbox}${extraDirs} --skip-git-repo-check --cd ${dir}` +
-    ` < ${shellQuote(promptPath)} > ${shellQuote(streamPath)} 2>&1`
+    agentRedirects(paths)
   );
 };
 
@@ -714,7 +728,7 @@ const DROP_HOST_SESSION_ENV =
   `unset $(env | awk -F= '/^(CLAUDECODE|CLAUDE_CODE_|CLAUDE_AGENT_SDK_|CLAUDE_PID=|CLAUDE_PLUGIN_|CLAUDE_EFFORT=|CLAUDE_PREVIEW_|MCP_CONNECTION_NONBLOCKING=|MCP_SERVER_CONNECTION_BATCH_SIZE=)/ && !/^CLAUDE_CODE_(OAUTH_TOKEN|USE_|API_KEY)/ {print $1}');`;
 
 const claudeAgentCommand = (agent, paths) => {
-  const { nodeBin, promptPath, streamPath, taskId, processName } = paths;
+  const { nodeBin, streamPath, taskId, processName } = paths;
   const access = agent.bypassPermissions
     ? " --dangerously-skip-permissions"
     : ` --permission-mode ${shellQuote(agent.permissionMode || "acceptEdits")}`;
@@ -734,7 +748,7 @@ const claudeAgentCommand = (agent, paths) => {
   return (
     `${DROP_HOST_SESSION_ENV} ${launchPrefix(nodeBin, taskId, processName)}${shellQuote(agent.command)} -p --output-format stream-json --verbose` +
     `${access}${effort} --model ${shellQuote(agent.model)}${isolate}${settings}${append}${resume}` +
-    ` < ${shellQuote(promptPath)} > ${shellQuote(streamPath)} 2>&1`
+    agentRedirects(paths)
   );
 };
 
@@ -976,6 +990,20 @@ export const checkResult = (command, result, timeoutMs) => ({
   ...(result.timedOut ? { timedOut: true, timeoutMs } : {}),
   output: `${result.stdout}${result.stderr}`,
   ...(result.startedAt ? { startedAt: result.startedAt, durationMs: result.durationMs, load1: result.load1 } : {}),
+});
+
+export const KEPT_CHECK_OUTPUT_CHARS = 4000;
+
+const keepTail = (record, field) => (typeof record[field] === "string" && record[field].length > KEPT_CHECK_OUTPUT_CHARS
+  ? { ...record, [field]: record[field].slice(-KEPT_CHECK_OUTPUT_CHARS), [`${field}Trimmed`]: true }
+  : record);
+
+export const compactVerification = (verification) => ({
+  ...verification,
+  checks: (verification.checks ?? []).map((check) => keepTail(check, "output")),
+  ...(verification.checkReruns
+    ? { checkReruns: verification.checkReruns.map((rerun) => keepTail(rerun, "firstOutput")) }
+    : {}),
 });
 
 export const checkFailureReason = (check) =>

@@ -621,6 +621,30 @@ test("a lane parked by a disk-full integration is integrated on restart even aft
   assert.equal(second, 0, log);
 });
 
+test("a relaunch integrates a verified lane whose note is over 1 MiB instead of rebuilding it", async (t) => {
+  const { base, repo } = makeRepo(t, { maxParallel: 1, defaultChecks: ["true"], baselineChecks: [] });
+  const lane = join(worktreeRoot(repo), "401");
+  git(repo, "worktree", "add", "-q", "-b", "afk/task-401", lane);
+  const { commitSha } = commitIn(lane, "401.txt");
+  const note = join(base, "note.json");
+  writeFileSync(note, JSON.stringify({
+    agentExitCode: 0, blocked: false, producedFiles: ["401.txt"],
+    checks: [{ command: "true", code: 0, output: "x".repeat(1_200_000) }],
+  }));
+  git(repo, "notes", "--ref=refs/notes/afk-verification/401", "add", "-F", note, commitSha);
+
+  const built = [];
+  await runIn(repo, {
+    dag: dagOf(TASK),
+    builder: async ({ worktree, task }) => { built.push(task.id); return commitIn(worktree, "rebuilt.txt"); },
+    integrate: mergeFor,
+  });
+  const log = logOf(repo);
+  assert.doesNotMatch(log, /retained unverified branch/);
+  assert.deepEqual(built, [], log);
+  assert.equal(stateOf(repo).tasks[401].lifecycle, "passed", log);
+});
+
 test("a parked lane whose branch is gone too is failed by name, not left in flight", async (t) => {
   const { repo } = makeRepo(t, { maxParallel: 1, defaultChecks: ["true"], baselineChecks: [] });
   await parkThenDeleteLane(repo);

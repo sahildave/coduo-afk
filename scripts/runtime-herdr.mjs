@@ -627,7 +627,7 @@ const runHerdrAgent = async ({ role, key, taskId, cwd, paneId, workspaceId, agen
       subtitle: `#${key} failed to start`,
       kind: 'lane_start_failed',
     });
-    return finish(stopped ? { status: 1, timedOut: false } : {
+    return finish(stopped ? { status: 1, timedOut: false, launchFailed: true, launchError: err.message } : {
       status: 1, timedOut: false, agentStillRunning: true,
     });
   }
@@ -658,7 +658,11 @@ const runHerdrAgent = async ({ role, key, taskId, cwd, paneId, workspaceId, agen
           if (last?.status === 'done') return finish({ status: 0, timedOut: false, report: last });
           say(`HERDR: lane ${key} agent process died.`);
           notify(`Task ${key} agent process died.`, { workspaceId: workspace, taskId, subtitle: `#${key} died`, kind: 'lane_died' });
-          return finish({ status: 1, timedOut: false, agentDied: true });
+          const died = finish({ status: 1, timedOut: false, agentDied: true });
+          const didNothing = !died.tokens && !last && lastPhase === null;
+          return didNothing
+            ? { ...died, launchFailed: true, launchError: 'the agent process died before it did anything' }
+            : died;
         }
       }
     }
@@ -773,7 +777,13 @@ export const runHerdrRole = async ({ role, root, task, worktree, agent, promptPa
       paneOutput: captureAttemptPane(result, await readPaneOutput(result.paneId)),
     };
   }
-  const paneId = await parentPane(root, say);
+  let paneId;
+  try {
+    paneId = await parentPane(root, say);
+  } catch (err) {
+    if (err.code) throw err;
+    return { status: 1, timedOut: false, launchFailed: true, launchError: err.message, paneOutput: null };
+  }
   try { await herdr('pane', 'rename', paneId, agentLabel(key, attempt)); } catch {}
   const registry = loadRegistry(root);
   const result = await runHerdrAgent({
