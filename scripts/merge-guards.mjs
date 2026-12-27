@@ -6,7 +6,7 @@ import { inflateSync } from "node:zlib";
 import { doorHit } from "./criteria-lints.mjs";
 import { checkPaths } from "./epic.mjs";
 import { fixerReportPath, needsHuman, readCloseoutGate } from "./fixer.mjs";
-import { globToRegExp, isStatusFlushPath, normalizeId, onlyStatusFlushSince, reviewIsCurrentAt, run, shellQuote } from "./lib.mjs";
+import { globToRegExp, isReviewInertChange, normalizeId, onlyStatusFlushSince, reviewIsCurrentAt, run, shellQuote } from "./lib.mjs";
 import { checkStates, ciBeforeStatusCommits, noCheckRan } from "./merge-checks.mjs";
 import { findEpicPr } from "./pr.mjs";
 import { readChecksAt, readIssueBody, readRepoName } from "./gh-rest.mjs";
@@ -247,7 +247,7 @@ const withInputs = (ctx) => {
     }),
     diffPaths: () => once("diff", () => String(gitOk(`git diff --no-renames --name-only ${shellQuote(`${c.baseRef().ref}...${c.head()}`)}`))
       .split("\n").map((line) => line.trim()).filter(Boolean)),
-    current: (recorded) => onlyStatusFlushSince(root, recorded ?? null, c.head(), isStatusFlushPath, git),
+    current: (recorded) => onlyStatusFlushSince(root, recorded ?? null, c.head(), isReviewInertChange, git),
     fixer: () => once("fixer", () => readJson(fixerReportPath(root, epicId), "fixer report")),
     review: () => once("review", () => {
       const report = readVerifierReport(root, epicId);

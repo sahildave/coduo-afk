@@ -218,7 +218,8 @@ parser the epic's `afk:` block uses, so the runner stays dependency-free.
   - `statuses` (required): commit status names that must be green on the PR's
     head commit, or on an earlier commit of the PR when every commit since
     changes only the runner's status files (`docs/progress/`, `.afk-runs/`,
-    `.afk/`).
+    `.afk/`) or deletes files under `.agents/evidence/`, as the closeout sweep
+    does.
   - `describes`: text each green status's description must contain, so a partial
     run does not count as a full one.
   - `paths`: the check applies only to a PR that changes one of these. A path
