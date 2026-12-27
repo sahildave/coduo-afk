@@ -13,10 +13,11 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { writeConfig } from "./test-helpers.mjs";
+import { fakeClaudeOnPath, scratchDir } from "./test-fake-claude.mjs";
 import { finishBlockers, pruneLanes } from "./finish.mjs";
 import {
   pathAllowed,
@@ -103,6 +104,7 @@ import { postMergeChecks, runIntegration } from "./integrate.mjs";
 import { authCommands, herdrRefusal, normalizeDag, preflightLine } from "./auto.mjs";
 import { runBuilder } from "./worker.mjs";
 
+process.env.TMPDIR = scratchDir("afk-selftest-");
 process.env.AFK_WORKTREE_ROOT ??= mkdtempSync(
   join(tmpdir(), "afk-selftest-worktrees-"),
 );
@@ -1725,6 +1727,7 @@ test("dashboard trusts a starting worker the live orchestrator has not stamped y
 const ORCHESTRATOR_SPAWN_TIMEOUT_MS = 60_000;
 
 test("auto starts and stops its dashboard without a package.json", () => {
+  const fakeClaude = fakeClaudeOnPath();
   const repo = mkdtempSync(join(tmpdir(), "afk-dashboard-auto-"));
   const git = (...args) =>
     spawnSync("git", args, { cwd: repo, encoding: "utf8" });
@@ -1753,10 +1756,11 @@ test("auto starts and stops its dashboard without a package.json", () => {
       cwd: repo,
       encoding: "utf8",
       timeout: ORCHESTRATOR_SPAWN_TIMEOUT_MS,
-      env: { ...process.env, PORT: String(port) },
+      env: { ...process.env, PATH: fakeClaude.PATH, PORT: String(port) },
     },
   );
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  assert.ok(fakeClaude.callsFrom(basename(repo)) > 0, "the auth probe ran the fake claude");
   assert.match(
     result.stdout,
     new RegExp(`dashboard started at http://127.0.0.1:${port}`),
@@ -1773,6 +1777,7 @@ test("auto starts and stops its dashboard without a package.json", () => {
 });
 
 test("--base lets the orchestrator run from a non-main branch", () => {
+  const fakeClaude = fakeClaudeOnPath();
   const repo = mkdtempSync(join(tmpdir(), "afk-base-branch-"));
   const git = (...args) =>
     spawnSync("git", args, { cwd: repo, encoding: "utf8" });
@@ -1796,7 +1801,7 @@ test("--base lets the orchestrator run from a non-main branch", () => {
   writeFileSync(join(repo, "dag.json"), JSON.stringify({ tasks: [] }));
   const autoPath = fileURLToPath(new URL("./auto.mjs", import.meta.url));
   const port = 45000 + (process.pid % 1000);
-  const env = { ...process.env, PORT: String(port) };
+  const env = { ...process.env, PATH: fakeClaude.PATH, PORT: String(port) };
   const refused = spawnSync(process.execPath, [autoPath, "--dag=dag.json"], {
     cwd: repo,
     encoding: "utf8",
@@ -1813,6 +1818,7 @@ test("--base lets the orchestrator run from a non-main branch", () => {
   );
   assert.equal(accepted.status, 0, `${accepted.stdout}\n${accepted.stderr}`);
   assert.match(accepted.stdout, /base feature\/lane/);
+  assert.ok(fakeClaude.callsFrom(basename(repo)) > 0, "the auth probe ran the fake claude");
 });
 
 test("rollback restores main exactly and retains the task branch", () => {

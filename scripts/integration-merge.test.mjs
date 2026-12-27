@@ -3,13 +3,17 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { restPull, writeConfig } from "./test-helpers.mjs";
+import { fakeClaudeOnPath } from "./test-fake-claude.mjs";
 import { buildAgentCommand } from "./lib.mjs";
 import { ROLES, roleAgent, roleFor } from "./roles.mjs";
 import { postMergeChecks, runIntegration } from "./integrate.mjs";
 import { gitMetadataDirs } from "./worktree.mjs";
 import { ensureDraftPr, renderPrBody } from "./pr.mjs";
+
+const fakeClaude = fakeClaudeOnPath();
+process.env.PATH = fakeClaude.PATH;
 
 const CONFIG = { maxParallel: 1, defaultChecks: ["true"] };
 
@@ -141,6 +145,7 @@ test("a lane whose base has advanced still goes to the merger, untouched", async
       true,
       "the merger was prompted, as it always was for a real merge",
     );
+    assert.equal(fakeClaude.callsFrom(basename(root)), 1, "and the merger was the fake claude");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
