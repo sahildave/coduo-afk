@@ -6,6 +6,7 @@ import { cpus, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { GH_NO_PULLS_ROUTE, ghIssueRoutes, ghRepoRoute, writeConfig } from "./test-helpers.mjs";
+import { outsideTicketPaths } from "./lib.mjs";
 import { parseEpicBlock } from "./epic-spec.mjs";
 import { LEDGER_RELATIVE, addEntry } from "./ledger.mjs";
 import {
@@ -116,6 +117,74 @@ test("epicToDag resolves checks from the block when present and defaultChecks ot
   );
 });
 
+const laneChecksEpic = (laneChecks) => ({
+  ...EPIC,
+  body: [
+    "```yaml",
+    "afk:",
+    "  version: 1",
+    "  branch: feat/203-stripe",
+    ...(laneChecks ? [`  laneChecks: ${laneChecks}`] : []),
+    "  tasks:",
+    "    204:",
+    "      depends_on: []",
+    "    205:",
+    "      depends_on: [204]",
+    "      checks: [npm run lint:check]",
+    "```",
+  ].join("\n"),
+  children: ISSUES.slice(0, 2).map((issue) => ({ ...issue, body: "## Acceptance criteria\n\n- [ ] `npm run build:web` passes" })),
+});
+
+const validateLaneChecks = (laneChecks, projectConfig) =>
+  validateEpic({ epic: laneChecksEpic(laneChecks), config: projectConfig, branchStatus: () => ({ exists: false }) });
+
+const checksByTask = (report) => Object.fromEntries((report.dag?.tasks ?? []).map((task) => [task.id, task.checks]));
+
+const uncheckedBaseline = (report) => report.warnings.filter((warning) => warning.code === "baseline_not_in_lanes");
+
+test("laneChecks: are added to every task, after its own checks: or after defaultChecks", () => {
+  const report = validateLaneChecks("[npm run build:web, npm run check:deps]", config);
+  assert.deepEqual(report.errors, []);
+  assert.deepEqual(checksByTask(report), {
+    204: ["npm test", "npm run build:web", "npm run check:deps"],
+    205: ["npm run lint:check", "npm run build:web", "npm run check:deps"],
+  });
+  assert.deepEqual(config.defaultChecks, ["npm test"]);
+});
+
+test("a laneChecks: command a task already runs is not run twice", () => {
+  assert.deepEqual(checksByTask(validateLaneChecks("[npm test]", config)), {
+    204: ["npm test"],
+    205: ["npm run lint:check", "npm test"],
+  });
+});
+
+test("baselineChecks commands no task runs give one warning naming them, and never refuse", () => {
+  const baselineChecks = ["npm test", "npm run lint:check", "npm run e2e", "npm run check:deps"];
+  const report = validateLaneChecks(null, { ...config, baselineChecks });
+  assert.equal(report.ok, true);
+  const [warning, ...more] = uncheckedBaseline(report);
+  assert.deepEqual(more, []);
+  assert.match(warning.message, /`npm run e2e`, `npm run check:deps`/);
+  assert.doesNotMatch(warning.message, /npm test|lint:check/);
+  assert.match(warning.message, /laneChecks/);
+});
+
+test("no baseline warning when some task runs every baselineChecks command, or there are none", () => {
+  const baselineChecks = ["npm test", "npm run build:web"];
+  assert.deepEqual(uncheckedBaseline(validateLaneChecks("[npm run build:web]", { ...config, baselineChecks })), []);
+  assert.deepEqual(uncheckedBaseline(validateLaneChecks(null, config)), []);
+  assert.deepEqual(uncheckedBaseline(validateLaneChecks(null, null)), []);
+});
+
+test("a criterion may name a baselineChecks command that laneChecks: runs in the lane", () => {
+  const projectConfig = { ...config, baselineChecks: ["npm run build:web"] };
+  const refused = (report) => report.errors.map((error) => error.code);
+  assert.deepEqual(refused(validateLaneChecks(null, projectConfig)), ["whole_suite_in_criteria", "whole_suite_in_criteria"]);
+  assert.deepEqual(refused(validateLaneChecks("[npm run build:web]", projectConfig)), []);
+});
+
 test("epicToDag defaults allowedPaths to repo-wide advisory scope", () => {
   for (const task of epicToDag(SPEC, ISSUES, config, EPIC).tasks) {
     assert.deepEqual(task.allowedPaths, ["**"]);
@@ -139,14 +208,14 @@ test("a ticket's Swift files and capitalised folders count as its paths", () => 
   assert.deepEqual(declaredPaths("- `apps/Reader/Sources/PageView.swift`"), ["apps/Reader/Sources/PageView.swift"]);
   assert.deepEqual(declaredPaths("- apps/Reader/Sources/PageView.swift"), ["apps/Reader/Sources/PageView.swift"]);
   assert.deepEqual(declaredPaths("- `apps/CalmReader/**`"), ["apps/CalmReader"]);
-  assert.deepEqual(declaredPaths("- `Packages/Reader/**`, `Sources/App/*.swift`"), ["Packages/Reader", "Sources/App"]);
+  assert.deepEqual(declaredPaths("- `Packages/Reader/**`, `Sources/App/*.swift`"), ["Packages/Reader", "Sources/App/*.swift"]);
   assert.deepEqual(declaredPaths("- `apps/CalmReader`\n- `apps/calm/App/`"), ["apps/CalmReader", "apps/calm/App"]);
 });
 
-test("a ticket's Swift extension files and Swift name globs keep their folder", () => {
+test("a ticket's Swift extension files and Swift name globs keep their whole name", () => {
   assert.deepEqual(declaredPaths("- `apps/Reader/Sources/View+Extras.swift`"), ["apps/Reader/Sources/View+Extras.swift"]);
-  assert.deepEqual(declaredPaths("- `apps/Reader/Sources/Page*.swift`"), ["apps/Reader/Sources"]);
-  assert.deepEqual(declaredPaths("- `apps/Reader/Page*View.swift`, `apps/Reader/Tests/**`"), ["apps/Reader", "apps/Reader/Tests"]);
+  assert.deepEqual(declaredPaths("- `apps/Reader/Sources/Page*.swift`"), ["apps/Reader/Sources/Page*.swift"]);
+  assert.deepEqual(declaredPaths("- `apps/Reader/Page*View.swift`, `apps/Reader/Tests/**`"), ["apps/Reader/Page*View.swift", "apps/Reader/Tests"]);
 });
 
 test("a ticket's {a,b} glob counts as one path per alternative", () => {
@@ -172,6 +241,32 @@ test("a ticket's unquoted capitalised folders and files count beside its quoted 
   ]);
 });
 
+const strays = (section, files) => outsideTicketPaths(files, { ticketPaths: ticketPaths(`## Allowed paths\n${section}\n`) });
+
+test("a bracketed, grouped or $param path allows itself and not the folder around it", () => {
+  for (const path of ["src/app/[id]/page.tsx", "src/app/[[...slug]]/page.tsx", "src/app/(shop)/page.tsx", "src/routes/$id.tsx"]) {
+    const sibling = `${path.split("/").slice(0, 2).join("/")}/billing/page.tsx`;
+    assert.deepEqual(strays(`- \`${path}\``, [path, sibling]), [sibling], path);
+    assert.deepEqual(strays(`- ${path}, the page`, [path, sibling]), [sibling], `unquoted ${path}`);
+  }
+  assert.deepEqual(strays("- `src/app/[id]/`", ["src/app/[id]/a/b.tsx", "src/app/i/b.tsx"]), ["src/app/i/b.tsx"]);
+});
+
+test("a glob in the middle of a path allows only what it matches, at any depth including none", () => {
+  const files = ["src/a.test.ts", "src/x/y/b.test.ts", "src/x/y/b.ts"];
+  assert.deepEqual(strays("- `src/**/*.test.ts`", files), ["src/x/y/b.ts"]);
+  assert.deepEqual(strays("- src/**/*.test.ts", files), ["src/x/y/b.ts"]);
+  assert.deepEqual(strays("- `src/**/*`", files), []);
+  assert.deepEqual(strays("- `scripts/foo*.mjs`", ["scripts/foobar.mjs", "scripts/bar.mjs"]), ["scripts/bar.mjs"]);
+  assert.deepEqual(strays("- `packages/*/src/**`", ["packages/a/src/x/y.ts", "packages/a/test/y.ts"]), ["packages/a/test/y.ts"]);
+});
+
+test("a quoted root file with no known extension counts when it leads its line, and not in prose", () => {
+  assert.deepEqual(strays("- `Dockerfile`, `go.mod` and `.gitignore`: the build", ["Dockerfile", "go.mod", ".gitignore", "x.js"]), ["x.js"]);
+  assert.deepEqual(declaredPaths("- `src/lib/**`, for the `Button` component"), ["src/lib"]);
+  assert.deepEqual(ticketPaths("## Allowed paths\n- `none`\n"), ["**"]);
+});
+
 test("and/or and Preview/Production are not a ticket's paths, quoted or not", () => {
   for (const words of ["and/or", "Preview/Production"]) {
     assert.deepEqual(declaredPaths(`- \`src/lib/**\`, ${words} the rest`), ["src/lib"], words);
@@ -180,7 +275,7 @@ test("and/or and Preview/Production are not a ticket's paths, quoted or not", ()
 });
 
 test("a glob, a spaced path or a URL never leaves a cut-off capitalised path", () => {
-  assert.deepEqual(declaredPaths("- `src/lib/**`\n- apps/Reader/Page*.plist"), ["src/lib"]);
+  assert.deepEqual(declaredPaths("- `src/lib/**`\n- apps/Reader/Page*.plist"), ["apps/Reader/Page*.plist", "src/lib"]);
   assert.deepEqual(declaredPaths("- `src/lib/**`\n- `apps/My Reader/Assets/`"), ["src/lib"]);
   assert.deepEqual(declaredPaths("- `src/lib/**`, see https://example.com/Docs/Guide/"), ["src/lib"]);
 });

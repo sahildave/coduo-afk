@@ -49,8 +49,8 @@ its budget on work that is done anyway, and fails on breakage it did not cause.
 A line hits when it names any of:
 
 - `check:all` or `test:all`
-- a command in the config's `baselineChecks` that is not in `defaultChecks`,
-  matched verbatim
+- a command in the config's `baselineChecks` that is in neither `defaultChecks`
+  nor the epic's `laneChecks:`, matched verbatim
 - "the e2e suite passes", "the unit suite passes", "the test suite passes",
   "the browser suite passes", "the whole suite", "the full suite",
   "the entire suite", "all tests pass"

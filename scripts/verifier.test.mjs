@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -295,6 +295,22 @@ test("an expired login is `auth_failed` and names the same fix auto.mjs names", 
   assert.equal(verifierDecision(report).recommendation, "inconclusive");
 });
 
+test("a review that read code quoting the expired-login text is not `auth_failed`", () => {
+  const quoted = JSON.stringify({
+    type: "user",
+    message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_x", content: 'const authDeath = "Failed to authenticate. API Error: 401 authentication_error OAuth session expired";' }] },
+  });
+  const report = parsed({ raw: `${quoted}\n`, text: agentText() });
+  assert.equal(report.status, "ok");
+  assert.notEqual(verifierDecision(report).recommendation, "inconclusive");
+});
+
+test("a review whose own prose quotes the expired-login text keeps its findings", () => {
+  const report = parsed({ raw: "{}", text: `The pattern matches authentication_error.\n${agentText()}` });
+  assert.equal(report.status, "ok");
+  assert.ok(report.findings.length > 0);
+});
+
 test("an empty-but-valid block is called out rather than read as clean", () => {
   const report = parsed({ text: agentText({ criteria: [], findings: [], mustFix: [] }) });
   assert.equal(report.status, "ok");
@@ -478,7 +494,7 @@ test("a lying total cannot move the decision", () => {
 
 test("`verifierDecision` returns a recommendation, never a lifecycle", () => {
   const decision = verifierDecision(parsed());
-  assert.deepEqual(Object.keys(decision).sort(), ["blocking", "notes", "recommendation"]);
+  assert.deepEqual(Object.keys(decision).sort(), ["blocking", "judgement", "notes", "recommendation", "skippedGates"]);
   for (const key of ["lifecycle", "passed", "complete", "status", "closed"]) {
     assert.ok(!(key in decision), `no \`${key}\` — this function closes nothing`);
   }
@@ -500,7 +516,8 @@ test("a /code-review that did not run is never clean, even with every criterion 
     }),
   });
   const decision = verifierDecision(report);
-  assert.equal(decision.recommendation, "inconclusive");
+  assert.equal(decision.recommendation, "unverified");
+  assert.equal(decision.judgement, "inconclusive");
   assert.match(decision.blocking[0], /\/code-review did not run: it found no base/);
 });
 
@@ -513,7 +530,8 @@ test("a skipped /code-review never outranks a must-fix item", () => {
     }),
   });
   const decision = verifierDecision(report);
-  assert.equal(decision.recommendation, "must-fix");
+  assert.equal(decision.recommendation, "unverified");
+  assert.equal(decision.judgement, "must-fix");
   assert.deepEqual(decision.blocking, ["1 must-fix item"]);
 });
 
@@ -530,8 +548,38 @@ test("a skipped /code-review never outranks an unmet criterion", () => {
     }),
   });
   const decision = verifierDecision(report);
-  assert.equal(decision.recommendation, "criteria-unmet");
+  assert.equal(decision.recommendation, "unverified");
+  assert.equal(decision.judgement, "criteria-unmet");
   assert.deepEqual(decision.blocking, ["1 unmet"]);
+});
+
+const BLOCKER_BLOCK = {
+  summary: "One blocker.",
+  criteria: CRITERIA.map((entry) => ({ id: entry.id, verdict: "met", evidence: "x" })),
+  findings: [{ axis: "spec", severity: "blocker", title: "Renderer missing", howToShowItFails: "node render.test.mjs" }],
+  mustFix: [],
+};
+
+test("a blocker with skipped gates is `unverified` on the Recommendation line and keeps `must-fix` beside it", () => {
+  const skipped = [{ tool: "build", reason: "no node_modules" }, { tool: "tests", reason: null }];
+  const blind = parsed({ text: agentText({ ...BLOCKER_BLOCK, skipped }) });
+  const decision = verifierDecision(blind);
+  assert.equal(decision.recommendation, "unverified");
+  assert.equal(decision.judgement, "must-fix");
+  assert.deepEqual(decision.skippedGates, ["build", "tests"]);
+  const line = renderVerifierMarkdown(blind).split("\n").find((text) => text.includes("Recommendation:"));
+  assert.match(line, /Recommendation: `unverified` \(could not run: build, tests; judged `must-fix`/);
+
+  const sighted = parsed({ text: agentText({ ...BLOCKER_BLOCK, skipped: [] }) });
+  assert.equal(verifierDecision(sighted).recommendation, "must-fix");
+  assert.equal(verifierDecision(sighted).judgement, "must-fix");
+  assert.match(renderVerifierMarkdown(sighted), /\*\*Recommendation: `must-fix`\*\*/);
+});
+
+test("a report that could not be read stays `inconclusive` even when its prose names a skipped gate", () => {
+  const unread = parsed({ text: "I could not run lint: the temp directory is not writable." });
+  assert.ok(unread.skipped.length > 0);
+  assert.equal(verifierDecision(unread).recommendation, "inconclusive");
 });
 
 test("clean, criteria-unmet and inconclusive are each reachable", () => {
@@ -2251,6 +2299,162 @@ test("the nudge resumes in the checkout the first session left, without recreati
   assert.ok(!existsSync(cwd), "the nudge cleans up after itself");
 });
 
+const gitRepo = (t, prefix) => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const repo = join(dir, "repo");
+  mkdirSync(repo);
+  const git = (...args) => {
+    const result = spawnSync("git", ["-c", "user.email=t@t.t", "-c", "user.name=t", ...args], { cwd: repo, encoding: "utf8" });
+    assert.equal(result.status, 0, `git ${args.join(" ")}: ${result.stderr}`);
+    return result.stdout.trim();
+  };
+  const commit = (path, text) => {
+    mkdirSync(dirname(join(repo, path)), { recursive: true });
+    writeFileSync(join(repo, path), text);
+    git("add", "-A");
+    git("commit", "-q", "-m", path);
+  };
+  git("init", "-q", "-b", "main");
+  commit("base.txt", "base\n");
+  return { dir, repo, git, commit };
+};
+
+test("the reviewer's environment names an empty git template directory beside its report path", async (t) => {
+  const { dir, repo, git } = gitRepo(t, "afk-git-template-");
+  git("branch", "feat/x");
+  const command = join(dir, "claude");
+  writeFileSync(command, [
+    "#!/bin/sh",
+    'echo "template=$GIT_TEMPLATE_DIR"',
+    'test -d "$GIT_TEMPLATE_DIR" && echo "exists entries=$(ls -A "$GIT_TEMPLATE_DIR" | wc -l | tr -d " ")"',
+    'git clone -q . "$CLONE_TO" && echo "hooks=$(ls "$CLONE_TO/.git/hooks" 2>/dev/null | wc -l | tr -d " ")"',
+  ].join("\n"), { mode: 0o755 });
+  const previous = { root: process.env.AFK_WORKTREE_ROOT, clone: process.env.CLONE_TO };
+  process.env.AFK_WORKTREE_ROOT = join(dir, "worktrees");
+  process.env.CLONE_TO = join(dir, "clone");
+  t.after(() => {
+    delete process.env.CLONE_TO;
+    if (previous.root === undefined) delete process.env.AFK_WORKTREE_ROOT;
+    else process.env.AFK_WORKTREE_ROOT = previous.root;
+  });
+  const reportPath = join(dir, "scratch", "report.md");
+  mkdirSync(join(dir, "scratch", "git-template", "hooks"), { recursive: true });
+  const promptPath = join(dir, "p.md");
+  const streamPath = join(dir, "s.jsonl");
+  writeFileSync(promptPath, "p");
+  await spawnVerifier({ root: repo, agent: { command, model: "x", timeoutMs: 20_000 }, promptPath, streamPath, epicId: "8", branch: "feat/x", reportPath });
+  const seen = readFileSync(streamPath, "utf8");
+  assert.ok(seen.includes(`template=${join(dir, "scratch", "git-template")}\n`), seen);
+  assert.match(seen, /^exists entries=0$/m);
+  assert.match(seen, /^hooks=0$/m, "a clone inside the review copies no hook template");
+  assert.ok(!existsSync(join(dir, "scratch", "git-template")), "removed when the review ends");
+});
+
+const LANE_CHECKS = [
+  { command: "npm run typecheck", code: 0 },
+  { command: "npm test -- parser", code: 0 },
+  { command: "cargo test", skipped: true, code: null },
+];
+
+const noteLane = ({ repo, git, id, checks = LANE_CHECKS, ...record }) => {
+  const file = join(repo, "..", `note-${id}.json`);
+  writeFileSync(file, JSON.stringify({ taskId: id, agentExitCode: 0, blocked: false, producedFiles: ["src/x.js"], checks, ...record }));
+  git("notes", `--ref=refs/notes/afk-verification/${id}`, "add", "-f", "-F", file, `afk/task-${id}`);
+};
+
+const promptOf = async ({ repo }) => {
+  await runVerifier({ root: repo, config: {}, dag: DAG, branch: "feat/255-keymap", baseBranch: "main", runAgent: fakeAgent(() => streamWith(agentText())) });
+  const prompt = readFileSync(resolve(repo, ".afk", "verifier", "255", "prompt.md"), "utf8");
+  return prompt.slice(prompt.indexOf("Lane checks already proven at this head"), prompt.indexOf("Step 1d"));
+};
+
+test("the prompt names the checklist items a builder left open, and says nothing when there are none", async (t) => {
+  const fx = gitRepo(t, "afk-left-open-");
+  const id = DAG.tasks[0].id;
+  fx.git("branch", `afk/task-${id}`);
+  noteLane({ ...fx, id });
+  assert.doesNotMatch(await promptOf(fx), /left open|leftOpenBlock/);
+  noteLane({ ...fx, id, openChecklistItems: ["Capture the teeth evidence"] });
+  assert.match(await promptOf(fx), new RegExp(`Checklist items left open\\.[\\s\\S]*- #${id}:\\n  - Capture the teeth evidence`));
+});
+
+test("the prompt names the lane checks that passed at the reviewed head, and leaves out a record written at another commit", async (t) => {
+  const fx = gitRepo(t, "afk-proven-");
+  const { git, commit } = fx;
+  git("checkout", "-q", "-b", "afk/task-256");
+  commit("src/parser.js", "1\n");
+  noteLane({ ...fx, id: "256", checks: [{ command: "npm run old-parser-check", code: 0 }] });
+  git("checkout", "-q", "-b", "afk/task-257");
+  commit("src/renderer.js", "1\n");
+  noteLane({ ...fx, id: "257" });
+  git("branch", "feat/255-keymap");
+  git("checkout", "-q", "main");
+
+  const block = await promptOf(fx);
+  assert.ok(block.includes(git("rev-parse", "feat/255-keymap")), "the reviewed head is the branch's, not the checkout's");
+  assert.match(block, /#257/);
+  assert.match(block, /npm run typecheck/);
+  assert.match(block, /npm test -- parser/);
+  assert.doesNotMatch(block, /cargo test/, "a skipped command passed nothing");
+  assert.doesNotMatch(block, /#256|old-parser-check/, "that record is from an earlier commit");
+});
+
+test("after integration deletes the lane branch and its note, the run-state record still feeds both prompt blocks", async (t) => {
+  const fx = gitRepo(t, "afk-proven-integrated-");
+  const { git, commit, repo } = fx;
+  const id = DAG.tasks[0].id;
+  git("branch", "feat/255-keymap");
+  git("checkout", "-q", "-b", `afk/task-${id}`);
+  commit("src/parser.js", "1\n");
+  const builderCommit = git("rev-parse", "HEAD");
+  git("checkout", "-q", "feat/255-keymap");
+  git("merge", "-q", "--no-ff", "--no-edit", `afk/task-${id}`);
+  git("branch", "-D", `afk/task-${id}`);
+  git("checkout", "-q", "main");
+  const taskVerification = { taskId: id, agentExitCode: 0, blocked: false, producedFiles: ["src/parser.js"], checks: LANE_CHECKS, openChecklistItems: ["Capture the teeth evidence"] };
+  const taskRecords = { [id]: { lifecycle: "passed", commitSha: builderCommit, taskVerification } };
+
+  const promptWith = async (records) => {
+    await runVerifier({ root: repo, config: {}, dag: DAG, branch: "feat/255-keymap", baseBranch: "main", taskRecords: records, runAgent: fakeAgent(() => streamWith(agentText())) });
+    const prompt = readFileSync(resolve(repo, ".afk", "verifier", "255", "prompt.md"), "utf8");
+    return prompt.slice(prompt.indexOf("Lane checks already proven at this head"), prompt.indexOf("Step 1d"));
+  };
+  const without = await promptWith({});
+  assert.match(without, /at this head: none/, "with neither a note nor a run-state record there is nothing to cite");
+  const block = await promptWith(taskRecords);
+  assert.match(block, new RegExp(`#${id}[^]*npm run typecheck`));
+  assert.match(block, new RegExp(`Checklist items left open\\.[\\s\\S]*- #${id}:\\n  - Capture the teeth evidence`));
+});
+
+test("a --no-ff merge and the runner's status commit keep a lane's record; one more code change drops it", async (t) => {
+  const fx = gitRepo(t, "afk-proven-merge-");
+  const { git, commit } = fx;
+  git("branch", "feat/255-keymap");
+  git("checkout", "-q", "-b", "afk/task-256");
+  commit("src/parser.js", "1\n");
+  noteLane({ ...fx, id: "256" });
+  git("checkout", "-q", "feat/255-keymap");
+  git("merge", "-q", "--no-ff", "--no-edit", "afk/task-256");
+  commit("docs/progress/255.md", "passed\n");
+  assert.match(await promptOf(fx), /#256[^]*npm run typecheck/);
+
+  commit("src/late.js", "1\n");
+  const after = await promptOf(fx);
+  assert.match(after, /at this head: none/);
+  assert.doesNotMatch(after, /npm run typecheck/);
+});
+
+test("a lane whose record is not a verified one proves nothing, even at the reviewed head", async (t) => {
+  const fx = gitRepo(t, "afk-proven-red-");
+  const { git, commit } = fx;
+  git("checkout", "-q", "-b", "afk/task-256");
+  commit("src/parser.js", "1\n");
+  noteLane({ ...fx, id: "256", checksInvalidated: ["package.json"] });
+  git("branch", "feat/255-keymap");
+  assert.match(await promptOf(fx), /at this head: none/);
+});
+
 test("a nudge that dies keeps the first session's review, and says why", async () => {
   const firstSession = `${initLine("sess-d")}${assistantLine("## Spec\n1. **Overdue is off by one** — due today reads as overdue.")}${streamWith("Still running. I'll check again when it finishes.")}`;
   const authDeath = `${JSON.stringify({ type: "result", subtype: "error", is_error: true, result: "Failed to authenticate. API Error: 401 authentication_error OAuth session expired" })}\n`;
@@ -2371,4 +2575,35 @@ test("a gate that could not run is not described to the verifier as checks the r
   assert.match(prompt, /could not run the project's checks over `abc1234` \(gate lock timed out\)/);
   assert.match(prompt, /`unknown`/);
   assert.doesNotMatch(prompt, /\{\{|\}\}/, "no section marker leaks");
+});
+
+test("collectReach finds an integrated lane's out-of-scope files after its branch and note are gone", () => {
+  const repo = mkdtempSync(join(tmpdir(), "afk-reach-scope-"));
+  const git = (...args) => spawnSync("git", args, { cwd: repo, encoding: "utf8" });
+  git("init", "-b", "main");
+  git("config", "user.email", "runner@example.test");
+  git("config", "user.name", "Runner Test");
+  git("commit", "--allow-empty", "-m", "base");
+  mkdirSync(join(repo, ".afk"));
+  writeFileSync(join(repo, ".afk", "state.json"), JSON.stringify({ tasks: {
+    1: { taskVerification: { keptOutsideDeclaredPaths: ["src/b/x.js"] } },
+    2: { taskVerification: { keptOutsideDeclaredPaths: null } },
+  } }));
+  const reach = collectReach({ root: repo, branch: "main", baseBranch: "main", dag: { tasks: [{ id: "1" }, { id: "2" }] }, config: {} });
+  assert.deepEqual(reach.undeclaredWrites, [{ taskId: "1", paths: ["src/b/x.js"] }]);
+  assert.deepEqual(reach.scopeUnchecked, ["2"]);
+  const prompt = rolePrompt(roleFor("verifier"), null, {
+    epic: { id: 9 }, branch: "main", schema: "{}", criteria: [], tasks: [], reach: { ...reach, undeclaredWrites: [] },
+  });
+  assert.match(prompt, /not checked for #2/);
+  rmSync(repo, { recursive: true, force: true });
+});
+
+test("the verifier prompt caps a lane's out-of-scope paths and counts the rest", () => {
+  const paths = Array.from({ length: 10000 }, (_, i) => `gen/file-${i}.js`);
+  const prompt = rolePrompt(roleFor("verifier"), null, {
+    epic: { id: 9 }, branch: "main", schema: "{}", criteria: [], tasks: [], reach: { undeclaredWrites: [{ taskId: "1", paths }] },
+  });
+  assert.match(prompt, /- #1: `gen\/file-0\.js`, .*`gen\/file-24\.js` and 9975 more$/m);
+  assert.ok(!prompt.includes("gen/file-25.js"));
 });

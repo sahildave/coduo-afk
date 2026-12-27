@@ -6,6 +6,7 @@ import {
 } from "./lib.mjs";
 import { roleAgent, roleFor, rolePrompt, settingsArg } from "./roles.mjs";
 import { modelCheck } from "./model-check.mjs";
+import { keptPasses, passFileName } from "./pass-reports.mjs";
 
 export const projectName = (root) => {
   const repo = currentRepo(root);
@@ -81,6 +82,9 @@ const runEvidence = (afk) => {
   }));
 };
 
+const earlierPasses = (dir, name, why) => keptPasses(dir, "report.json").slice(0, -1)
+  .map((pass) => [passFileName(name, pass), resolve(dir, passFileName("report.json", pass)), `${why}, pass ${pass}; a later pass followed`]);
+
 export const reflectionEvidence = (root, epicId) => {
   const afk = resolve(root, ".afk");
   const candidates = [
@@ -90,6 +94,8 @@ export const reflectionEvidence = (root, epicId) => {
     ["review.json", resolve(afk, "verifier", String(epicId), "report.json"), "the closeout review, structured"],
     ["review.md", resolve(afk, "verifier", String(epicId), "review.md"), "the closeout review, as prose"],
     ["fixes.json", resolve(afk, "fixer", String(epicId), "report.json"), "what the fix pass changed and left"],
+    ...earlierPasses(resolve(afk, "verifier", String(epicId)), "review.json", "an earlier closeout review"),
+    ...earlierPasses(resolve(afk, "fixer", String(epicId)), "fixes.json", "an earlier fix pass"),
     ["ledger.yaml", resolve(afk, "epic-ledger.yaml"), "cross-lane notes recorded during the run"],
   ];
   return [

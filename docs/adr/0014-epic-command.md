@@ -299,7 +299,7 @@ in scripts/auto.mjs, so the epic path and the `--dag=` path admit exactly
 the same tasks. `config === null` means no .afk-setup/config.yaml was found at all,
 which `afk validate` tolerates so it stays useful in an unconfigured repo.
 
-### `scripts/epic.mjs`: `const checks = [`
+### `scripts/epic.mjs`: `const withLaneChecks = (checks, spec) => [...new Set([...(checks ?? []), ...(spec.laneChecks ?? [])])];`
 
 Copied, not aliased: without the spread every defaulted task shares ONE
 array with .afk-setup/config.yaml, so one downstream mutation would rewrite the
@@ -521,8 +521,7 @@ evidence" (#145).
 `declared` is for a ticket's "Allowed paths" section (`ticketPaths`), which is
 a list of paths and not prose. There a `.swift` file counts, and so does a
 folder with capitals written as a glob (`apps/Reader/**`) or alone in
-backticks. `View+Extras.swift` keeps its whole name, and `Sources/Page*.swift`
-counts as its folder. An unquoted path counts when it stands alone and ends in
+backticks. `View+Extras.swift` keeps its whole name. An unquoted path counts when it stands alone and ends in
 `/` or a file extension, or starts lowercase and has a capital
 (`apps/CalmReader`): a missed path narrows the closeout fix pass to the rest of
 the list and sets a good fix aside. `and/or` and `Preview/Production` count
@@ -530,6 +529,26 @@ neither quoted nor unquoted. Without it a Swift builder got its own app's AGENTS
 pointer. Other callers do not pass it: landing's one-way-door check and the
 epic clash check read prose, and their answers stay as they were.
 @returns {string[]} sorted, deduplicated
+
+### `scripts/epic.mjs`: `const splitCutPatterns = (text) => {`
+
+`checkPaths` stops at `[`, `(`, `$` and `*`, so `src/app/[id]/page.tsx` gave
+`src/app` and `src/**/*.test.ts` gave `src`: the ticket allowed the whole folder and a
+stray edit there was recorded as inside. These paths are taken out of the text first
+and kept as written; `globToRegExp` reads brackets literally. A token with any other
+character in it (a URL, a list in one pair of backticks) still goes to `checkPaths`.
+
+### `scripts/epic.mjs`: `const leadingRootNames = (text) =>`
+
+`Dockerfile` has no slash and no known extension, so nothing about its shape says
+path. Its place does: quoted, at the start of a line in a list of paths. Later in the
+line it is prose (`` for the `Button` component ``).
+
+### `scripts/epic.mjs`: `const withZeroDepth = (pattern) => {`
+
+`globToRegExp` wants a folder for `**/`, so `src/**/*.test.ts` alone would list
+`src/a.test.ts` as a stray. The shorter pattern is added here because changing the
+matcher would also change what the config's globs mean.
 
 ### `scripts/epic.mjs`: `const expandBraces = (text) =>`
 

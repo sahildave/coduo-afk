@@ -237,6 +237,12 @@ answers, and is denied. Two consequences, both once-recurring:
   outrank allow rules — so a `gates:` entry cannot re-enable one. A command that
   destroys a shared resource is not a review step.
 
+- A `git clone` inside the review copies no hook templates, so a dependency
+  clone never has to write git's sample hooks. `spawnVerifier` sets `GIT_TEMPLATE_DIR` to an
+  empty directory beside its scratch report path and removes it when the review
+  ends. There is no key to set, and it grants nothing: a dependency on a remote
+  host still needs that host under `network:`.
+
 ### `supervisor`
 
 The event-driven advisor. It keeps `Bash` by necessity — its whole input is

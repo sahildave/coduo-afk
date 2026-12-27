@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { writeConfig } from "./test-helpers.mjs";
+import { ticketPaths } from "./epic.mjs";
 import { createTaskWorktree, readLaneVerification } from "./worktree.mjs";
 import { foreignWrites, landedWrites, laneGrant, renderPriorAttempts, runBuilder } from "./worker.mjs";
 import { roleAgent, roleFor } from "./roles.mjs";
@@ -223,6 +224,11 @@ process.stdin.on('end', () => {
   if (process.env.AFK_FAKE_BROKER_PATH) {
     fs.appendFileSync(process.env.AFK_FAKE_BROKER_PATH, process.env.AFK_FAKE_BROKER_LINES);
   }
+  if (process.env.AFK_FAKE_GIT_MV) {
+    const [from, to] = process.env.AFK_FAKE_GIT_MV.split(',');
+    fs.mkdirSync(path.dirname(path.resolve(dir, to)), { recursive: true });
+    cp.spawnSync('git', ['mv', from, to], { cwd: dir });
+  }
   if (process.env.AFK_FAKE_COMMIT) {
     cp.spawnSync('git', ['add', '-A'], { cwd: dir });
     cp.spawnSync('git', ['commit', '--no-verify', '-m', 'the builder committed its own work'], { cwd: dir });
@@ -273,6 +279,7 @@ const codexLane = () => {
     AFK_FAKE_WRITE: process.env.AFK_FAKE_WRITE,
     AFK_FAKE_TOUCH_PROTECTED: process.env.AFK_FAKE_TOUCH_PROTECTED,
     AFK_FAKE_COMMIT: process.env.AFK_FAKE_COMMIT,
+    AFK_FAKE_GIT_MV: process.env.AFK_FAKE_GIT_MV,
     AFK_FAKE_RATE_LIMIT: process.env.AFK_FAKE_RATE_LIMIT,
     AFK_FAKE_BROKER_PATH: process.env.AFK_FAKE_BROKER_PATH,
     AFK_FAKE_BROKER_LINES: process.env.AFK_FAKE_BROKER_LINES,
@@ -282,7 +289,7 @@ const codexLane = () => {
   process.env.AFK_BACKEND = "codex";
   process.env.AFK_WORKTREE_ROOT = worktreeRoot;
   process.env.AFK_FAKE_ARGV = argvPath;
-  for (const knob of ["AFK_FAKE_WRITE", "AFK_FAKE_TOUCH_PROTECTED", "AFK_FAKE_COMMIT", "AFK_FAKE_RATE_LIMIT", "AFK_FAKE_BROKER_PATH", "AFK_FAKE_BROKER_LINES"])
+  for (const knob of ["AFK_FAKE_WRITE", "AFK_FAKE_TOUCH_PROTECTED", "AFK_FAKE_COMMIT", "AFK_FAKE_GIT_MV", "AFK_FAKE_RATE_LIMIT", "AFK_FAKE_BROKER_PATH", "AFK_FAKE_BROKER_LINES"])
     delete process.env[knob];
 
   const lane = createTaskWorktree({ root: repo, id: "204", baseSha: base });
@@ -843,4 +850,70 @@ test("the clipped block stays bounded, so failure mode 5 stays closed", () => {
       `${label}: expected a bounded block, got ${text.length} chars`);
     assert.match(text, /more chars/);
   }
+});
+
+const scopedLane = async ({ ticketPaths, write, body = CODEX_TASK.body, seed = null, move = null }) => {
+  const { repo, git, base, lane, restore } = codexLane();
+  try {
+    let baseSha = base;
+    if (seed) {
+      mkdirSync(join(lane.worktree, "src", "b"), { recursive: true });
+      writeFileSync(join(lane.worktree, seed), "before\n");
+      git(lane.worktree, "add", "-A");
+      git(lane.worktree, "commit", "-m", "seed");
+      baseSha = git(lane.worktree, "rev-parse", "HEAD").stdout.trim();
+    }
+    process.env.AFK_FAKE_WRITE = write;
+    if (move) process.env.AFK_FAKE_GIT_MV = move;
+    const built = await runBuilder({
+      root: repo, config: CODEX_CONFIG,
+      task: { ...CODEX_TASK, body, allowedPaths: ["**"], ticketPaths, checks: ["true"] },
+      worktree: lane.worktree, branch: lane.branch, baseSha, attempt: 1,
+    });
+    return { built, note: readLaneVerification(repo, "204", lane.branch) };
+  } finally {
+    restore();
+  }
+};
+
+test("a lane that edits outside its ticket's Allowed paths lists the files, still passes and is queued for integration", async () => {
+  const { built, note } = await scopedLane({
+    ticketPaths: ticketPaths("## Allowed paths\n- `src/a/**`\n"),
+    write: "src/a/in.js,src/b/x.js,src/b/new.js",
+    seed: "src/b/x.js",
+  });
+  assert.deepEqual(built.verification.keptOutsideDeclaredPaths.toSorted(), ["src/b/new.js", "src/b/x.js"]);
+  assert.deepEqual(built.verification.newFilesOutsideDeclaredPaths, ["src/b/new.js"]);
+  assert.equal(built.outcome, "ready_to_integrate");
+  assert.deepEqual(built.verification.checks.map((check) => check.code), [0]);
+  assert.deepEqual(note.keptOutsideDeclaredPaths, built.verification.keptOutsideDeclaredPaths);
+});
+
+test("a lane that git-mvs a file out of a folder its ticket does not allow lists the old path", async () => {
+  const { built } = await scopedLane({
+    ticketPaths: ticketPaths("## Allowed paths\n- `src/a/**`\n"),
+    write: "src/a/in.js",
+    seed: "src/b/x.js",
+    move: "src/b/x.js,src/a/x.js",
+  });
+  assert.deepEqual(built.verification.keptOutsideDeclaredPaths, ["src/b/x.js"]);
+  assert.deepEqual(built.verification.newFilesOutsideDeclaredPaths, []);
+  assert.equal(built.outcome, "ready_to_integrate");
+});
+
+test("a lane that git-mvs a protected file has it put back", async () => {
+  const { built } = await scopedLane({ ticketPaths: ["**"], write: "src/a/in.js", move: "AGENTS.md,src/a/rules.md" });
+  assert.deepEqual(built.verification.revertedProtected, ["AGENTS.md"]);
+});
+
+test("a lane that stays inside its ticket's Allowed paths records an empty list", async () => {
+  const { built } = await scopedLane({ ticketPaths: ticketPaths("## Allowed paths\n- `src/a/**`\n"), write: "src/a/in.js" });
+  assert.deepEqual(built.verification.keptOutsideDeclaredPaths, []);
+});
+
+test("a ticket with no Allowed paths section records null, not an empty list", async () => {
+  const { built, note } = await scopedLane({ ticketPaths: ticketPaths(CODEX_TASK.body), write: "src/b/x.js" });
+  assert.equal(built.verification.keptOutsideDeclaredPaths, null);
+  assert.equal(note.keptOutsideDeclaredPaths, null);
+  assert.equal(built.outcome, "ready_to_integrate");
 });

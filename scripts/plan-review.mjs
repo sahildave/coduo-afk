@@ -6,6 +6,7 @@ import {
   buildAgentCommand,
   ensureDir,
   looksLikeAuthDeath,
+  streamShowsAuthDeath,
   normalizeId,
   runAsync,
 } from './lib.mjs';
@@ -439,7 +440,7 @@ export const runPlanReview = async ({
       modelCheck: modelCheck(raw),
     };
 
-    if (looksLikeAuthDeath(raw) || looksLikeAuthDeath(result.stderr)) {
+    if (streamShowsAuthDeath(raw) || looksLikeAuthDeath(result.stderr)) {
       return {
         ...carry,
         ok: false,

@@ -4,9 +4,9 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import {
   atomicWrite, buildAgentCommand, checkFailed, checkFailureReason, checkResult,
-  checklistContinuation, checkTimeoutMs, continuationFloorMs, DEFAULT_BACKEND, MAX_CHECKLIST_CONTINUATIONS, readOpenChecklistItems, withTimeBudget, DEFAULT_PROTECTED_EDITS,
+  checklistContinuation, checkTimeoutMs, continuationFloorMs, DEFAULT_BACKEND, MAX_CHECKLIST_CONTINUATIONS, openChecklistLine, readOpenChecklistItems, withTimeBudget, DEFAULT_PROTECTED_EDITS,
   ensureDir, globToRegExp, isBookkeeping, isProtectedPath, isRustCheck, MANIFEST_FILES,
-  nulRecords, parseStatusPaths, pathAllowed, run, runAsync, shellQuote, shouldSkipRustChecks,
+  nulRecords, outsideTicketPaths, parseStatusPaths, run, runAsync, shellQuote, shouldSkipRustChecks,
 } from './lib.mjs';
 import { finalText, parseStream, sessionIdOf } from './agent-stats.mjs';
 import { lessonFromReport } from './defects.mjs';
@@ -20,7 +20,17 @@ import { BROKER_LOG_FILE } from './permission-broker.mjs';
 
 const LIMIT_RE = /(session[ _]limit|usage[ _]limit|rate[ _]limit|quota[ _]exceeded|too many requests|agent[ _]limit|resets? (at )?\d)/i;
 
-const statusPaths = (cwd) => parseStatusPaths(run('git status --porcelain -z -uall', { cwd }).stdout);
+const statusPaths = (cwd) => parseStatusPaths(run('git status --porcelain -z --no-renames -uall', { cwd }).stdout);
+
+const TREE_LISTING_MAX_BYTES = 256 * 1024 * 1024;
+
+const filesNotAt = (cwd, sha, files) => {
+  if (!files.length) return [];
+  const listing = run(`git ls-tree -r --name-only ${shellQuote(sha)}`, { cwd, maxBuffer: TREE_LISTING_MAX_BYTES });
+  if (listing.error || listing.status !== 0) return null;
+  const known = new Set(listing.stdout.split('\n').map((line) => line.replace(/^"|"$/g, '')));
+  return files.filter((file) => !known.has(file));
+};
 
 const EDIT_TOOLS = new Map([
   ['Write', 'file_path'], ['Edit', 'file_path'], ['MultiEdit', 'file_path'],
@@ -393,7 +403,7 @@ export const runBuilder = async ({ root, config, task, worktree, branch, baseSha
         try { sessionId = sessionIdOf(readFileSync(streamPath, 'utf8')); } catch {}
         if (!open.length || !sessionId || remaining < continuationFloorMs(agent.timeoutMs)
           || (agent.backend ?? DEFAULT_BACKEND) !== 'claude') break;
-        say(`WORKER: builder ${task.id} stopped with ${open.length} open checklist item(s); continuing (${n}/${MAX_CHECKLIST_CONTINUATIONS}).`);
+        say(`WORKER: builder ${task.id} stopped with ${openChecklistLine(open)} — continuing (${n}/${MAX_CHECKLIST_CONTINUATIONS}).`);
         const continuePrompt = resolve(runDir, `continue-${n}.md`);
         const continueStream = resolve(runDir, `stream-continue-${n}.jsonl`);
         atomicWrite(continuePrompt, `${checklistContinuation(open)}\n`);
@@ -419,6 +429,7 @@ export const runBuilder = async ({ root, config, task, worktree, branch, baseSha
     }
     rmSync(dirname(checklistScratch), { recursive: true, force: true });
   }
+  const leftOpen = readOpenChecklistItems(checklistPath, role.phases.at(-1));
   const durationMs = Date.now() - startedAt;
   let raw = '';
   try { raw = readFileSync(streamPath, 'utf8'); } catch {}
@@ -487,7 +498,8 @@ export const runBuilder = async ({ root, config, task, worktree, branch, baseSha
   const protectedFiles = touchedProtected.filter((file) => !keptProtectedEdits.includes(file));
   restoreProtected(worktree, baseSha, protectedFiles);
   const changed = statusPaths(worktree);
-  const advisory = changed.filter((file) => !isBookkeeping(file, config) && !pathAllowed(file, task.allowedPaths));
+  const outsideTicket = outsideTicketPaths(changed.filter((file) => !isBookkeeping(file, config)), task);
+  const newOutsideTicket = outsideTicket && filesNotAt(worktree, baseSha, outsideTicket);
   const reverted = new Set(protectedFiles);
   const produced = changed.filter((file) => !isBookkeeping(file, config) && !reverted.has(file));
   let manifestText = null;
@@ -495,7 +507,7 @@ export const runBuilder = async ({ root, config, task, worktree, branch, baseSha
   const readSibling = (file) => {
     try { return readFileSync(resolve(worktree, file), 'utf8'); } catch { return ''; }
   };
-  const unrunTests = unregisteredTestScripts(produced, manifestText, config.testScripts ?? DEFAULT_TEST_SCRIPTS, readSibling);
+  const unrunTests = unregisteredTestScripts(produced.filter((file) => existsSync(resolve(worktree, file))), manifestText, config.testScripts ?? DEFAULT_TEST_SCRIPTS, readSibling);
   const revertedProtected = [...new Set([...(resume?.revertedProtected ?? []), ...protectedFiles])];
   const needsHumanAction = [...protectedActionItems(revertedProtected), ...unrunTestActionItems(unrunTests)];
   const checksInvalidated = checksInvalidatedBy(revertedProtected);
@@ -512,6 +524,7 @@ export const runBuilder = async ({ root, config, task, worktree, branch, baseSha
   const escaped = landedWrites(foreign);
 
   let ok = agentResult.status === 0 && !rateLimited && !escaped.length;
+  if (ok && leftOpen.length) say(`WORKER: builder ${task.id} passed to checks with ${openChecklistLine(leftOpen)}`);
   const checks = [];
   const checkReruns = [];
   const skipRust = shouldSkipRustChecks(changed);
@@ -549,6 +562,7 @@ export const runBuilder = async ({ root, config, task, worktree, branch, baseSha
     ...(backendFallbackReason ? { backendFallbackReason } : {}),
     modelCheck: models,
     ...(checklistPath ? { checklistPath } : {}),
+    ...(leftOpen.length ? { openChecklistItems: leftOpen } : {}),
     agentExitCode: agentResult.status, timedOut: agentResult.timedOut, durationMs, rateLimited,
     ...(quotaRejected ? { quotaRejected } : {}),
     ...(escaped.length ? { wroteOutsideLane: escaped } : {}),
@@ -565,7 +579,8 @@ export const runBuilder = async ({ root, config, task, worktree, branch, baseSha
     ...(needsHumanAction.length ? { needsHumanAction } : {}),
     ...(unrunTests.length ? { unrunTestScripts: unrunTests } : {}),
     ...(checksInvalidated.length ? { checksInvalidated } : {}),
-    keptOutsideDeclaredPaths: advisory,
+    keptOutsideDeclaredPaths: outsideTicket,
+    ...(outsideTicket ? { newFilesOutsideDeclaredPaths: newOutsideTicket } : {}),
     producedFiles: produced, builderCommitsRemoved: agentCommits, blocked, checks,
     ...(checkReruns.length ? { checkReruns } : {}),
     ...(lesson ? { lesson } : {}),

@@ -129,6 +129,54 @@ test("a sweep that cannot run reports the problem and leaves the artefacts on th
   assert.equal(renderSweepLine(null), "run artefacts were kept (sweepRunArtefacts: false).");
 });
 
+test("evidence committed after the closeout review stays, and the evidence the review read goes (#13)", (t) => {
+  const root = seedRepo(t);
+  const reviewHead = gitIn(root, "rev-parse", "HEAD").trim();
+  put(root, ".agents/evidence/204/unmet-criterion.md", "the only record\n");
+  put(root, ".agents/evidence/204/REPORT.md", "rewritten by the fixer\n");
+  put(root, ".agents/evidence/204/0*.png", "a name that globs over 01-home.png\n");
+  put(root, ".afk-runs/204/late.json", "{}\n");
+  gitIn(root, "add", "-A");
+  gitIn(root, "commit", "-qm", "fix: closeout findings for #203");
+
+  const sweep = sweepRunArtefacts({ root, epicId: "203", ids: ["204"], reviewHead });
+  assert.equal(sweep.problem, null);
+  assert.deepEqual(tracked(root).filter((file) => file.includes("/204/")), [
+    ".agents/evidence/204/0*.png",
+    ".agents/evidence/204/REPORT.md",
+    ".agents/evidence/204/unmet-criterion.md",
+  ]);
+  assert.equal(existsSync(join(root, ".agents/evidence/204/unmet-criterion.md")), true);
+  assert.equal(existsSync(join(root, ".agents/evidence/204/01-home.png")), false);
+  assert.equal(sweep.kept.length, 3);
+  assert.match(renderSweepLine(sweep), /swept 4 .* Kept 3 evidence file\(s\) committed after the closeout review: .*unmet-criterion\.md/);
+
+  const again = sweepRunArtefacts({ root, epicId: "203", ids: ["204"], reviewHead });
+  assert.equal(again.commit, null);
+  assert.equal(again.kept.length, 3);
+});
+
+test("a file whose name globs over a kept one is swept alone", (t) => {
+  const root = seedRepo(t);
+  put(root, ".agents/evidence/204/*.md", "read by the review\n");
+  gitIn(root, "add", "-A");
+  gitIn(root, "commit", "-qm", "lane");
+  const reviewHead = gitIn(root, "rev-parse", "HEAD").trim();
+  put(root, ".agents/evidence/204/late.md", "after the review\n");
+  gitIn(root, "add", "-A");
+  gitIn(root, "commit", "-qm", "fix");
+  sweepRunArtefacts({ root, epicId: "203", ids: ["204"], reviewHead });
+  assert.deepEqual(tracked(root).filter((file) => file.includes("/204/")), [".agents/evidence/204/late.md"]);
+});
+
+test("a review head git cannot find sweeps nothing, because what came after it is unknown", (t) => {
+  const root = seedRepo(t);
+  const before = tracked(root);
+  const sweep = sweepRunArtefacts({ root, epicId: "203", ids: ["204"], reviewHead: "aaaa111" });
+  assert.match(sweep.problem, /cannot tell which evidence is newer than the review/);
+  assert.deepEqual(tracked(root), before);
+});
+
 test("artefact dirs are keyed by id under both prefixes", () => {
   assert.deepEqual(artefactDirsFor(["204"]), [".afk-runs/204/", ".agents/evidence/204/"]);
 });

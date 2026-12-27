@@ -416,6 +416,16 @@ test("gate must be before or after", () => {
   }
 });
 
+test("laneChecks must be a non-empty list of strings", () => {
+  const withLaneChecks = (value) => parseEpicBlock(
+    ["```yaml", "afk:", "  version: 1", "  branch: feat/x", `  laneChecks: ${value}`, "  tasks:", "    204:", "      depends_on: []", "```"].join("\n"),
+  );
+  for (const value of ["[]", "npm test", "[npm test, 3]", '[""]']) {
+    assert.deepEqual(codes(validateEpicSpec(withLaneChecks(value))), ["laneChecks"], value);
+  }
+  assert.equal(validateEpicSpec(withLaneChecks("[npm run build:web]")).ok, true);
+});
+
 test("checks must be a non-empty list of strings", () => {
   for (const checks of ["[]", "npm test", "[npm test, 3]"]) {
     const spec = minimal(

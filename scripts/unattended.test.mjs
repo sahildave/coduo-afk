@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildAgentCommand, openChecklistItems, TIME_BUDGET_FILE, TIME_BUDGET_HOOK, withTimeBudget } from "./lib.mjs";
+import { buildAgentCommand, openChecklistItems, openChecklistLine, TIME_BUDGET_FILE, TIME_BUDGET_HOOK, withTimeBudget } from "./lib.mjs";
 import { runFixer } from "./fixer.mjs";
 import { runBuilder } from "./worker.mjs";
 import { createTaskWorktree } from "./worktree.mjs";
@@ -122,7 +122,7 @@ process.stdin.on('end', () => {
     fs.writeFileSync(${JSON.stringify(resumed)}, JSON.stringify({ argv, input }));
     if (${JSON.stringify(resume)} === 'fail') process.exit(1);
     if (${JSON.stringify(resume)} === 'hang') return setTimeout(() => {}, 1e9);
-    fs.writeFileSync(fs.readFileSync(saved, 'utf8'), '- [x] Implement\\n- [x] Test\\n');
+    if (${JSON.stringify(resume)} !== 'leave-open') fs.writeFileSync(fs.readFileSync(saved, 'utf8'), '- [x] Implement\\n- [x] Test\\n');
     fs.writeFileSync('tested.txt', 'yes\\n');
   } else {
     const checklist = input.match(/\\\`(\\/tmp\\/[^\\\`]*checklist\\.md)\\\`/)[1];
@@ -187,6 +187,37 @@ test("a direct builder that exits with checklist items open is resumed on them",
   rmSync(fx.repo, { recursive: true, force: true });
 });
 
+test("the log names at most five open items, 80 characters each, then counts the rest", () => {
+  assert.equal(openChecklistLine(["Test", "Self-check"]), "2 open checklist item(s): Test; Self-check");
+  assert.equal(
+    openChecklistLine(["x".repeat(81), "b", "c", "d", "e", "f", "g"]),
+    `7 open checklist item(s): ${"x".repeat(80)}; b; c; d; e; +2 more`,
+  );
+});
+
+test("items still open after the last continuation are logged and recorded", async () => {
+  const fx = directLane({ resume: "leave-open" });
+  const { built, lines } = await buildDirect(fx);
+  assert.equal(built.outcome, "ready_to_integrate");
+  const told = lines.filter((line) => /open checklist item/.test(line));
+  assert.deepEqual(told, [
+    "WORKER: builder 401 stopped with 1 open checklist item(s): Test — continuing (1/2).",
+    "WORKER: builder 401 stopped with 1 open checklist item(s): Test — continuing (2/2).",
+    "WORKER: builder 401 passed to checks with 1 open checklist item(s): Test",
+  ]);
+  const record = JSON.parse(readFileSync(join(fx.repo, ".afk", "runs", "401", "builder-1", "verification.json"), "utf8"));
+  assert.deepEqual(record.openChecklistItems, ["Test"]);
+  rmSync(fx.repo, { recursive: true, force: true });
+});
+
+test("a lane whose checklist ends fully ticked records no open items", async () => {
+  const fx = directLane();
+  const { built, lines } = await buildDirect(fx);
+  assert.equal("openChecklistItems" in built.verification, false);
+  assert.equal(lines.some((line) => /passed to checks with/.test(line)), false);
+  rmSync(fx.repo, { recursive: true, force: true });
+});
+
 for (const resume of ["fail", "hang"]) {
   test(`a resumed session that ${resume === "fail" ? "exits non-zero" : "times out"} does not fail a lane that had finished`, async () => {
     const fx = directLane({ resume });
@@ -227,6 +258,7 @@ test("a direct builder with no session to resume keeps the old behaviour", async
   const { built } = await buildDirect(fx);
   assert.equal(existsSync(fx.resumed), false);
   assert.equal(built.outcome, "ready_to_integrate");
+  assert.deepEqual(built.verification.openChecklistItems, ["Test"], "a lane that could not be continued still says what it left");
   rmSync(fx.repo, { recursive: true, force: true });
 });
 

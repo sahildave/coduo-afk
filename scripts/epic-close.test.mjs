@@ -13,7 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { fixture, ghRepoRoute, readConfig, writeConfig } from "./test-helpers.mjs";
+import { fixture, ghRepoRoute, readConfig, restPull, writeConfig } from "./test-helpers.mjs";
 import {
   acceptedGateIds,
   ensureEpicClose,
@@ -82,6 +82,25 @@ test("the closeout outcome line carries the verifier recommendation", () => {
   state.epicClose.verifier = { recommendation: "must-fix" };
   const markdown = renderCloseout(dagOf(task("204")), state, null);
   assert.match(markdown, /Outcome: `completed_with_findings`\*\* — .*recommends `must-fix`/);
+});
+
+test("the closeout names the checklist items each builder left open", () => {
+  const state = {
+    ...stateOf({ 204: "passed", 205: "passed", 206: "failed" }),
+    epicClose: {
+      ...closedState().epicClose,
+      unpassedLanes: [{ taskId: "206", lifecycle: "failed", branch: "afk/task-206", stage: "builder", attempt: 2, checks: [], openChecklistItems: ["Wire the button"] }],
+    },
+  };
+  state.tasks["204"].taskVerification = { openChecklistItems: ["Capture the teeth evidence", "Self-check"] };
+  state.tasks["205"].taskVerification = {};
+  state.tasks["206"].taskVerification = { openChecklistItems: ["left by an older attempt"] };
+  const dag = dagOf(task("204"), task("205"), task("206"));
+  const markdown = renderCloseout(dag, state, null);
+  const section = markdown.slice(markdown.indexOf("## Checklist items left open")).split("\n## ")[0];
+  assert.match(section, /- \*\*204\*\*.*\n  - Capture the teeth evidence\n  - Self-check\n- \*\*206\*\*.*\n  - Wire the button/);
+  assert.doesNotMatch(section, /205|older attempt/);
+  assert.doesNotMatch(renderCloseout(dagOf(task("204")), closedState(), null), /left open/);
 });
 
 test("the closeout totals the gate waits, and says nothing under a minute", () => {
@@ -649,6 +668,70 @@ test("a failed task closes the epic incomplete and STILL gets its review", async
     readFileSync(state.epicClose.closeout.path, "utf8"),
     /Reviewed an epic that had stopped short/,
   );
+});
+
+const publishingGh = () => {
+  const dir = mkdtempSync(join(tmpdir(), "afk-close-gh-"));
+  const calls = join(dir, "calls.jsonl");
+  const pull = restPull({ number: 77, headRefOid: "0".repeat(40) });
+  writeFileSync(join(dir, "gh"), [
+    "#!/usr/bin/env node",
+    "const fs = require('node:fs');",
+    "const args = process.argv.slice(2);",
+    `const pull = ${JSON.stringify(pull)};`,
+    "const file = args.find((arg) => arg.startsWith('body=@'));",
+    "if (file) {",
+    `  fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ method: args[2], path: args[3], body: fs.readFileSync(file.slice(6), 'utf8') }) + '\\n');`,
+    "  console.log('https://github.com/owner/close/issues/1#issuecomment-1');",
+    "} else if (args[1] === 'repos/{owner}/{repo}') console.log('owner/close');",
+    "else if (/\\/pulls\\?/.test(args[1])) console.log(JSON.stringify([pull]));",
+    "else if (/\\/pulls\\/77$/.test(args[1])) console.log(JSON.stringify(pull));",
+    "else if (/\\/comments\\?/.test(args[1])) console.log('[]');",
+    "else process.exit(1);",
+  ].join("\n"), { mode: 0o755 });
+  writeFileSync(join(dir, "claude"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  const published = () => readFileSync(calls, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  return { bin: dir, published };
+};
+
+const publishCloseout = async (tasks, lifecycles) => {
+  const { repo, dag } = makeRepo(tasks, lifecycles);
+  stateBelongsToEpic(repo, "203");
+  spawnSync("git", ["branch", dag.branch], { cwd: repo });
+  const { bin, published } = publishingGh();
+  const verify = async ({ root, outstanding }) => report({ head: headOf(root), findings: minorFindings, outstanding });
+  assert.equal(await close({ repo, dag, bin, verify }), 0);
+  const all = published();
+  const last = (path, marker) => all.filter((call) => call.path === `repos/${path}` && call.body.includes(marker)).at(-1)?.body;
+  return {
+    prBody: last("owner/close/pulls/77", "afk:epic-pr 203"),
+    prComment: last("owner/close/issues/77/comments", "afk:run-account:203"),
+    epicComment: last("{owner}/{repo}/issues/203/comments", "afk:closeout:203"),
+    minorsComment: last("{owner}/{repo}/issues/203/comments", "afk:minors:203"),
+  };
+};
+
+test("a closeout of a blocked DAG is published only as provisional, naming the unfinished tasks (#21)", async () => {
+  const posts = await publishCloseout(
+    [task("321"), task("325"), task("322", { dependsOn: ["325"] }), task("323")],
+    { 321: "passed", 325: "integration_failed", 322: "pending", 323: "no-op" },
+  );
+  for (const [where, body] of Object.entries(posts)) {
+    assert.ok(body, `${where} was published`);
+    const notice = body.split("\n").find((line) => line.includes("**Provisional closeout.**"));
+    assert.ok(notice, `${where} is not labelled provisional`);
+    assert.match(notice, /325 \(`integration_failed`\), 322 \(`blocked`\)/, where);
+    assert.doesNotMatch(notice, /\b32[13]\b/, `${where} names only unfinished tasks`);
+    assert.ok(body.indexOf(notice) < 700, `${where} carries the label at the top`);
+  }
+});
+
+test("a closeout of a finished DAG is not labelled provisional (#21)", async () => {
+  const posts = await publishCloseout([task("321"), task("323")], { 321: "passed", 323: "no-op" });
+  for (const [where, body] of Object.entries(posts)) {
+    assert.ok(body, `${where} was published`);
+    assert.doesNotMatch(body, /provisional/i, where);
+  }
 });
 
 test("a failed GitHub comment is a warning, never a halt", async () => {
@@ -1495,6 +1578,21 @@ test("the verifier row carries the skipped-gate count, so a sandboxed green cann
   const header = renderStageHeader({}, sandboxed, null);
   assert.match(header, /⚠️/);
   assert.match(header, /2 gate\(s\) did not run in the review sandbox/);
+  const blocked = renderStageHeader({}, { ...sandboxed, findings: [{ axis: "spec", severity: "blocker", title: "no renderer" }], counts: undefined }, null);
+  assert.match(blocked, /1\. Verifier \| ⚠️ `unverified` \(could not run: tests, build; judged `must-fix`/);
+  const sighted = renderStageHeader({}, { ...sandboxed, skipped: [], findings: [{ axis: "spec", severity: "blocker", title: "no renderer" }], counts: undefined }, null);
+  assert.match(sighted, /1\. Verifier \| ✅ `must-fix` \|/);
+});
+
+test("an unverified review with a must-fix item still closes the epic with findings, and state keeps both words", async () => {
+  const evidence = await epicEndedEvidence(closingEpic(), async () => report({
+    mustFix: ["restore the webhook signature check"],
+    skipped: [{ tool: "build", reason: "no node_modules" }],
+  }));
+  assert.equal(evidence.verifier.recommendation, "unverified");
+  assert.equal(evidence.verifier.judgement, "must-fix");
+  assert.deepEqual(evidence.verifier.skippedGates, ["build"]);
+  assert.match(readFileSync(evidence.closeoutPath, "utf8"), /Outcome: `completed_with_findings`.*recommends `unverified` \(could not run: build; judged `must-fix`/);
 });
 
 test("the closeout leads with the stages, before anything it concluded", () => {
@@ -1553,6 +1651,7 @@ test("a failed task's criteria never reach the fixer, and the closeout names its
   mkdirSync(runDir, { recursive: true });
   writeFileSync(join(runDir, "verification.json"), JSON.stringify({
     branch: "afk/task-205",
+    openChecklistItems: ["Open the drawer in the app"],
     checks: [{ command: "npm run lint", code: 0 }, { command: "npm test", code: 1 }],
   }));
   let fixerCalls = 0;
@@ -1574,6 +1673,7 @@ test("a failed task's criteria never reach the fixer, and the closeout names its
   const state = readState(repo);
   const closeout = readFileSync(state.epicClose.closeout.path, "utf8");
   assert.match(closeout, /## Tasks that did not pass/);
+  assert.match(closeout, /## Checklist items left open[\s\S]*- \*\*205\*\*.*\n  - Open the drawer in the app/);
   assert.match(closeout, /\*\*205\*\* `failed` — branch `afk\/task-205`, builder attempt 2: ✅ `npm run lint` · ❌ `npm test` \(exit 1\)/);
 });
 
@@ -1781,6 +1881,48 @@ test("close --redo reviews the head a later commit moved, so review-at-head pass
   assert.match(readFileSync(join(repo, ".afk", "agent-auto.log"), "utf8"), /closeout redone/);
 });
 
+test("a close and its redo leave both reviews, both fix reports and the rendered closeout on disk", async (t) => {
+  const { runVerifier } = await import("./verifier.mjs");
+  const { repo, dag } = makeRepo([task("204")], { 204: "passed" });
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  stateBelongsToEpic(repo, "203");
+  const fence = (value) => `\`\`\`json\n${JSON.stringify(value)}\n\`\`\`\n`;
+  let reviews = 0;
+  let fixes = 0;
+  const hooks = {
+    verify: (args) => runVerifier({ ...args, runAgent: async ({ streamPath }) => {
+      reviews += 1;
+      writeFileSync(streamPath, fence({ summary: `review ${reviews}`, criteria: [], findings: [], mustFix: [`defect ${reviews}`] }));
+      return { status: 0 };
+    } }),
+    fixAgent: async ({ root, streamPath }) => {
+      fixes += 1;
+      writeFileSync(join(root, "repair.txt"), `repair ${fixes}\n`);
+      spawnSync("git", ["add", "repair.txt"], { cwd: root });
+      spawnSync("git", ["commit", "-qm", "fix: closeout findings for #203"], { cwd: root });
+      writeFileSync(streamPath, fence({ summary: `fix ${fixes}`, fixed: [{ id: "F1", detail: "claimed with no proof", files: ["repair.txt"] }], deferred: [] }));
+      return { status: 0 };
+    },
+    commentOnEpic: () => ({ status: 0 }),
+    gateHolder: null,
+  };
+  assert.equal(await close({ repo, dag, ...hooks }), 0);
+  writeFileSync(join(repo, "later.txt"), "a commit after the close\n");
+  spawnSync("git", ["add", "later.txt"], { cwd: repo });
+  spawnSync("git", ["commit", "-qm", "later work"], { cwd: repo });
+  assert.equal(await close({ repo, dag, redoClose: true, ...hooks }), 0);
+
+  const at = (...parts) => join(repo, ".afk", ...parts);
+  const json = (path) => JSON.parse(readFileSync(path, "utf8"));
+  for (const [role, label] of [["verifier", "review"], ["fixer", "fix"]]) {
+    assert.deepEqual([1, 2].map((n) => json(at(role, "203", `report-${n}.json`)).summary), [`${label} 1`, `${label} 2`]);
+    assert.deepEqual(json(at(role, "203", "report-2.json")).landedSince.commits.map((commit) => commit.subject), ["later work"]);
+  }
+  for (const n of [1, 2]) assert.equal(json(at("fixer", "203", `report-${n}.json`)).fixed.length, 0, "the reopened claim is on the pass's own file");
+  assert.equal(readState(repo).epicClose.closeout.keptPath, at("epic-close", "203", "closeout-1.md"));
+  assert.equal(readFileSync(at("epic-close", "203", "closeout-1.md"), "utf8"), readFileSync(at("epic-close", "203", "closeout.md"), "utf8"));
+});
+
 test("close --redo refuses while a lane or a gate runs, or before the epic closed", async () => {
   const { redoCloseRefusal } = await import("./auto.mjs");
   const root = realpathSync(mkdtempSync(join(tmpdir(), "afk-redo-")));
@@ -1918,6 +2060,46 @@ test("a re-entry retry whose post throws logs it and does not stop the run (#57 
   const state = readState(repo);
   assert.equal(state.epicClose.closeout.issueCommentedAt, null, "still owed, so the next run retries it");
   assert.match(state.epicClose.closeout.issueCommentError, /ENOSPC/);
+});
+
+const scopeState = (verifications) => {
+  const state = closedState();
+  state.tasks = Object.fromEntries(Object.entries(verifications)
+    .map(([id, taskVerification]) => [id, { lifecycle: "passed", taskVerification }]));
+  return state;
+};
+const SCOPE_HEADING = "## Files outside a ticket's Allowed paths";
+
+test("the closeout lists each task's out-of-scope files and names the new files no ticket allows", () => {
+  const dag = dagOf(
+    task("204", { ticketPaths: ["src/a", "src/a/**"] }),
+    task("205", { ticketPaths: ["src/b", "src/b/**"] }),
+    task("206", { ticketPaths: ["**"] }),
+  );
+  const markdown = renderCloseout(dag, scopeState({
+    204: { keptOutsideDeclaredPaths: ["src/b/new.js", "src/c/new.js", "src/c/old.js"], newFilesOutsideDeclaredPaths: ["src/b/new.js", "src/c/new.js"] },
+    205: { keptOutsideDeclaredPaths: [], newFilesOutsideDeclaredPaths: [] },
+    206: { keptOutsideDeclaredPaths: null },
+  }), null);
+  const section = markdown.slice(markdown.indexOf(SCOPE_HEADING)).split("\n## ")[0];
+  assert.match(section, /^- \*\*204\*\*: `src\/b\/new\.js`, `src\/c\/new\.js`, `src\/c\/old\.js`$/m);
+  assert.match(section, /^New files no ticket allows: `src\/c\/new\.js` \(204\)$/m, "205 allows src/b, and 206 allows nothing by declaring nothing");
+  assert.doesNotMatch(section, /\*\*205\*\*/, "a lane that stayed in scope has no line");
+  assert.match(section, /^Not checked[^\n]*: 206$/m);
+});
+
+test("the closeout says nothing about scope when every checked lane stayed inside its ticket", () => {
+  const dag = dagOf(task("204", { ticketPaths: ["src/a", "src/a/**"] }));
+  assert.equal(renderCloseout(dag, scopeState({ 204: { keptOutsideDeclaredPaths: [] } }), null).includes(SCOPE_HEADING), false);
+});
+
+test("a lane whose new files could not be read says so, and a long list is cut with its count", () => {
+  const dag = dagOf(task("204", { ticketPaths: ["src/a", "src/a/**"] }));
+  const kept = Array.from({ length: 30 }, (_, index) => `gen/f${index}.js`);
+  const markdown = renderCloseout(dag, scopeState({ 204: { keptOutsideDeclaredPaths: kept, newFilesOutsideDeclaredPaths: null } }), null);
+  assert.match(markdown, /`gen\/f24\.js` and 5 more$/m);
+  assert.doesNotMatch(markdown, /gen\/f25\.js/);
+  assert.match(markdown, /^New files could not be read for: 204$/m);
 });
 
 test("epic_ended evidence names an unwired symbol that only appears inside another word of a must-fix line (#152)", () => {

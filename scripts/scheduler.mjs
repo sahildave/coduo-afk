@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { lifecycleOf, ownScope, ownsOverlap, shellQuote } from './lib.mjs';
+import { lifecycleOf, ownScope, ownsOverlap, recommendationWords, shellQuote } from './lib.mjs';
 import { needsInfisicalLogin } from './infisical.mjs';
 import { releaseLane } from './lane-admission.mjs';
 
@@ -204,6 +204,8 @@ export const clearTaskRuntime = (state, id) => {
   delete state.activeWorkers?.[id];
   delete state.tasks[id].laneDefect;
   delete state.tasks[id].retryFrom;
+  delete state.tasks[id].landedBy;
+  delete state.tasks[id].landedSha;
   delete state.tasks[id].keptBranch;
   delete state.tasks[id].noOp;
   delete state.epicClose?.acceptances?.[id];
@@ -498,7 +500,7 @@ export const epicCloseSummary = (state, dag = state?.dag ?? null) => {
   if (close.verifier) {
     parts.push(close.verifier.skipped
       ? 'closeout review: skipped'
-      : `closeout review: ${close.verifier.recommendation ?? 'ran'}${close.verifier.blocking?.length ? ` (${close.verifier.blocking.length} must-fix)` : ''}`);
+      : `closeout review: ${close.verifier.recommendation ? recommendationWords(close.verifier).replaceAll('`', '') : 'ran'}${close.verifier.blocking?.length ? ` (${close.verifier.blocking.length} must-fix)` : ''}`);
   }
   return {
     lifecycle,

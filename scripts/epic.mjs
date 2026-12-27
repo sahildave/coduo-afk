@@ -53,10 +53,55 @@ const braceAlternatives = (glob) => {
 const expandBraces = (text) => text.replace(/`([^`\n]*\{[^`\n]*)`/g, (_, glob) =>
   braceAlternatives(glob).map((path) => `\`${path}\``).join(" "));
 
-export const ticketPaths = (body) => {
-  const declared = checkPaths(expandBraces(sectionNamed(body, "allowed paths") ?? ""), { declared: true });
-  return declared.length ? declared.flatMap((path) => [path, `${path}/**`]) : ["**"];
+const QUOTED_OR_BARE_TOKEN = /`([^`\n]*)`|(?<!\S)([\w.][^\s`]*)/g;
+const PATTERN_CHARACTERS_ONLY = /^[\w./+*?[\]()$@~-]+$/;
+const STARTS_LIKE_A_PATTERN = /^[\w.*[(]/;
+const CUT_BY_CHECK_PATHS = /[*?[\]()$@~]/;
+const WHOLE_FOLDER = /\/(?:\*\*)?$/;
+const BOLD_CLOSER = /[^/*]\*\*$/;
+const LEADING_QUOTED_LIST = /^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)?((?:`[^`\n]+`[ \t,;]*(?:(?:and|or)[ \t]+)?)+)/gm;
+const ROOT_NAME = /^[\w.*][\w.*-]*$/;
+
+const isCutPattern = (path) => path.includes("/") && PATTERN_CHARACTERS_ONLY.test(path) && STARTS_LIKE_A_PATTERN.test(path)
+  && CUT_BY_CHECK_PATHS.test(path.replace(WHOLE_FOLDER, "")) && !BRANCH_SHAPED.test(path);
+
+const splitCutPatterns = (text) => {
+  const patterns = [];
+  const rest = text.replace(QUOTED_OR_BARE_TOKEN, (whole, quoted, bare) => {
+    if (bare && BOLD_CLOSER.test(bare)) return whole;
+    const path = (quoted?.trim() ?? bare.replace(/[.,;:]+$/, "")).replace(/^\.\//, "");
+    if (!isCutPattern(path)) return whole;
+    patterns.push(path);
+    return " ";
+  });
+  return { patterns, rest };
 };
+
+const leadingRootNames = (text) => [...text.matchAll(LEADING_QUOTED_LIST)]
+  .flatMap(([, list]) => [...list.matchAll(/`([^`]+)`/g)].map(([, name]) => name.trim()))
+  .filter((name) => ROOT_NAME.test(name) && !ALTERNATIVE_WORDS.has(name.toLowerCase()));
+
+const withZeroDepth = (pattern) => {
+  const at = pattern.indexOf("**/");
+  if (at === -1) return [pattern];
+  const head = pattern.slice(0, at);
+  return withZeroDepth(pattern.slice(at + 3)).flatMap((tail) => [`${head}**/${tail}`, `${head}${tail}`]);
+};
+
+const allowedBy = (path) => {
+  const folder = path.replace(WHOLE_FOLDER, "");
+  const namesFilesOnly = folder === path && /[*?]/.test(path.split("/").at(-1));
+  return withZeroDepth(folder).flatMap((pattern) => (namesFilesOnly ? [pattern] : [pattern, `${pattern}/**`]));
+};
+
+export const ticketPaths = (body) => {
+  const text = expandBraces(sectionNamed(body, "allowed paths") ?? "");
+  const { patterns, rest } = splitCutPatterns(text);
+  const declared = [...new Set([...checkPaths(rest, { declared: true }), ...patterns, ...leadingRootNames(text)])].sort();
+  return declared.length && !declared.includes("**") ? declared.flatMap(allowedBy) : ["**"];
+};
+
+const withLaneChecks = (checks, spec) => [...new Set([...(checks ?? []), ...(spec.laneChecks ?? [])])];
 
 export const epicToDag = (spec, issues, config, epic = {}) => {
   const byNumber = new Map(
@@ -76,9 +121,7 @@ export const epicToDag = (spec, issues, config, epic = {}) => {
         `task ${id}: no child issue #${id} was fetched for this epic — the block names a task the epic does not own`,
       );
     }
-    const checks = [
-      ...(Array.isArray(entry.checks) ? entry.checks : (config?.defaultChecks ?? [])),
-    ];
+    const checks = withLaneChecks(Array.isArray(entry.checks) ? entry.checks : config?.defaultChecks, spec);
     if (!checks.length && config !== null) {
       fail(
         "ungateable",
@@ -411,6 +454,11 @@ const noReleaseReader = () => {
   throw new Error("validate was given no way to read them");
 };
 
+const baselineNotInLanes = (dag, config) => {
+  const inLanes = new Set((dag?.tasks ?? []).flatMap((task) => task.checks));
+  return (config?.baselineChecks ?? []).filter((command) => !inLanes.has(command));
+};
+
 export const validateEpic = ({ epic, config, branchStatus, liveEpics = [], hasFeatureMap = true, root = null, releases = noReleaseReader }) => {
   const errors = [];
   const warnings = [];
@@ -482,6 +530,7 @@ export const validateEpic = ({ epic, config, branchStatus, liveEpics = [], hasFe
   const children = new Map(
     (epic.children ?? []).map((child) => [normalizeId(child.number), child]),
   );
+  const lintConfig = config && { ...config, defaultChecks: withLaneChecks(config.defaultChecks, spec) };
   for (const id of Object.keys(spec.tasks ?? {}).sort(byIssueNumber)) {
     const child = children.get(id);
     if (!child) {
@@ -532,7 +581,7 @@ export const validateEpic = ({ epic, config, branchStatus, liveEpics = [], hasFe
       });
     }
     if (child) {
-      const lints = childLints({ id, body: child.body, task: spec.tasks[id], config });
+      const lints = childLints({ id, body: child.body, task: spec.tasks[id], config: lintConfig });
       errors.push(...lints.errors);
       warnings.push(...lints.warnings);
     }
@@ -607,6 +656,15 @@ export const validateEpic = ({ epic, config, branchStatus, liveEpics = [], hasFe
       code: "checks_unrelated",
       taskId: null,
       message: `\`${gate.command}\` gates ${gate.taskIds.length === 1 ? "task" : "tasks"} ${gate.taskIds.join(", ")} and exercises ${quotePaths(gate.paths)}, which this epic never names as work — its tickets name ${quotePaths(shown)}${more > 0 ? ` and ${more} more` : ""}. That gate is green before the run starts, so passing it says nothing about the change. Give the tasks their own \`checks:\` in the epic's \`afk:\` block, or point \`defaultChecks\` in .afk-setup/config.yaml at what this epic touches.`,
+    });
+  }
+
+  const lateGates = report.dag ? baselineNotInLanes(report.dag, config) : [];
+  if (lateGates.length) {
+    warnings.push({
+      code: "baseline_not_in_lanes",
+      taskId: null,
+      message: `${quotePaths(lateGates)} ${lateGates.length === 1 ? "is" : "are"} in \`baselineChecks\` but in no task's checks, so a lane that breaks ${lateGates.length === 1 ? "it" : "one"} finds out only after its build is done. Fine for a slow suite. If this epic is about what the command measures, add it to \`laneChecks:\` in the epic's \`afk:\` block.`,
     });
   }
 

@@ -22,7 +22,7 @@ Builder rules:
 - Do not modify the external coduo-afk runner installation, any .afk-setup/ folder or AGENTS.md at any depth, docs/progress.md, docs/progress/, agent-auto.log, .afk/, .agent-locks/, .claude/, PLANNER.md, or planning/. A project-owned scripts/ directory is ordinary task code.
 - Add no outside package, and leave every lockfile alone. If the task needs a package that is not installed, say so under `Needs a human`. `Package.swift` or `project.yml` may change for a target or file the task needs, unless the ticket or `AGENTS.md` prohibits it. In the root `package.json`, change only the keys the project allows (`scripts` by default): the runner reverts any other edit there and marks the task blocked.
 - Stop only a pid you started yourself, never with `pkill`, `killall` or a pattern: sibling lanes run dev servers on this machine.
-- Run every check in your own shell and wait for it there. The `Task` tool is denied to you, and a lane that waits on a sub-agent waits past its deadline.
+- Run every check in your own shell, in the foreground of your current turn, and wait for it there: 5 to 7 minutes is fine, so set the command timeout to cover it. Never put it in the background, and read its exit code before you end the turn. The `Task` tool is denied to you, and a lane that waits on a sub-agent waits past its deadline.
 - Write the task completion report under these headings, then stop:
   - `Needs a human` — anything you could not do and why; "nothing" if so.
   - `Changed` — what you changed, by file.

@@ -597,7 +597,10 @@ epic to inherit under its own paths. `afk archive` refuses a half-failed epic an
 names the unfinished tasks; `--force` overrides, and it moves rather than deletes.
 
 Archiving loses the run's lifecycle, not its work: task branches, worktrees and
-`.afk/recovery/*.patch` all survive it.
+`.afk/recovery/*.patch` all survive it. One status is carried over: a task the
+closeout fixer landed (`landedBy: "fixer"`) stays `passed` when the same epic
+starts again, as long as its `landedSha` is on the branch. Resetting it before
+the archive drops that, so leave it out of `afk reset` to keep it.
 
 ---
 

@@ -399,6 +399,14 @@ test("no session, a dead agent, a timeout and an expired login all fall back to 
   }
 });
 
+test("an answer that quotes the expired-login text is not an expired login", () => {
+  const evidence = supervisorEvidence("lane_failed", laneContext());
+  const decision = parseSupervisorOutput({
+    event: "lane_failed", prior: supervisorPrior(evidence), meta: { evidence }, raw: "{}", text: "The lane log says authentication_error.",
+  });
+  assert.equal(decision.status, "unparseable");
+});
+
 test("auth death names the same fix the rest of the runner names", () => {
   const evidence = supervisorEvidence("lane_failed", laneContext());
   const decision = parseSupervisorOutput({
@@ -879,4 +887,13 @@ test("end to end against a fake claude: the read-only profile reaches the proces
   assert.deepEqual(spawnSync("ls", ["-A", repo], { encoding: "utf8" }).stdout.trim().split("\n"), [".afk"]);
   assert.ok(existsSync(resolve(repo, ".afk", "supervisor", "budget.json")));
   rmSync(dir, { recursive: true, force: true });
+});
+
+test("an unchecked scope reaches the supervisor as null, not as an empty list", () => {
+  const kept = (value) => supervisorEvidence("lane_failed", laneContext({
+    verification: { ...VERIFICATION, keptOutsideDeclaredPaths: value },
+  })).keptOutsideDeclaredPaths;
+  assert.equal(kept(null), null);
+  assert.equal(kept(undefined), null);
+  assert.deepEqual(kept(["src/b/x.js"]), ["src/b/x.js"]);
 });

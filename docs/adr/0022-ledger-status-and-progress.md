@@ -440,3 +440,17 @@ the latest attempt ACTUALLY ran on (after a fallback too), and why.
 \#294: the tier, the Jev answers that decided it and the Jev version per task,
 "router skipped: <reason>" for a ticket that fell back, and a run with no key
 says once why the router was skipped.
+
+### `scripts/take-over.mjs`: `export const LANDED_STATUS = "landed";`
+
+`--take-over` trusts a merge commit, not a status commit that says `passed`. A
+task the closeout fixer landed has no merge commit (#20), so its status commit
+says `landed` and that word is kept as passed. An older runner that reads it
+rebuilds the task, as before.
+
+### `scripts/archive.mjs`: `export const archivedLandings = ({ root, epicId, dag }) => {`
+
+Adding a task to an epic changes its shape, and the only way to relaunch is to
+archive the run. The landed task has no merge its next builder would notice, so
+its status is carried over while `landedSha` is on the branch (#20). Anything
+unreadable carries nothing: a rebuild is the cheaper error.

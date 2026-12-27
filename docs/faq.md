@@ -100,10 +100,12 @@ See `docs/epic-schema.md` #4 and `README.md`, "Usage".
 
 ## Why can't the verifier block an epic from closing?
 
-By decision, not by omission. `verifierDecision` returns `clean`,
+By decision, not by omission. `verifierDecision` judges a review `clean`,
 `criteria-unmet`, `must-fix` or `inconclusive`, and `closeEpic` closes in all
-four cases — the first two become `completed_with_findings`, the others
-`completed`. The reasoning: the merge has already happened, and the human's
+four cases — `criteria-unmet` and `must-fix` become `completed_with_findings`,
+the others `completed`. When a gate could not run in the review sandbox the
+recommendation reads `unverified`, and the word above is kept beside it as
+`judgement`, which is what the close acts on. The reasoning: the merge has already happened, and the human's
 `gate: after` acceptance (`afk epic <n> --accept=<id>`) is the gate, not the
 review. Findings land in the closeout and the issue comment instead.
 
@@ -187,10 +189,12 @@ unchanged; `afk-codex` runs on the direct runtime only.
 
 ## Can a builder edit files outside its task?
 
-Yes. A task's `allowedPaths` is advisory — nothing blocks the write, and the
-edit is kept. `pathAllowed` in `scripts/worker.mjs` only *records* the strays, as
-`keptOutsideDeclaredPaths` in `.afk/runs/<id>/builder-<n>/verification.json`, so
-that is the file to read when a lane's diff is bigger than its ticket.
+Yes. A ticket's "Allowed paths" section is advisory: nothing blocks the write, and
+the edit is kept. The worker only *records* the strays, as
+`keptOutsideDeclaredPaths` in `.afk/runs/<id>/builder-<n>/verification.json`, and
+the closeout lists them per task, with any new file no ticket allows. The field is
+`null` when the ticket declares no paths: nothing was checked, so do not read it as
+"stayed in scope".
 
 **The worktree is not the boundary it was documented as.** Measured on
 2026-08-19, now that `scripts/live-checks.mjs` probes the builder too: from
