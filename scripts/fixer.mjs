@@ -314,6 +314,44 @@ export const partitionDeferred = (report) => {
 
 export const needsHuman = (report) => partitionDeferred(report).open;
 
+export const fixedByTitle = (fixReport) => {
+  const fixed = new Map();
+  for (const entry of Array.isArray(fixReport?.fixed) ? fixReport.fixed : []) {
+    if (!entry || typeof entry.title !== "string") continue;
+    for (const key of [entry.title, ...(Array.isArray(entry.aliases) ? entry.aliases : [])])
+      if (typeof key === "string" && !fixed.has(key)) fixed.set(key, entry);
+  }
+  return fixed;
+};
+
+const mustFixReasons = (report) => {
+  const lines = [...(report.mustFix ?? [])];
+  for (const item of fixerItems(report)) {
+    const blocker = item.sources.some((source) => source.startsWith("blocker finding"));
+    if (blocker && !item.sources.includes("must-fix")) lines.push(item.title);
+  }
+  const named = (name) => lines.some((line) => line.includes(name));
+  for (const entry of report.unwired ?? []) {
+    if (!named(entry.symbol)) lines.push(`\`${entry.symbol}\`${entry.file ? ` (\`${entry.file}\`)` : ""} has no non-test caller`);
+  }
+  for (const seam of report.seams ?? []) {
+    if (!seam.read && !named(seam.file)) lines.push(`\`${seam.file}\` was written by two or more lanes and this review did not open it`);
+  }
+  return lines;
+};
+
+export const reviewItemsForOwner = (report, fixReport = null) => {
+  if (report?.status !== "ok") return { mustFix: null, unmetCriteria: null, openMinorFindings: null };
+  const fixed = fixedByTitle(fixReport);
+  return {
+    mustFix: mustFixReasons(report).map((text) => ({ text, fixedByFixPass: fixed.has(text) })),
+    unmetCriteria: (report.criteria ?? [])
+      .filter((entry) => entry.verdict === "unmet" || entry.verdict === "partial")
+      .map(({ id, text, verdict }) => ({ id, text, verdict, fixedByFixPass: fixed.has(text) })),
+    openMinorFindings: unqueuedFindings(report),
+  };
+};
+
 export const LESSON_FIELDS = { rule: ["id", "file", "redOn"], standard: ["line"], none: ["reason"] };
 
 export const coerceLesson = (value) => {
