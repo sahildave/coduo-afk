@@ -164,6 +164,18 @@ export const looksLikeAuthDeath = (text) =>
     String(text ?? ""),
   );
 
+const isAgentErrorEvent = (event) =>
+  event?.is_error === true || event?.isApiErrorMessage === true || event?.type === "error" || Boolean(event?.error)
+  || (event?.type === "result" && Boolean(event.subtype) && event.subtype !== "success");
+
+export const streamShowsAuthDeath = (raw) =>
+  String(raw ?? "").split("\n").some((line) => {
+    if (!looksLikeAuthDeath(line)) return false;
+    let event;
+    try { event = JSON.parse(line); } catch { return true; }
+    return isAgentErrorEvent(event);
+  });
+
 export const configPath = (projectRoot = root) =>
   resolve(projectRoot, ".afk-setup/config.yaml");
 export const loadConfig = (projectRoot = root) => {

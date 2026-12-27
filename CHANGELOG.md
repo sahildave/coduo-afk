@@ -2,6 +2,9 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **A review that reads code quoting the expired-login message no longer reports an expired login (2026-12-27).**
+  The verifier, the supervisor and the plan reviewer read `auth_failed` when their stream held "OAuth session expired" anywhere, including in a file they had read, so epic #157's closeout review was thrown away and its fix pass never ran. A stream now counts as an expired login only when an error event or a non-JSON line carries the message. No config change.
+
 - **The checklist items a builder left open are named and recorded (2026-12-27).**
   The log gave only a count, and nothing at all when items were still open after the last continuation. Both "open checklist item(s)" lines now name the items (the first 80 characters of at most five, then `+N more`), and a lane that goes to its checks with items open logs `builder N passed to checks with M open checklist item(s): …` and records them all as `openChecklistItems` in the builder's `verification.json`; a fully ticked checklist adds no field. The closeout lists them per task under "Checklist items left open", and the closeout reviewer's prompt names them. They change no outcome. If your project overrides `prompts/verifier.md`, add `{{leftOpenBlock}}` after the lane checks block. No config change.
 

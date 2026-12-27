@@ -8,6 +8,7 @@ import {
   isMainModule,
   loadConfig,
   looksLikeAuthDeath,
+  streamShowsAuthDeath,
   configPath,
   details,
   isStatusFlushPath,
@@ -541,7 +542,7 @@ export const parseVerifierOutput = ({
 }) => {
   const problems = [];
   let status = "ok";
-  if (looksLikeAuthDeath(raw) || looksLikeAuthDeath(text)) {
+  if (streamShowsAuthDeath(raw) || looksLikeAuthDeath(text)) {
     status = "auth_failed";
     problems.push(
       "the claude login expired (run `claude auth login`, then rerun `afk verify`)",
@@ -1315,7 +1316,7 @@ export const runVerifier = async ({
       const timedOut = Boolean(second.result?.timedOut);
       const problem = timedOut
         ? `the nudge timed out after ${Math.round(Math.min(agent.timeoutMs ?? Infinity, VERIFIER_NUDGE_TIMEOUT_MS) / 1000)}s (exit ${status})`
-        : looksLikeAuthDeath(second.raw)
+        : streamShowsAuthDeath(second.raw)
           ? `the nudge exited ${status}: the claude login expired`
           : status !== 0
             ? `the nudge exited ${status}`

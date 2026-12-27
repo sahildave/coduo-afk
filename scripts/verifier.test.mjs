@@ -295,6 +295,16 @@ test("an expired login is `auth_failed` and names the same fix auto.mjs names", 
   assert.equal(verifierDecision(report).recommendation, "inconclusive");
 });
 
+test("a review that read code quoting the expired-login text is not `auth_failed`", () => {
+  const quoted = JSON.stringify({
+    type: "user",
+    message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_x", content: 'const authDeath = "Failed to authenticate. API Error: 401 authentication_error OAuth session expired";' }] },
+  });
+  const report = parsed({ raw: `${quoted}\n`, text: agentText() });
+  assert.equal(report.status, "ok");
+  assert.notEqual(verifierDecision(report).recommendation, "inconclusive");
+});
+
 test("an empty-but-valid block is called out rather than read as clean", () => {
   const report = parsed({ text: agentText({ criteria: [], findings: [], mustFix: [] }) });
   assert.equal(report.status, "ok");
