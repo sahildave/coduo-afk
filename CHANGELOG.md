@@ -17,6 +17,18 @@
 - **`park` and `delegate` no longer answer a `needs_human` stop on a task with no gate (2026-12-27).**
   The runner never held such a task: it was built while the forecast called it parked. The answer is now refused as an impossible `last` is, so the stop counts as unanswered and `--unattended` refuses the launch once the plan review has run (`afk epic`, or `afk validate --plan-review`). An epic that launched before can now be refused. **Migration:** add `gate: before` to the task and keep the answer, or write the decision into the ticket. Declared gates are unchanged.
 
+- **The epic-ended message is written from the open items, not their count (2026-12-27).**
+  The supervisor's `epic_ended` evidence held only counts such as "1 must-fix item". It now holds each must-fix item's text, each unmet or partial criterion's id and text, whether the fix pass repaired it, the number of open minor findings, and the paths of the review report and `closeout.md`. In `decision.json`, `evidence.verifier.mustFix` is now a list of `{ text, fixedByFixPass }`, or null when no usable review was read; the counts it held are in `blocking`. No config change.
+
+- **The closeout fix gate no longer repeats a baseline that just passed (2026-12-27).**
+  After a relaunch the baseline ran over the epic branch and the closeout then ran the same commands over the same head. The gate now records `passed` from `lastGreenBaseline` when the commands are the same, no check was skipped and only the runner's own commits came after it; the log and the closeout name the baseline and its commit. A product commit, a merged task, or a gate that went red since still runs the chain. `.afk/fixer/<epic>/gate.json` then has `source: "baseline"`. No config change.
+
+- **The runner's evidence sweep no longer makes a clean closeout review stale (2026-12-27).**
+  The sweep commits deletions under `.agents/evidence/` after the review, so the PR got no review marker, `afk merge` refused it and it needed a second review. A commit that only deletes files there, or changes the runner's status files, now leaves the review, the fix gate and an earlier green CI run or `mergeChecks` status valid. Evidence added or edited after the review, or any other file in the same commit, still counts as a change. No config change.
+
+- **A failed assertion is no longer read as an environment problem because the log has a refused connection (2026-12-27).**
+  Any line such as `connect ECONNREFUSED` earned the red gate a rerun, even when the suite prints it while passing. When an assertion failed, the sign now counts only inside a failing test's own error; otherwise the red is read as `ticket` and is not rerun. A test that failed on the refused connection itself, a held port with no failed assertion, and timeouts read as before. No config change.
+
 - **`afk merge` works in a cloud session too, over REST only (2026-12-24).**
   It read the epic's PR with `gh pr view`, its checks with `gh pr checks`, the repository with `gh repo view` and a walkthrough ticket with `gh issue view`, merged with `gh pr merge`, and commented and closed issues with `gh pr comment`, `gh issue comment` and `gh issue close`, all of which use GraphQL. Each now goes through REST: the merge is `PUT /pulls/<n>/merge` pinned to the guarded head, closing an issue posts its comment and then sets it closed, and a draft is marked ready with `gh pr ready`, falling back to the cloud's REST route for it. Every guardrail runs as before; a read that cannot be answered in full fails its guardrail. `ci-green` now also lists commit statuses, as `gh pr checks` did on GitHub. No config change.
 

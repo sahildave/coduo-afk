@@ -1,6 +1,6 @@
 import { parseYamlSubset } from "./epic-spec.mjs";
 import { readChecksAt } from "./gh-rest.mjs";
-import { isStatusFlushCommit, run, shellQuote, validateMergeChecksConfig } from "./lib.mjs";
+import { isReviewInertChange, isStatusFlushCommit, run, shellQuote, validateMergeChecksConfig } from "./lib.mjs";
 
 const CONFIG_PATH = ".afk-setup/config.yaml";
 const HAS_MERGE_CHECKS = /^(["']?)mergeChecks\1[ \t]*:/m;
@@ -52,6 +52,8 @@ const parseChecks = (body, what) => {
 
 const namesOf = (files) => files.flatMap(({ filename, previous_filename }) => [filename, previous_filename ?? filename]);
 
+const changesOf = (files) => files.flatMap((file) => namesOf([file]).map((path) => ({ path, deleted: file.status === "removed" })));
+
 const isListed = (paths) => (file) => paths.some((path) => (path.endsWith("/") ? file.startsWith(path) : file === path));
 
 const problemWith = (name, describes, statuses) => {
@@ -89,7 +91,7 @@ const runBeforeStatusCommits = ({ head, prCommits, commitAt, runAt }) => {
   try {
     for (let left = prCommits - 1; left > 0; left -= 1) {
       const { files, parents } = commitAt(sha);
-      if (parents.length !== 1 || files.length >= COMMIT_FILES_LIMIT || !isStatusFlushCommit(namesOf(files))) return null;
+      if (parents.length !== 1 || files.length >= COMMIT_FILES_LIMIT || !isStatusFlushCommit(changesOf(files), isReviewInertChange)) return null;
       sha = parents[0].sha;
       const found = runAt(sha);
       if (found) return { sha, ...found };

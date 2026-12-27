@@ -622,6 +622,29 @@ test("a second end of one epic with a different failed task is judged afresh, no
   rmSync(root, { recursive: true, force: true });
 });
 
+test("epic_ended evidence carries the review's items clipped, and null when no review was read", () => {
+  const evidence = supervisorEvidence("epic_ended", {
+    verifier: {
+      status: "ran", recommendation: "must-fix", blocking: ["1 must-fix item"],
+      mustFix: [{ text: "x".repeat(5_000), fixedByFixPass: false }],
+      unmetCriteria: [{ id: "204.1", text: "y".repeat(5_000), verdict: "unmet", fixedByFixPass: false }],
+      openMinorFindings: 2, reportPath: "/r/report.json",
+    },
+    closeoutPath: "/r/closeout.md",
+  });
+  assert.match(evidence.verifier.mustFix[0].text, /^x{1000}\n…\[4000 more chars\]$/);
+  assert.match(evidence.verifier.unmetCriteria[0].text, /^y{1000}\n…\[4000 more chars\]$/);
+  assert.equal(evidence.verifier.unmetCriteria[0].id, "204.1");
+  assert.equal(evidence.verifier.openMinorFindings, 2);
+  assert.equal(evidence.verifier.reportPath, "/r/report.json");
+  assert.equal(evidence.closeoutPath, "/r/closeout.md");
+
+  const unread = supervisorEvidence("epic_ended", { verifier: { status: "skipped" } });
+  assert.equal(unread.verifier.mustFix, null, "an unread review is not a review with nothing to fix");
+  assert.equal(unread.verifier.openMinorFindings, null);
+  assert.equal(unread.closeoutPath, null);
+});
+
 test("two epic_ended events with one signature both run the supervisor", async () => {
   const root = tempRoot();
   let calls = 0;

@@ -351,6 +351,24 @@ A snapshot, read by the caller; this module never reads state.json.
 (#179) A refused push or failed PR creation at closeout, with the
 refusing hook's own words. Clipped: a hook can print a whole log.
 
+### `scripts/supervisor.mjs`: `mustFix: clipReviewItems(context.verifier.mustFix),`
+
+The items themselves, not their count (#152): the owner's message is written
+from this, and "one must-fix item" sends them looking. `blocking` keeps the
+counted reasons, which also say why a review was inconclusive. `mustFix` names
+whatever made the review recommend must-fix: its own lines, then blockers,
+unwired symbols and unread seams no line already names.
+
+`fixedByFixPass` says the closeout fix pass repaired the item after the review,
+so the message does not call it open. It is false when unsure: calling a fixed
+item open costs a look, calling an open one fixed hides it. A criterion is matched
+by its id, never its text, because tasks share boilerplate criteria (#154).
+
+`mustFix`, `unmetCriteria` and `openMinorFindings` are null, never empty or 0,
+when no usable review could be read: that is not "nothing to fix". Each text is
+clipped and no item is dropped. `closeoutPath` is the rendered `closeout.md`,
+null until the epic closes; `reportPath` is the review's `report.json`.
+
 ### `scripts/supervisor.mjs`: `neverReachedApi: neverReachedApi(verification),`
 
 Decided HERE, by the scheduler predicate, against the raw verification —
@@ -423,13 +441,37 @@ not a status, so the 5xx must follow the URL after a space.
 
 ### `scripts/supervisor.mjs`: `const TICKET_SIGN = /AssertionError|SyntaxError|TypeError|ReferenceError|error TS\d+/;`
 
-Only read when no environment sign matched: an assertion that failed BECAUSE
-a port was held is still the port.
+Only read when no environment sign counted. An assertion whose own error names
+the held port is still the port; see `readFailures` for one that does not.
+
+### `scripts/supervisor.mjs`: `const readFailures = (lines) => {`
+
+(#149) Once an assertion failed, an environment sign counts only on a line of
+some failure's own error: the failure's header, the first line under it, or a
+line shaped like an error or its cause before the next result. Suites print
+refused connections while passing, and 11 of 14 reruns granted on one host
+failed again.
+
+Fail direction: towards `environment`. Reading noise as the environment costs
+one gate run; reading a real refusal as the ticket halts the epic. So a refused
+connection in ANY failure's error keeps `environment`, even beside an unrelated
+failed assertion, and output with no failed assertion is read as before.
+
+An assertion in captured output (`stderr |`, `console.error`), or one with no
+failure header that a passing result follows, was logged by a passing test: it is
+not a failed assertion (#154). A received value in the assertion's diff is the
+failure's own error; an expected value (`-`) is what the test asked for, so it is not.
+
+Inside a failure, an indented line that carries a non-timeout environment sign also
+counts, so an error object's field (`details: '... ECONNREFUSED ...'`) is read. A
+`stderr | <file> > <test>` block counts too when that test has a failure header: it is
+the failing test's own output, not a passing test's noise (#154 review).
 
 ### `scripts/supervisor.mjs`: `export const classifyGateFailure = ({ output = "", timedOut = false, changedFiles = null } = {}) => {`
 
 The deterministic reading of one red gate command: `environment` at high
-confidence when its output carries a line from `ENVIRONMENT_SIGNS`, `ticket`
+confidence when its output carries a line from `ENVIRONMENT_SIGNS` (once an assertion
+failed, only in a failure's own error, #149), `ticket`
 when it names a broken assertion or a compile error instead, `unclear`
 otherwise. The runner reruns the gate once on `environment`/`high` and halts
 on anything else, exactly as before.

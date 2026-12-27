@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import {
   atomicWrite,
   buildAgentCommand,
@@ -177,6 +178,11 @@ const clipCheckOutput = (value) => {
   return `${head}\n…[${text.length - CHECK_OUTPUT_BUDGET} more chars]\n${tail}`;
 };
 
+const REVIEW_ITEM_BUDGET = 1_000;
+
+const clipReviewItems = (items) =>
+  items?.map((item) => ({ ...item, text: clip(item.text, REVIEW_ITEM_BUDGET) })) ?? null;
+
 export const supervisorEvidence = (event, context = {}) => {
   const base = {
     event,
@@ -213,9 +219,14 @@ export const supervisorEvidence = (event, context = {}) => {
         ? {
             status: context.verifier.status ?? null,
             recommendation: context.verifier.recommendation ?? null,
-            mustFix: context.verifier.mustFix ?? [],
+            blocking: (context.verifier.blocking ?? []).map((reason) => clip(reason, REVIEW_ITEM_BUDGET)),
+            mustFix: clipReviewItems(context.verifier.mustFix),
+            unmetCriteria: clipReviewItems(context.verifier.unmetCriteria),
+            openMinorFindings: context.verifier.openMinorFindings ?? null,
+            reportPath: context.verifier.reportPath ?? null,
           }
         : null,
+      closeoutPath: context.closeoutPath ?? null,
     };
   }
 
@@ -289,11 +300,70 @@ const ENVIRONMENT_SIGNS = [
 
 const TICKET_SIGN = /AssertionError|SyntaxError|TypeError|ReferenceError|error TS\d+/;
 
+const ASSERTION_SIGN = /^\s*(?:(?:E|→|Uncaught|name:)\s*'?)?AssertionError\b|^\s*(?:→\s*)?(?:Error: )?expect\((?:received|locator|page)\)/;
+
+const FAILURE_HEADER = /\bFAIL\b|[❯✘✖×●]|\bnot ok\b|^\s*\d+\) /;
+const STACK_FRAME = /:\d+:\d+\)?\s*$/;
+const PASSED_RESULT = /^\s*(?:[✓✔√]|ok \d+|PASS\b)/;
+const CAPTURED_LOG = /^\s*console\.\w+\s*$|^(?:stdout|stderr) \|/;
+const ERROR_LINE = /^\s*(?:(?:→|E|Uncaught|Caused by:|\[?cause\]?:|\[errors\]:)\s*)*\[?\s*(?:\w*Error\b|(?:error|code|message|thrown):|(?:connect|listen|read|write) E[A-Z]+|socket hang up|Test time)/;
+
+const RECEIVED_LINE = /^\s*(?:\+\s|Received:)/;
+const CAPTURED_TEST = /^(?:stdout|stderr) \|\s*(.+?)\s*$/;
+const INDENTED = /^\s+\S/;
+const EXPECTED_LINE = /^\s*(?:-\s|Expected:)/;
+const OUTAGE_SIGNS = ENVIRONMENT_SIGNS.filter(([pattern]) => pattern !== TIMEOUT_SIGN).map(([pattern]) => pattern);
+
+const readFailures = (lines) => {
+  const errorLines = [];
+  let failedAssertion = null;
+  let unownedAssertion = null;
+  let inFailure = false;
+  let inCapturedLog = false;
+  let messageNext = false;
+  const captures = [];
+  const headers = [];
+  for (const line of lines) {
+    if (PASSED_RESULT.test(line) || CAPTURED_LOG.test(line)) {
+      inFailure = false;
+      messageNext = false;
+      inCapturedLog = CAPTURED_LOG.test(line);
+      if (inCapturedLog) captures.push({ test: line.match(CAPTURED_TEST)?.[1] ?? null, lines: [] });
+      if (!inCapturedLog) unownedAssertion = null;
+    } else if (FAILURE_HEADER.test(line) && !STACK_FRAME.test(line)) {
+      inFailure = true;
+      inCapturedLog = false;
+      messageNext = true;
+      errorLines.push(line);
+      headers.push(line);
+      if (ASSERTION_SIGN.test(line)) failedAssertion ??= line;
+    } else if (inCapturedLog) {
+      captures.at(-1)?.lines.push(line);
+      continue;
+    } else if (ASSERTION_SIGN.test(line)) {
+      if (inFailure) failedAssertion ??= line;
+      else unownedAssertion ??= line;
+      messageNext = false;
+      errorLines.push(line);
+    } else if ((inFailure || unownedAssertion) && line.trim()) {
+      if (messageNext || ERROR_LINE.test(line) || RECEIVED_LINE.test(line)
+        || (inFailure && INDENTED.test(line) && !EXPECTED_LINE.test(line) && OUTAGE_SIGNS.some((pattern) => pattern.test(line)))) errorLines.push(line);
+      messageNext = false;
+    }
+  }
+  for (const capture of captures) {
+    if (capture.test && headers.some((header) => header.includes(capture.test))) errorLines.push(...capture.lines);
+  }
+  return { errorLines, failedAssertion: failedAssertion ?? unownedAssertion };
+};
+
 export const classifyGateFailure = ({ output = "", timedOut = false, changedFiles = null } = {}) => {
-  const lines = String(output ?? "").split("\n");
+  const lines = stripVTControlCharacters(String(output ?? "")).split("\n");
+  const { errorLines, failedAssertion } = readFailures(lines);
+  const signLines = failedAssertion && !timedOut ? errorLines : lines;
   const evidence = [];
   for (const [pattern, reason] of ENVIRONMENT_SIGNS) {
-    const line = lines.find((candidate) => pattern.test(candidate));
+    const line = signLines.find((candidate) => pattern.test(candidate));
     if (line) evidence.push(`${reason}: ${line.trim().slice(0, 200)}`);
   }
   if (Array.isArray(changedFiles) && !timedOut && lines.some((line) => TIMEOUT_SIGN.test(line))) {
@@ -306,7 +376,7 @@ export const classifyGateFailure = ({ output = "", timedOut = false, changedFile
     return { classification: "unclear", confidence: "low", evidence: ["the command was killed at its time bound; a rerun would wait it out again", ...evidence] };
   }
   if (evidence.length) return { classification: "environment", confidence: "high", evidence };
-  const broken = lines.find((candidate) => TICKET_SIGN.test(candidate));
+  const broken = failedAssertion ?? lines.find((candidate) => TICKET_SIGN.test(candidate));
   return broken
     ? { classification: "ticket", confidence: "medium", evidence: [`the code is wrong: ${broken.trim().slice(0, 200)}`] }
     : { classification: "unclear", confidence: "low", evidence: ["no line in the output names the environment"] };
