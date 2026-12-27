@@ -207,7 +207,7 @@ export const supervisorEvidence = (event, context = {}) => {
     producedFiles: (verification.producedFiles ?? []).length,
     tokens: verification.tokens ?? null,
     neverReachedApi: neverReachedApi(verification),
-    keptOutsideDeclaredPaths: verification.keptOutsideDeclaredPaths ?? [],
+    keptOutsideDeclaredPaths: verification.keptOutsideDeclaredPaths ?? null,
     failedCheck: failedCheck
       ? {
           command: failedCheck.command,

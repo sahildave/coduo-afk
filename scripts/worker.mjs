@@ -6,7 +6,7 @@ import {
   atomicWrite, buildAgentCommand, checkFailed, checkFailureReason, checkResult,
   checklistContinuation, checkTimeoutMs, continuationFloorMs, DEFAULT_BACKEND, MAX_CHECKLIST_CONTINUATIONS, readOpenChecklistItems, withTimeBudget, DEFAULT_PROTECTED_EDITS,
   ensureDir, globToRegExp, isBookkeeping, isProtectedPath, isRustCheck, MANIFEST_FILES,
-  parseStatusPaths, pathAllowed, run, runAsync, shellQuote, shouldSkipRustChecks,
+  outsideTicketPaths, parseStatusPaths, run, runAsync, shellQuote, shouldSkipRustChecks,
 } from './lib.mjs';
 import { finalText, parseStream, sessionIdOf } from './agent-stats.mjs';
 import { lessonFromReport } from './defects.mjs';
@@ -21,6 +21,16 @@ import { BROKER_LOG_FILE } from './permission-broker.mjs';
 const LIMIT_RE = /(session[ _]limit|usage[ _]limit|rate[ _]limit|quota[ _]exceeded|too many requests|agent[ _]limit|resets? (at )?\d)/i;
 
 const statusPaths = (cwd) => parseStatusPaths(run('git status --porcelain -uall', { cwd }).stdout);
+
+const TREE_LISTING_MAX_BYTES = 256 * 1024 * 1024;
+
+const filesNotAt = (cwd, sha, files) => {
+  if (!files.length) return [];
+  const listing = run(`git ls-tree -r --name-only ${shellQuote(sha)}`, { cwd, maxBuffer: TREE_LISTING_MAX_BYTES });
+  if (listing.error || listing.status !== 0) return null;
+  const known = new Set(listing.stdout.split('\n').map((line) => line.replace(/^"|"$/g, '')));
+  return files.filter((file) => !known.has(file));
+};
 
 const EDIT_TOOLS = new Map([
   ['Write', 'file_path'], ['Edit', 'file_path'], ['MultiEdit', 'file_path'],
@@ -457,7 +467,8 @@ export const runBuilder = async ({ root, config, task, worktree, branch, baseSha
   const protectedFiles = touchedProtected.filter((file) => !keptProtectedEdits.includes(file));
   restoreProtected(worktree, baseSha, protectedFiles);
   const changed = statusPaths(worktree);
-  const advisory = changed.filter((file) => !isBookkeeping(file, config) && !pathAllowed(file, task.allowedPaths));
+  const outsideTicket = outsideTicketPaths(changed.filter((file) => !isBookkeeping(file, config)), task);
+  const newOutsideTicket = outsideTicket && filesNotAt(worktree, baseSha, outsideTicket);
   const reverted = new Set(protectedFiles);
   const produced = changed.filter((file) => !isBookkeeping(file, config) && !reverted.has(file));
   let manifestText = null;
@@ -533,7 +544,8 @@ export const runBuilder = async ({ root, config, task, worktree, branch, baseSha
     ...(needsHumanAction.length ? { needsHumanAction } : {}),
     ...(unrunTests.length ? { unrunTestScripts: unrunTests } : {}),
     ...(checksInvalidated.length ? { checksInvalidated } : {}),
-    keptOutsideDeclaredPaths: advisory,
+    keptOutsideDeclaredPaths: outsideTicket,
+    ...(outsideTicket ? { newFilesOutsideDeclaredPaths: newOutsideTicket } : {}),
     producedFiles: produced, builderCommitsRemoved: agentCommits, blocked, checks,
     ...(checkReruns.length ? { checkReruns } : {}),
     ...(lesson ? { lesson } : {}),

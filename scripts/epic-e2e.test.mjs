@@ -324,6 +324,27 @@ test("an epic that finishes in ONE run still opens its draft PR", { timeout: 300
   assert.match(created[0], /draft=true/);
 });
 
+test("a lane that edits outside its ticket's Allowed paths integrates, and the closeout lists it after its branch is gone", { timeout: 300_000 }, (t) => {
+  const provision = CHILD(301, "Provision");
+  const fx = fixture(payloadFor(UNGATED_BODY, [
+    { ...provision, body: `## Allowed paths\n\n- \`src/a/**\`\n\n${provision.body}` },
+    CHILD(302, "Widget"),
+  ]));
+  t.after(() => rmSync(fx.dir, { recursive: true, force: true }));
+
+  const result = epic(fx);
+  const output = `${result.stdout}\n${result.stderr}`;
+  assert.equal(result.status, 0, output);
+  assert.equal(stateOf(fx).tasks["301"].lifecycle, "passed", output);
+  assert.equal(onBranch(fx, "file-301.txt").status, 0, "the out-of-scope file reached the epic branch");
+  assert.notEqual(fx.git("rev-parse", "--verify", "afk/task-301").status, 0, "the lane's branch is gone by the closeout");
+
+  const closeout = readFileSync(join(fx.repo, ".afk", "epic-close", "300", "closeout.md"), "utf8");
+  assert.match(closeout, /^- \*\*301\*\*: `file-301\.txt`$/m);
+  assert.match(closeout, /^New files no ticket allows: `file-301\.txt` \(301\)$/m);
+  assert.match(closeout, /^Not checked[^\n]*: 302$/m);
+});
+
 test("INFISICAL_WRAPPED=1 runs a wrapped epic with no Infisical login and reaches every agent and gate", { timeout: 300_000 }, (t) => {
   const fx = fixture(payloadFor(UNGATED_BODY, [CHILD(301, "Provision"), CHILD(302, "Widget")]));
   t.after(() => rmSync(fx.dir, { recursive: true, force: true }));

@@ -857,3 +857,12 @@ test("end to end against a fake claude: the read-only profile reaches the proces
   assert.ok(existsSync(resolve(repo, ".afk", "supervisor", "budget.json")));
   rmSync(dir, { recursive: true, force: true });
 });
+
+test("an unchecked scope reaches the supervisor as null, not as an empty list", () => {
+  const kept = (value) => supervisorEvidence("lane_failed", laneContext({
+    verification: { ...VERIFICATION, keptOutsideDeclaredPaths: value },
+  })).keptOutsideDeclaredPaths;
+  assert.equal(kept(null), null);
+  assert.equal(kept(undefined), null);
+  assert.deepEqual(kept(["src/b/x.js"]), ["src/b/x.js"]);
+});
