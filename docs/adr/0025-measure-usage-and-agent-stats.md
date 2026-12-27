@@ -672,14 +672,46 @@ Runs from before lanes wrote phases.jsonl still logged each builder start:
 after the run's start, for a task in this run's state, is the first lane
 start. The log is append-only across launches, so an unknown start is null.
 
-### `scripts/measure.mjs`: `const stopsOf = (launches, events, close) => {`
+### `scripts/measure.mjs`: `const stopsOf = (launches, events, close, records) => {`
 
-Stops between launches. The kind is read from what the NEXT launch did: a
-launch that released a gate followed a human-gate stop; otherwise a red
-baseline as the last gate before it is a red-gate halt; anything else is
-fatal. The stop is the last gate event before the next launch (or the
-launch itself when none ran), and the parked interval runs from there.
-A run still parked at the end gets one more stop with `parkedMs: null`.
+(#28) Stops between launches. The kind and time come from the stop record:
+the first one between a launch and the next, because a relaunch that preflight
+refused writes a record there too and is not why the run stopped. With no
+record (a run from before `stops.jsonl`) the kind is inferred: a next launch
+that released a gate followed a human-gate stop, a red baseline as the last
+gate is a red-gate halt, and anything else is `unknown`. It used to say
+`fatal`, which counted every Ctrl-C and quota park as a crash.
+
+An `unknown` record is dated when the next launch found it, so that stop
+keeps the older estimate: the last gate event before the next launch, or the
+launch itself when none ran. The parked interval runs from the stop's time.
+A run still stopped at the end gets one more stop with `parkedMs: null`.
+
+The record's `reason` stays in `.afk/`: a fatal's message can hold paths, and
+the measure file is one a person may commit.
+
+### `scripts/measure.mjs`: `export const runStopRecorder = ({ root, say = say0 }) => {`
+
+(#28) Why a run stopped, one line per exit in `.afk/runs/stops.jsonl`. The
+next launch clears `state.fatal` but only appends here, and `afk archive`
+moves the file with `runs/`. The first `stopped` wins, so a Ctrl-C during the
+closing notifications does not relabel a run that had already finished.
+
+`launched` runs once the lock is held; a start refused before that never
+replaced the previous run, so it writes nothing. Each launch is named by
+`state.launchedAt`. If the state on disk names a launch with no record, that
+run was killed outright and gets `unknown (no exit recorded)`. State from an
+older runner has no `launchedAt`, so there a leftover `orchestratorPid` is
+the sign.
+
+Fails open: a record that cannot be written is one log line, never the run.
+The next launch then says `unknown`, which is safer than a wrong cause.
+
+### `scripts/measure.mjs`: `const readJsonlSkippingBadLines = (path) => (existsSync(path)`
+
+`readJsonl` gives null for the whole file on one bad line. That suits gate
+counts, where a partial sum is wrong. A torn stop record must not erase the
+causes around it, or make the next launch report a recorded stop as unknown.
 
 ### `scripts/measure.mjs`: `if (close?.lifecycle === "closed" || close?.closedAt || !close) return;`
 
@@ -739,10 +771,13 @@ an infra failure, so a 0 is a count only when nothing ran: a `gate:
 after` task (scheduler.mjs runnableTasks never gives it a lane) or
 one still pending or blocked. Any other 0 is unknown.
 
-### `scripts/measure.mjs`: `prOpened: null,`
+### `scripts/measure.mjs`: `prOpened: state?.prOpenedAt ?? null,`
 
-Nothing on disk records when the draft PR opened, and this row may not
-ask GitHub. Null until the runner writes it down.
+(#28) GitHub's own creation time, saved in state by `recordPrOpened`
+(`scripts/pr.mjs`), and only under `pr: each`. Under `pr: once` the PR opens
+after this row is written, and the row must stay ahead of the artefact sweep,
+so it is always null there, also when a gate park opened the PR earlier: a
+field filled on some `pr: once` runs would read as a measurement.
 
 ### `scripts/measure.mjs`: `export const appendCloseRow = async ({ root, afkDir = resolve(root, ".afk"), epicId = null, project = undefined, once = false, mark = true, say = say0 }) => {`
 

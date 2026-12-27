@@ -560,6 +560,16 @@ with the fatal handler below, which used to leave them all running.
 The integrator's checks ran in the root checkout, not in its lane, so
 whatever they booted there is torn down where it was created.
 
+### `scripts/auto.mjs`: `export const runAuto = async (options) => {`
+
+(#28) The wrapper is the one place that sees a throw from anywhere in the
+run, including the preflight steps before the scheduler's own catch. It
+records the fatal and rethrows; a stop already recorded is left alone.
+
+### `scripts/auto.mjs`: `runStop.stopped(STOP_KINDS.signal, signal);`
+
+Before `killLanes`, which can take long enough for an impatient second kill.
+
 ### `scripts/auto.mjs`: `const signalHandlers = [];`
 
 Kept, so a fatal can take them off again (#146): see the catch below.

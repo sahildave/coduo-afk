@@ -105,7 +105,7 @@ import { noteLaneDefect, recordIntegrationDefect, recordLaneDefect, renderMidRun
 import { lessonCounts, partitionDeferred, partitionFixed, readCloseoutGate, renderMinorsComment, renderUnpassedLanes, unpassedLanes, unpassedTaskIds } from "./fixer.mjs";
 import { isBaselineInertPath } from "./sweep.mjs";
 import { recordBaseline, sharedGreenBaseline } from "./baseline-record.mjs";
-import { appendCloseRow, appendLaunchRow, recordGate } from "./measure.mjs";
+import { appendCloseRow, appendLaunchRow, recordGate, runStopRecorder, STOP_KINDS } from "./measure.mjs";
 import { GATE_HEARTBEAT_MS, gateWaitPath, quietHostLoad, readGateHolder, recordGateWait, renderGateWaits, waitForQuietHost, withGateLock } from "./gate-lock.mjs";
 import { restoreMain, runIntegration } from "./integrate.mjs";
 import { classifyGateFailure, earnsGateRerun, recordGateRerun } from "./supervisor.mjs";
@@ -856,7 +856,19 @@ const ALREADY_EXITED = /ESRCH/;
 
 const COMMENT_GONE = /\b404\b|not found/i;
 
-export const runAuto = async ({
+export const runAuto = async (options) => {
+  const runStop = runStopRecorder({ root: options.root ?? process.cwd() });
+  try {
+    return await runAutoUntilStop(options, runStop);
+  } catch (error) {
+    runStop.stopped(STOP_KINDS.fatal, firstLineOf(error));
+    throw error;
+  }
+};
+
+const firstLineOf = (error) => String(error?.message ?? error).split("\n")[0];
+
+const runAutoUntilStop = async ({
   config,
   dag,
   root = process.cwd(),
@@ -907,7 +919,7 @@ export const runAuto = async ({
     group: taskId ? `afk-lane-${taskId}` : event === "orchestrator_fatal" ? "afk-orchestrator-fatal" : "afk-supervisor",
     kind: event ?? "supervisor",
   }),
-}) => {
+}, runStop) => {
   {
     const refusal = herdrRefusal({ runtime, config });
     if (refusal) {
@@ -1047,6 +1059,7 @@ export const runAuto = async ({
   }
 
   const loaded = loadState();
+  const previousLaunch = loaded && { launchedAt: loaded.launchedAt ?? null, orchestratorPid: loaded.orchestratorPid ?? null };
   let state = loaded ?? initialRunState(dag, takenOver);
   if (!loaded && takenOver) saveState(state);
   if (loaded) {
@@ -1412,6 +1425,8 @@ export const runAuto = async ({
   }
 
   atomicWrite(lockPath, `${process.pid}\n`);
+  state.launchedAt = new Date().toISOString();
+  runStop.launched({ at: state.launchedAt, previous: previousLaunch });
   saveState(state);
   const release = () => {
     try {
@@ -1447,6 +1462,7 @@ export const runAuto = async ({
       say(
         "AUTO: preflight failed; no builders were spawned. Fix the above, then rerun.",
       );
+      runStop.stopped(STOP_KINDS.refused, `preflight: ${blockers.map((blocker) => firstLineOf(preflightLine(blocker))).join("; ")}`);
       state.orchestratorPid = null;
       saveState(state);
       release();
@@ -1479,6 +1495,7 @@ export const runAuto = async ({
     const login = spawnSync(auth.cli, auth.loginArgs, { stdio: "inherit" });
     if (login.status !== 0) {
       say("AUTO: login did not complete; aborting before any builder runs.");
+      runStop.stopped(STOP_KINDS.refused, `the ${auth.cli} login did not complete`);
       state.orchestratorPid = null;
       saveState(state);
       release();
@@ -1490,6 +1507,7 @@ export const runAuto = async ({
     const verdict = diskVerdict({ root, config, freeDisk });
     if (verdict.level === "refuse") {
       refuse(`AUTO: ${verdict.line}`);
+      runStop.stopped(STOP_KINDS.refused, verdict.line);
       state.orchestratorPid = null;
       try {
         saveState(state);
@@ -1550,6 +1568,7 @@ export const runAuto = async ({
     const handler = () => {
       if (exiting) return;
       exiting = true;
+      runStop.stopped(STOP_KINDS.signal, signal);
       killLanes();
       if (state.activeIntegrator?.integrationBase)
         try {
@@ -1679,6 +1698,7 @@ export const runAuto = async ({
       if (infisical) {
         say(`AUTO: ${infisical}`);
         say("AUTO: baseline gate not run; no builders were spawned.");
+        runStop.stopped(STOP_KINDS.refused, infisical);
         exitBeforeScheduler();
         return 1;
       }
@@ -1742,6 +1762,7 @@ export const runAuto = async ({
         : `AUTO: baseline check failed before scheduling: ${command}`);
       if (failures.length) say(failures.join("\n"));
       if (tail.length) say(tail.join("\n"));
+      runStop.stopped(STOP_KINDS.redGate, `baseline: ${command}`);
       exitBeforeScheduler();
       return 1;
     }
@@ -3018,7 +3039,7 @@ export const runAuto = async ({
 
   const refreshEpicPr = async (verifierReport, { passedCommit = null } = {}) => {
     try {
-      const { applyPrDelivery, ensureDraftPr, renderPrOutcome } = await import("./pr.mjs");
+      const { applyPrDelivery, ensureDraftPr, recordPrOpened, renderPrOutcome } = await import("./pr.mjs");
       const outcome = ensureDraftPr({
         root,
         repo: currentRepo(root),
@@ -3033,7 +3054,8 @@ export const runAuto = async ({
       const line = renderPrOutcome(outcome);
       if (line) say(`AUTO: ${line}`);
       for (const warning of outcome.warnings ?? []) say(`AUTO: ${warning}`);
-      if (applyPrDelivery(state, outcome)) saveState(state);
+      const changed = [applyPrDelivery(state, outcome), recordPrOpened(state, outcome, pr)];
+      if (changed.some(Boolean)) saveState(state);
     } catch (error) {
       say(`AUTO: could not refresh the epic's draft PR (${error.message}).`);
     }
@@ -3260,6 +3282,7 @@ export const runAuto = async ({
     close.reason = outcome.reason;
     close.closedAt ??= new Date().toISOString();
     saveState(state);
+    await prRefresh;
     await appendCloseRow({ root, once: true, say });
     await sweepEpicArtefacts();
     close.lifecycle = "closed";
@@ -3451,8 +3474,15 @@ export const runAuto = async ({
       say(`AUTO: ${parked.join(", ")} parked after a full disk during integration; free space, then restart.`);
       exitCode = 1;
     }
+    const outcomeAtStop = explicitTaskId ? null : epicOutcome(dag, state);
+    if (halted) runStop.stopped(STOP_KINDS.halt, halted);
+    else if (parked.length) runStop.stopped(STOP_KINDS.halt, `full disk during the integration of ${parked.join(", ")}`);
+    else if (outcomeAtStop?.status === "awaiting_acceptance" || (gatedReady.length && !["complete", "incomplete"].includes(outcomeAtStop?.status)))
+      runStop.stopped(STOP_KINDS.humanGate, `waiting on ${[...gatedReady, ...(outcomeAtStop?.awaiting ?? [])].join(", ")}`);
+    else runStop.stopped(STOP_KINDS.finished, outcomeAtStop?.reason ?? `task ${explicitTaskId}`);
   } catch (error) {
-    const message = String(error?.message ?? error).split("\n")[0];
+    const message = firstLineOf(error);
+    runStop.stopped(STOP_KINDS.fatal, message);
     const at = new Date().toISOString();
     try {
       notify("orchestrator exited", `${at}: ${message}`, "orchestrator_fatal");
