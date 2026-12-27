@@ -20,7 +20,7 @@ import { BROKER_LOG_FILE } from './permission-broker.mjs';
 
 const LIMIT_RE = /(session[ _]limit|usage[ _]limit|rate[ _]limit|quota[ _]exceeded|too many requests|agent[ _]limit|resets? (at )?\d)/i;
 
-const statusPaths = (cwd) => parseStatusPaths(run('git status --porcelain -uall', { cwd }).stdout);
+const statusPaths = (cwd) => parseStatusPaths(run('git status --porcelain --no-renames -uall', { cwd }).stdout);
 
 const TREE_LISTING_MAX_BYTES = 256 * 1024 * 1024;
 
@@ -476,7 +476,7 @@ export const runBuilder = async ({ root, config, task, worktree, branch, baseSha
   const readSibling = (file) => {
     try { return readFileSync(resolve(worktree, file), 'utf8'); } catch { return ''; }
   };
-  const unrunTests = unregisteredTestScripts(produced, manifestText, config.testScripts ?? DEFAULT_TEST_SCRIPTS, readSibling);
+  const unrunTests = unregisteredTestScripts(produced.filter((file) => existsSync(resolve(worktree, file))), manifestText, config.testScripts ?? DEFAULT_TEST_SCRIPTS, readSibling);
   const needsHumanAction = [...protectedActionItems(protectedFiles), ...unrunTestActionItems(unrunTests)];
   const checksInvalidated = checksInvalidatedBy(protectedFiles);
 

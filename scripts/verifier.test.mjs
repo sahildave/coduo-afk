@@ -2366,3 +2366,12 @@ test("collectReach finds an integrated lane's out-of-scope files after its branc
   assert.match(prompt, /not checked for #2/);
   rmSync(repo, { recursive: true, force: true });
 });
+
+test("the verifier prompt caps a lane's out-of-scope paths and counts the rest", () => {
+  const paths = Array.from({ length: 10000 }, (_, i) => `gen/file-${i}.js`);
+  const prompt = rolePrompt(roleFor("verifier"), null, {
+    epic: { id: 9 }, branch: "main", schema: "{}", criteria: [], tasks: [], reach: { undeclaredWrites: [{ taskId: "1", paths }] },
+  });
+  assert.match(prompt, /- #1: `gen\/file-0\.js`, .*`gen\/file-24\.js` and 9975 more$/m);
+  assert.ok(!prompt.includes("gen/file-25.js"));
+});

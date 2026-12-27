@@ -120,7 +120,8 @@ would hide every unowned file in the epic.
 
 The closeout is posted as one GitHub comment, which GitHub refuses above 65,536
 characters. A lane that commits a generated folder must not cost the epic its
-whole closeout. The full list stays in `verification.json`.
+whole closeout. The full list stays in `verification.json`. The closeout reviewer's
+prompt (`renderReachBlock`) uses the same cap, so it cannot fill that agent's context.
 
 ### `scripts/reach.mjs`: `export const untouchedAllowed = (allowedPaths, changedFiles) =>`
 

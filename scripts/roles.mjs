@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { worktreeRoot } from './worktree.mjs';
 import { defaultPromptPath, promptFor } from './prompts.mjs';
 import { planReviewPrompt } from './plan-review.mjs';
+import { listed } from './reach.mjs';
 
 export const CWD = '<cwd>';
 
@@ -115,7 +116,7 @@ const renderReachBlock = (reach) => {
     '',
     undeclared.length
       ? `Lanes that kept an edit outside their declared paths (${undeclared.length}):\n${undeclared
-        .map((entry) => `- #${entry.taskId}: ${entry.paths.map((p) => `\`${p}\``).join(', ')}`).join('\n')}`
+        .map((entry) => `- #${entry.taskId}: ${listed(entry.paths.map((p) => `\`${p}\``))}`).join('\n')}`
       : 'Out-of-scope writes: none recorded.',
     ...(unchecked.length
       ? [`Out-of-scope writes were not checked for #${unchecked.join(', #')}: no Allowed paths on the ticket, or a salvaged lane.`]

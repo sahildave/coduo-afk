@@ -6,6 +6,7 @@ import { cpus, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { GH_NO_PULLS_ROUTE, ghIssueRoutes, ghRepoRoute, writeConfig } from "./test-helpers.mjs";
+import { outsideTicketPaths } from "./lib.mjs";
 import { parseEpicBlock } from "./epic-spec.mjs";
 import { LEDGER_RELATIVE, addEntry } from "./ledger.mjs";
 import {
@@ -207,14 +208,14 @@ test("a ticket's Swift files and capitalised folders count as its paths", () => 
   assert.deepEqual(declaredPaths("- `apps/Reader/Sources/PageView.swift`"), ["apps/Reader/Sources/PageView.swift"]);
   assert.deepEqual(declaredPaths("- apps/Reader/Sources/PageView.swift"), ["apps/Reader/Sources/PageView.swift"]);
   assert.deepEqual(declaredPaths("- `apps/CalmReader/**`"), ["apps/CalmReader"]);
-  assert.deepEqual(declaredPaths("- `Packages/Reader/**`, `Sources/App/*.swift`"), ["Packages/Reader", "Sources/App"]);
+  assert.deepEqual(declaredPaths("- `Packages/Reader/**`, `Sources/App/*.swift`"), ["Packages/Reader", "Sources/App/*.swift"]);
   assert.deepEqual(declaredPaths("- `apps/CalmReader`\n- `apps/calm/App/`"), ["apps/CalmReader", "apps/calm/App"]);
 });
 
-test("a ticket's Swift extension files and Swift name globs keep their folder", () => {
+test("a ticket's Swift extension files and Swift name globs keep their whole name", () => {
   assert.deepEqual(declaredPaths("- `apps/Reader/Sources/View+Extras.swift`"), ["apps/Reader/Sources/View+Extras.swift"]);
-  assert.deepEqual(declaredPaths("- `apps/Reader/Sources/Page*.swift`"), ["apps/Reader/Sources"]);
-  assert.deepEqual(declaredPaths("- `apps/Reader/Page*View.swift`, `apps/Reader/Tests/**`"), ["apps/Reader", "apps/Reader/Tests"]);
+  assert.deepEqual(declaredPaths("- `apps/Reader/Sources/Page*.swift`"), ["apps/Reader/Sources/Page*.swift"]);
+  assert.deepEqual(declaredPaths("- `apps/Reader/Page*View.swift`, `apps/Reader/Tests/**`"), ["apps/Reader/Page*View.swift", "apps/Reader/Tests"]);
 });
 
 test("a ticket's {a,b} glob counts as one path per alternative", () => {
@@ -240,6 +241,32 @@ test("a ticket's unquoted capitalised folders and files count beside its quoted 
   ]);
 });
 
+const strays = (section, files) => outsideTicketPaths(files, { ticketPaths: ticketPaths(`## Allowed paths\n${section}\n`) });
+
+test("a bracketed, grouped or $param path allows itself and not the folder around it", () => {
+  for (const path of ["src/app/[id]/page.tsx", "src/app/[[...slug]]/page.tsx", "src/app/(shop)/page.tsx", "src/routes/$id.tsx"]) {
+    const sibling = `${path.split("/").slice(0, 2).join("/")}/billing/page.tsx`;
+    assert.deepEqual(strays(`- \`${path}\``, [path, sibling]), [sibling], path);
+    assert.deepEqual(strays(`- ${path}, the page`, [path, sibling]), [sibling], `unquoted ${path}`);
+  }
+  assert.deepEqual(strays("- `src/app/[id]/`", ["src/app/[id]/a/b.tsx", "src/app/i/b.tsx"]), ["src/app/i/b.tsx"]);
+});
+
+test("a glob in the middle of a path allows only what it matches, at any depth including none", () => {
+  const files = ["src/a.test.ts", "src/x/y/b.test.ts", "src/x/y/b.ts"];
+  assert.deepEqual(strays("- `src/**/*.test.ts`", files), ["src/x/y/b.ts"]);
+  assert.deepEqual(strays("- src/**/*.test.ts", files), ["src/x/y/b.ts"]);
+  assert.deepEqual(strays("- `src/**/*`", files), []);
+  assert.deepEqual(strays("- `scripts/foo*.mjs`", ["scripts/foobar.mjs", "scripts/bar.mjs"]), ["scripts/bar.mjs"]);
+  assert.deepEqual(strays("- `packages/*/src/**`", ["packages/a/src/x/y.ts", "packages/a/test/y.ts"]), ["packages/a/test/y.ts"]);
+});
+
+test("a quoted root file with no known extension counts when it leads its line, and not in prose", () => {
+  assert.deepEqual(strays("- `Dockerfile`, `go.mod` and `.gitignore`: the build", ["Dockerfile", "go.mod", ".gitignore", "x.js"]), ["x.js"]);
+  assert.deepEqual(declaredPaths("- `src/lib/**`, for the `Button` component"), ["src/lib"]);
+  assert.deepEqual(ticketPaths("## Allowed paths\n- `none`\n"), ["**"]);
+});
+
 test("and/or and Preview/Production are not a ticket's paths, quoted or not", () => {
   for (const words of ["and/or", "Preview/Production"]) {
     assert.deepEqual(declaredPaths(`- \`src/lib/**\`, ${words} the rest`), ["src/lib"], words);
@@ -248,7 +275,7 @@ test("and/or and Preview/Production are not a ticket's paths, quoted or not", ()
 });
 
 test("a glob, a spaced path or a URL never leaves a cut-off capitalised path", () => {
-  assert.deepEqual(declaredPaths("- `src/lib/**`\n- apps/Reader/Page*.plist"), ["src/lib"]);
+  assert.deepEqual(declaredPaths("- `src/lib/**`\n- apps/Reader/Page*.plist"), ["apps/Reader/Page*.plist", "src/lib"]);
   assert.deepEqual(declaredPaths("- `src/lib/**`\n- `apps/My Reader/Assets/`"), ["src/lib"]);
   assert.deepEqual(declaredPaths("- `src/lib/**`, see https://example.com/Docs/Guide/"), ["src/lib"]);
 });

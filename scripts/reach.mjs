@@ -71,7 +71,7 @@ const unclaimedNewFiles = (dag, verifications) => {
 
 const LISTED_PATHS_MAX = 25;
 
-const listed = (entries) => entries.slice(0, LISTED_PATHS_MAX).join(", ")
+export const listed = (entries) => entries.slice(0, LISTED_PATHS_MAX).join(", ")
   + (entries.length > LISTED_PATHS_MAX ? ` and ${entries.length - LISTED_PATHS_MAX} more` : "");
 
 export const renderScopeSection = (dag, state) => {

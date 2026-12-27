@@ -53,9 +53,52 @@ const braceAlternatives = (glob) => {
 const expandBraces = (text) => text.replace(/`([^`\n]*\{[^`\n]*)`/g, (_, glob) =>
   braceAlternatives(glob).map((path) => `\`${path}\``).join(" "));
 
+const QUOTED_OR_BARE_TOKEN = /`([^`\n]*)`|(?<!\S)([\w.][^\s`]*)/g;
+const PATTERN_CHARACTERS_ONLY = /^[\w./+*?[\]()$@~-]+$/;
+const STARTS_LIKE_A_PATTERN = /^[\w.*[(]/;
+const CUT_BY_CHECK_PATHS = /[*?[\]()$@~]/;
+const WHOLE_FOLDER = /\/(?:\*\*)?$/;
+const BOLD_CLOSER = /[^/*]\*\*$/;
+const LEADING_QUOTED_LIST = /^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)?((?:`[^`\n]+`[ \t,;]*(?:(?:and|or)[ \t]+)?)+)/gm;
+const ROOT_NAME = /^[\w.*][\w.*-]*$/;
+
+const isCutPattern = (path) => path.includes("/") && PATTERN_CHARACTERS_ONLY.test(path) && STARTS_LIKE_A_PATTERN.test(path)
+  && CUT_BY_CHECK_PATHS.test(path.replace(WHOLE_FOLDER, "")) && !BRANCH_SHAPED.test(path);
+
+const splitCutPatterns = (text) => {
+  const patterns = [];
+  const rest = text.replace(QUOTED_OR_BARE_TOKEN, (whole, quoted, bare) => {
+    if (bare && BOLD_CLOSER.test(bare)) return whole;
+    const path = (quoted?.trim() ?? bare.replace(/[.,;:]+$/, "")).replace(/^\.\//, "");
+    if (!isCutPattern(path)) return whole;
+    patterns.push(path);
+    return " ";
+  });
+  return { patterns, rest };
+};
+
+const leadingRootNames = (text) => [...text.matchAll(LEADING_QUOTED_LIST)]
+  .flatMap(([, list]) => [...list.matchAll(/`([^`]+)`/g)].map(([, name]) => name.trim()))
+  .filter((name) => ROOT_NAME.test(name) && !ALTERNATIVE_WORDS.has(name.toLowerCase()));
+
+const withZeroDepth = (pattern) => {
+  const at = pattern.indexOf("**/");
+  if (at === -1) return [pattern];
+  const head = pattern.slice(0, at);
+  return withZeroDepth(pattern.slice(at + 3)).flatMap((tail) => [`${head}**/${tail}`, `${head}${tail}`]);
+};
+
+const allowedBy = (path) => {
+  const folder = path.replace(WHOLE_FOLDER, "");
+  const namesFilesOnly = folder === path && /[*?]/.test(path.split("/").at(-1));
+  return withZeroDepth(folder).flatMap((pattern) => (namesFilesOnly ? [pattern] : [pattern, `${pattern}/**`]));
+};
+
 export const ticketPaths = (body) => {
-  const declared = checkPaths(expandBraces(sectionNamed(body, "allowed paths") ?? ""), { declared: true });
-  return declared.length ? declared.flatMap((path) => [path, `${path}/**`]) : ["**"];
+  const text = expandBraces(sectionNamed(body, "allowed paths") ?? "");
+  const { patterns, rest } = splitCutPatterns(text);
+  const declared = [...new Set([...checkPaths(rest, { declared: true }), ...patterns, ...leadingRootNames(text)])].sort();
+  return declared.length && !declared.includes("**") ? declared.flatMap(allowedBy) : ["**"];
 };
 
 const withLaneChecks = (checks, spec) => [...new Set([...(checks ?? []), ...(spec.laneChecks ?? [])])];
