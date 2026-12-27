@@ -657,13 +657,13 @@ never in any tree a gate reads, and needs no gitignore rule either way.
 
 One ref per task rather than one shared `refs/notes/afk` because lanes commit
 concurrently and `git notes add` takes a lock on its ref: two lanes landing in
-the same second would lose one note, and a lost note is a lane rebuilt on the
+the same second would lose one note, and a lost note is a lane re-checked on the
 next restart. Deleted with the branch (`removeTaskWorktree`, `pruneLanes`);
 an unmerged branch keeps its note, because that is its salvage record.
 
 The note is read off the branch TIP. Nothing in the runner adds a commit to
 a task branch after the builder's — keep it that way, or attach the note to
-the new tip too: a verified lane whose note sits on an ancestor is rebuilt.
+the new tip too: a verified lane whose note sits on an ancestor goes through a builder and its checks again.
 A human's fix on top is the case `afk salvage` (scripts/salvage.mjs) covers:
 it re-runs the checks at the new tip and attaches a fresh note there.
 

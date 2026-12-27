@@ -381,7 +381,7 @@ Gates are claimed only when the epic had some: `awaiting` is empty here, so any 
 
 Is a lane's recorded verification one the restart path may integrate on?
 
-Read off the task branch's note (`readLaneVerification`) when `afk auto` starts and finds a committed lane it has no `ready_to_integrate` for — an orchestrator that died between the lane's commit and its state save, or a plain restart. Null (no note, or one that does not parse) is NOT verified: the branch is kept as a recovery patch and rebuilt, never merged on trust.
+Read off the task branch's note (`readLaneVerification`) when `afk auto` starts and finds a committed lane it has no `ready_to_integrate` for — an orchestrator that died between the lane's commit and its state save, or a plain restart. Null (no note, or one that does not parse) is NOT verified: the branch is saved as a recovery patch and the next builder continues from it (#26), so it passes the lane checks again; never merged on trust.
 
 ### `scripts/scheduler.mjs`: `(verification.agentExitCode === 0 || Boolean(verification.salvage)) &&`
 

@@ -1048,7 +1048,7 @@ const cliEpic = async ({
     });
     const prLog = renderPrOutcome(prOutcome);
     if (prLog) console.log(prLog);
-    persistPrDelivery(runRoot, prOutcome);
+    persistPrDelivery(runRoot, prOutcome, { mode: pr });
   }
 
   try {

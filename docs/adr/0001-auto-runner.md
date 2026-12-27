@@ -444,6 +444,32 @@ before state.json was updated. Never delete or reset an ahead branch blindly.
 Passed lanes this sweep already looked at, so `retryPassedCleanup` below
 does not run the same cleanup (and `finish` hook) a second time.
 
+### `scripts/auto.mjs`: `const keptBranch = { branch, commits, sha: tip, baseSha: base };`
+
+A tip with no verification note is a person's commit or an interrupted builder's, and
+nothing tells the two apart. It used to be rebuilt from scratch, with its patch saved where
+nobody read it. Continuing from a crashed builder's half-finished commit is the cheaper
+error: the lane checks still stand between it and the run branch. A tip whose note says its
+checks do not count is still rebuilt, so a reverted manifest edit is reported again.
+
+### `scripts/auto.mjs`: `if (tip === state.tasks[id].keptBranch?.sha && FAILED_WITH_KEPT_BRANCH.has(state.tasks[id].lifecycle)) continue;`
+
+A lane that already failed from this very tip stays failed until `afk reset`, as any
+failed lane does. A new commit on top moves the tip and is picked up.
+
+### `scripts/auto.mjs`: `if (tipIsNew) state.tasks[id].retryAt = null;`
+
+A lane stopped by a far quota limit is `infra_failed` with `retryAt` at the reset, and the
+scheduler waits for a `pending` task. Made `pending` with that time kept, a hand commit held
+the run open for days. A new commit is a person asking for another try now, as `afk reset` is.
+Fail direction: one early try into the limit, which stops the lane again. A tip the sweep has
+already kept leaves the wait alone.
+
+### `scripts/auto.mjs`: `if (worktreeGone && (verification || tip === state.tasks[id].commitSha)) continue;`
+
+A branch whose worktree was deleted is kept too, or the next builder would reset it.
+A verified one is left to the `ready_to_integrate` block below.
+
 ### `scripts/auto.mjs`: `if (lifecycleOf(task, state) === "no-op") {`
 
 A no-op ruling outranks the lane left behind (#40): a failed merge keeps its
@@ -578,6 +604,16 @@ with the fatal handler below, which used to leave them all running.
 The integrator's checks ran in the root checkout, not in its lane, so
 whatever they booted there is torn down where it was created.
 
+### `scripts/auto.mjs`: `export const runAuto = async (options) => {`
+
+(#28) The wrapper is the one place that sees a throw from anywhere in the
+run, including the preflight steps before the scheduler's own catch. It
+records the fatal and rethrows; a stop already recorded is left alone.
+
+### `scripts/auto.mjs`: `runStop.stopped(STOP_KINDS.signal, signal);`
+
+Before `killLanes`, which can take long enough for an impatient second kill.
+
 ### `scripts/auto.mjs`: `const signalHandlers = [];`
 
 Kept, so a fatal can take them off again (#146): see the catch below.
@@ -699,7 +735,7 @@ integration closes the epic as incomplete over work that is verified and intact.
 A lane parked for a disk-full restart means this run is NOT done, and a
 wrapper reading exit 0 would say it was.
 
-### `scripts/auto.mjs`: `const message = String(error?.message ?? error).split("\n")[0];`
+### `scripts/auto.mjs`: `const message = firstLineOf(error);`
 
 `agent-auto.log` exists because the runner is designed to be started and
 walked away from, so every message that ENDS a run belongs in it. Until

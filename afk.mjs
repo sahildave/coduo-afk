@@ -430,8 +430,9 @@ export const HELP_SECTIONS = {
                                when the builder's note does not parse, or when
                                the worktree has uncommitted changes (commit
                                them on the lane branch first).
-                               \`afk reset\` instead would rebuild it. A
-                               hand-made commit meets only these checks and the
+                               Without it, the next start gives a hand-made
+                               commit to a new builder to continue from. A
+                               salvaged commit meets only these checks and the
                                post-merge gate, not the builder's protected-path
                                and lane-boundary checks.
                                  --root=<path>        run against this checkout
