@@ -221,9 +221,10 @@ number.
 | Artifact | Path |
 | --- | --- |
 | Verifier prompt and stream | `.afk/verifier/<epic>/prompt.md`, `stream.jsonl` |
-| Verifier report | `.afk/verifier/<epic>/report.json`, `report.md`, `review.md` |
+| Verifier report | `.afk/verifier/<epic>/report.json`, `report.md`, `review.md` (the latest pass) |
 | Fixer prompt and stream | `.afk/fixer/<epic>/prompt.md`, `stream.jsonl` |
-| Fixer report | `.afk/fixer/<epic>/report.json` |
+| Fixer report | `.afk/fixer/<epic>/report.json` (the latest pass) |
+| Every pass's own copy | `report-<N>.json` beside each `report.json`, `report-<N>.md` and `review-<N>.md` for the verifier, `closeout-<N>.md` for the closeout |
 | Fix gate result | `.afk/fixer/<epic>/gate.json` |
 | Rendered closeout | `.afk/epic-close/<epic>/closeout.md` |
 | Run-account comment, as posted | `.afk/epic-close/<epic>/pr-comment.md` |
@@ -233,6 +234,12 @@ number.
 | Verifier nudge prompt and stream, when one was sent | `.afk/verifier/<epic>/nudge.md`, `stream-nudge.jsonl` |
 | Reflector prompt, stream, draft | `.afk/reflect/<epic>/` |
 | The reflection itself | `<runner>/docs/reflection/<project>/epic-<id>.md` |
+
+A later pass never overwrites an earlier pass's numbered file. From the second
+pass on, a report's `landedSince` names the commits since the previous pass's
+head that are not the runner's own: not its status, ledger or sweep commits, not
+a lane it merged, and not the closeout fixer's commit. `commits: null` means git
+could not list them.
 
 The reflection is the one artifact that does not land in the project. It goes in
 the runner's repository, under a folder named for the project, because that is
@@ -275,8 +282,10 @@ The closeout ends with a branch, a PR, two comments and a closed epic. Four
 things are deliberately left undone:
 
 - **The lanes' screenshots.** A lane saves them to `.agents/evidence/<id>/`
-  because lanes do not publish, and the close sweep takes that folder off the
-  branch. The Orchestrator reads the files from the commit
+  because lanes do not publish, and the close sweep takes the files the
+  closeout review read off the branch. Evidence committed after that review,
+  which is what the fixer writes, stays; the log names each file, and removing
+  it once it is published is yours. The Orchestrator reads the files from the commit
   before the sweep and publishes them in the PR's Artifacts tab with
   `gh pr-artifact`. The commands are in `coduo-implement`'s
   `references/evidence.md`. The runner publishes nothing itself.

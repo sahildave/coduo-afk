@@ -12,6 +12,7 @@ import { lastJsonBlock, readVerifierReport, verifierReportCounts } from "./verif
 import { gitMetadataDirs, taskBranch } from "./worktree.mjs";
 import { changedPaths } from "./lane-context.mjs";
 import { isBaselineInertPath } from "./sweep.mjs";
+import { commitsLandedSince, passFileName, renderLandedSince, startPass } from "./pass-reports.mjs";
 
 export const FIXER_REPORT_VERSION = 1;
 
@@ -554,11 +555,13 @@ export const lessonCounts = (report) => {
 export const renderFixerMarkdown = (report, { heading = "## Closeout fixes" } = {}) => {
   if (!report) return `${heading}\n\n_No fix pass ran._`;
   const unattempted = unattemptedNote(report);
+  const landed = renderLandedSince(report.landedSince);
   if (report.status === "nothing_to_do")
     return `${heading}\n\n_The review found nothing a fix pass is allowed to change._${
       unattempted ? `\n\n_Not attempted — ${unattempted}._` : ""
-    }`;
+    }${landed ? `\n\n${landed}` : ""}`;
   const lines = [heading, ""];
+  if (landed) lines.push(landed, "");
   if (report.summary) lines.push(report.summary, "");
   for (const problem of report.problems ?? []) lines.push(`> ⚠️ ${problem}`, "");
   const fixedParts = partitionFixed(report);
@@ -739,6 +742,12 @@ export const fixerStateRecord = (report) => {
 
 export const fixerDir = (root, epicId) => resolve(root, ".afk", "fixer", String(epicId ?? "epic"));
 export const fixerReportPath = (root, epicId) => resolve(fixerDir(root, epicId), "report.json");
+
+export const writeFixerReport = (root, epicId, report) => {
+  const body = `${JSON.stringify(report, null, 2)}\n`;
+  if (report.pass) atomicWrite(resolve(fixerDir(root, epicId), passFileName("report.json", report.pass)), body);
+  atomicWrite(fixerReportPath(root, epicId), body);
+};
 
 export const readFixerReport = (root, epicId) => {
   const path = fixerReportPath(root, epicId);
@@ -1157,9 +1166,13 @@ export const runFixer = async ({
   const unknownNotQueued = unqueuedUnknownCriteria(review, { skipTasks });
   const dir = fixerDir(root, epic.id);
   ensureDir(dir);
+  const landedSince = commitsLandedSince({ root, since: readFixerReport(root, epic.id)?.head, head });
+  const pass = startPass(dir, ["report.json"]);
   if (!items.length) {
     const report = {
       version: FIXER_REPORT_VERSION,
+      pass,
+      landedSince,
       ranAt: ranAt ?? new Date().toISOString(),
       reviewHead: review.head ?? null,
       head,
@@ -1175,7 +1188,7 @@ export const runFixer = async ({
       rawPath: null,
       rawTail: "",
     };
-    atomicWrite(fixerReportPath(root, epic.id), `${JSON.stringify(report, null, 2)}\n`);
+    writeFixerReport(root, epic.id, report);
     return report;
   }
 
@@ -1228,7 +1241,7 @@ export const runFixer = async ({
     reviewHead: review.head ?? null,
     streamPath,
   });
-  report.modelCheck = modelCheck(raw);
-  atomicWrite(fixerReportPath(root, epic.id), `${JSON.stringify(report, null, 2)}\n`);
+  Object.assign(report, { pass, landedSince, modelCheck: modelCheck(raw) });
+  writeFixerReport(root, epic.id, report);
   return report;
 };

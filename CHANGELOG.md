@@ -2,6 +2,12 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **Every closeout and fix pass keeps its own report (2026-12-27).**
+  A second pass in one epic wrote over the first one's report. Each pass now also writes `report-<N>.json` in `.afk/verifier/<epic>/` and `.afk/fixer/<epic>/` (with `report-<N>.md` and `review-<N>.md` for the review), and each close writes `.afk/epic-close/<epic>/closeout-<N>.md`. The names without a number are still the latest pass, so scripts that read them need no change. Each report has a new `landedSince` field, and its Markdown a line, naming the commits since the previous pass that are not the runner's own. The reflection reads the earlier passes too. No config change.
+
+- **The closeout sweep keeps evidence committed after the review (2026-12-27).**
+  It deleted the evidence the closeout fixer had just committed. Files under `.agents/evidence/<id>/` committed after the closeout review's head now stay on the branch and are named in the log and in `epicClose.sweep.kept`, so an epic PR can carry them: publish them and remove them before you merge. If git cannot compare the branch with the review's head, nothing is swept. No config change.
+
 - **A closeout that runs before every task has finished is labelled provisional (2026-12-27).**
   When the scheduler idles because a lane failed and others wait on it, the runner still reviews, fixes and posts, and the posts read like the final review. While any task is neither `passed` nor a confirmed `no-op`, including a `gate: after` task that awaits acceptance, the PR body, the PR run-account comment, the epic closeout comment and the minor-findings checklist now open with `Provisional closeout.` and name the unfinished tasks. A closeout of a finished epic reads as before. No config change.
 

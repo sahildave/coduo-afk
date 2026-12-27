@@ -363,13 +363,25 @@ URL keeps resolving after the path leaves the tree.
 
 The prefixes an epic's artefacts live under, keyed by task id.
 
-### `scripts/sweep.mjs`: `export const sweepRunArtefacts = ({ root, epicId, ids }) => {`
+### `scripts/sweep.mjs`: `const evidenceCommittedAfter = ({ root, reviewHead }) => {`
+
+Evidence committed after the closeout review's head is the closeout fixer's,
+and no review has read it. One close deleted fifteen such files 25 seconds
+after they were written, one of them the only record of an unmet criterion
+(#13). So they stay on the branch, and the sweep line names them.
+
+FAIL DIRECTION: closed. If git cannot compare the review's head with the tip,
+nothing is swept and the reason is logged: leftover files are clutter, a
+deleted record is lost from the tree the owner reads. With no review head at
+all (the review never ran) everything is swept as before, because the fixer
+does not run without a review.
+
+### `scripts/sweep.mjs`: `export const sweepRunArtefacts = ({ root, epicId, ids, reviewHead = null }) => {`
 
 Remove the tracked artefacts for `ids` from the working tree and the index,
 and commit the removal on the current branch — one commit, only those paths.
 
-Idempotent: a path with nothing tracked under it is skipped
-(`--ignore-unmatch`), and a sweep with nothing to remove commits nothing. So a
+Idempotent: only tracked files are removed, and a sweep with nothing to remove commits nothing. So a
 close that re-enters after a crash costs no second commit. Untracked files
 under a swept directory are left alone: they were never on the branch.
 
@@ -379,8 +391,8 @@ a commit that fails AFTER `git rm` — the removal is put back, because a
 staged deletion left behind is absorbed by the next un-pathspec'd
 `flushStatuses` commit under a subject that says nothing about it.
 
-@param {{root: string, epicId: string|null, ids: string[]}} args
-@returns {{removed: string[], commit: string|null, problem: string|null}}
+@param {{root: string, epicId: string|null, ids: string[], reviewHead?: string|null}} args
+@returns {{removed: string[], commit: string|null, problem: string|null, kept?: string[]}}
 
 ### `scripts/sweep.mjs`: `const commit = run(`
 
@@ -388,9 +400,10 @@ Pathspec-limited to the files just removed, so anything else already
 staged is neither swept up into this commit nor disturbed. The FILES, not
 the directories: `git commit -- <dir>/` refuses a directory nothing is
 tracked under, and a lane that wrote `.afk-runs/<id>/` but no evidence is
-the common case.
+the common case. `--literal-pathspecs`, because a file named `*.md` would
+otherwise take a kept file with it.
 
-### `scripts/sweep.mjs`: `` run(`git checkout -q HEAD -- ${pathspec}`, { cwd: root }); ``
+### `scripts/sweep.mjs`: `` run(`git --literal-pathspecs checkout -q HEAD -- ${pathspec}`, { cwd: root }); ``
 
 Index and working tree both, from HEAD: the artefacts go back to exactly
 where they were before this ran.

@@ -107,6 +107,7 @@ import {
 import { noteLaneDefect, recordIntegrationDefect, recordLaneDefect, renderMidRunDefects } from "./defects.mjs";
 import { fixedByTitle, lessonCounts, partitionDeferred, partitionFixed, provisionalNotice, readCloseoutGate, readFixerReport, renderMinorsComment, renderUnpassedLanes, reviewItemsForOwner, unpassedLanes, unpassedTaskIds } from "./fixer.mjs";
 import { isBaselineInertPath } from "./sweep.mjs";
+import { passFileName, startPass } from "./pass-reports.mjs";
 import { recordBaseline, sharedGreenBaseline } from "./baseline-record.mjs";
 import { appendCloseRow, appendLaunchRow, recordGate } from "./measure.mjs";
 import { GATE_HEARTBEAT_MS, gateWaitPath, quietHostLoad, readGateHolder, recordGateWait, renderGateWaits, waitForQuietHost, withGateLock } from "./gate-lock.mjs";
@@ -2861,7 +2862,7 @@ export const runAuto = async ({
     }
     const reopened = fixer.reopenSetAsideReport(fixReport, setAside, { unproven, unchecked, failed });
     if (reopened !== fixReport) {
-      atomicWrite(fixer.fixerReportPath(root, epicId), `${JSON.stringify(reopened, null, 2)}\n`);
+      fixer.writeFixerReport(root, epicId, reopened);
       close.fixer = fixer.fixerStateRecord(reopened);
       if (!setAside && !unchecked) {
         if (unproven.length) say(`AUTO: ${unproven.join(", ")} claimed fixed with no proof command; left open.`);
@@ -3140,6 +3141,7 @@ export const runAuto = async ({
             root,
             epicId: normalizeId(dag.epic?.id ?? null),
             ids: dag.tasks.map((task) => normalizeId(task.id)),
+            reviewHead: close.verifier?.head ?? null,
           });
       say(`AUTO: ${renderSweepLine(sweep)}`);
     } catch (error) {
@@ -3283,9 +3285,12 @@ export const runAuto = async ({
     stageMinors(report);
     const closeoutPath = resolve(closeDir, "closeout.md");
     const markdown = renderCloseout(dag, state, report, fixReport);
+    const keptCloseoutPath = resolve(closeDir, passFileName("closeout.md", startPass(closeDir, ["closeout.md"])));
+    atomicWrite(keptCloseoutPath, markdown);
     atomicWrite(closeoutPath, markdown);
     close.closeout = {
       path: closeoutPath,
+      keptPath: keptCloseoutPath,
       renderedAt: new Date().toISOString(),
       head: headSha(root),
       issueCommentedAt: null,

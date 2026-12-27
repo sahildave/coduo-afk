@@ -4,9 +4,9 @@ import { fetchSavedAttempts, listRetryStarts } from "./worktree.mjs";
 
 const FETCH_TIMEOUT_MS = 300_000;
 const REF_NOT_FOUND = 2;
-const MERGE_SUBJECT = /^Merge task (\S+?)(?::|$)/;
-const LANE_SUBJECT = /^task (\S+): /;
-const STATUS_SUBJECT = /^afk: update task status \((.+)\)$/;
+export const MERGE_SUBJECT = /^Merge task (\S+?)(?::|$)/;
+export const LANE_SUBJECT = /^task (\S+): /;
+export const STATUS_SUBJECT = /^afk: update task status \((.+)\)$/;
 
 const gitLines = (root, command, exec) => {
   const result = exec(`git ${command}`, { cwd: root, maxBuffer: 64 * 1024 * 1024 });
