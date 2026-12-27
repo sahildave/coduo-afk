@@ -120,7 +120,7 @@ const ACTION_ARGS = {
   ledger: '`{"type": "<lowercase slug such as constraint, gotcha or api-shape>", "source": "<task id that found it>", "text": "<the finding>", "appliesTo": ["<task id that should see it>"]}`; only `appliesTo` is optional',
 };
 
-const supervisorCanCorrect = (name, args) => name !== "run" || ids(args?.taskId).length === 0;
+const supervisorCanCorrect = (name) => name === "ledger";
 
 const PROPOSED_ARGS_LOG_MAX = 2_000;
 export const proposedArgs = (entry) =>
@@ -154,7 +154,7 @@ export const supervisorCommands = (decision, { dagPath = null } = {}) => {
         command: name,
         why: `\`${name}\` was proposed without the arguments it needs: ${ACTION_ARGS[name]}`,
         args,
-        malformed: supervisorCanCorrect(name, action?.args),
+        malformed: supervisorCanCorrect(name),
       });
       continue;
     }
@@ -732,7 +732,7 @@ export const renderUnrecordedVerdict = (verdict, refused) => [
   ...(verdict.reasoning ? [`**Why:** ${withoutPings(verdict.reasoning)}`] : []),
   ...refused.flatMap((entry) => [
     `Refused \`${entry.command}\`: ${withoutPings(entry.why)}. It proposed:`,
-    `    ${JSON.stringify(entry.args ?? {})}`,
+    `    ${clip(JSON.stringify(entry.args ?? {}), PROPOSED_ARGS_LOG_MAX)}`,
   ]),
 ].join("\n\n").concat("\n");
 

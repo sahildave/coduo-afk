@@ -230,6 +230,8 @@ test("only a refusal the supervisor can correct costs a second session", async (
   for (const action of [
     { command: "pass", args: { taskId: "14" } },
     { command: "run", args: { taskId: "14" } },
+    { command: "run", args: {} },
+    { command: "reset", args: {} },
     ledgerAction(CORRECT_ARGS),
   ]) {
     const { sessions } = await judge(t, verdictWith(action));
@@ -255,4 +257,12 @@ test("a ledger action the ledger itself would reject is refused before it is que
     assert.deepEqual(commands, [], JSON.stringify(args));
     assert.equal(refused[0].malformed, true);
   }
+});
+
+test("the issue comment clips the proposed arguments, so a long one cannot push it past GitHub's limit", () => {
+  const body = supervisor.renderUnrecordedVerdict(
+    { event: "lane_blocked", classification: "ticket", confidence: "high", recommendation: "leave" },
+    [{ command: "ledger", why: "no type", args: { text: "x".repeat(100_000) } }],
+  );
+  assert.ok(body.length < 5_000, `comment is ${body.length} chars`);
 });
