@@ -71,6 +71,7 @@ import {
   supervisorRecord,
   timedOutWithWork,
 } from "./scheduler.mjs";
+import { unpassedSecretScan } from "./secret-scan.mjs";
 import {
   branchExists,
   changedPaths,
@@ -1847,6 +1848,9 @@ export const runAuto = async ({
     const taskRuntime = state.tasks[taskId];
     const dispatched = taskRuntime.builderRuns?.at(-1);
     if (!dispatched || !taskRuntime.baseSha || !existsSync(taskRuntime.worktree ?? "")) return null;
+    const secretScan = unpassedSecretScan(result?.verification?.checks, dispatched.unpassedSecretScan);
+    if (secretScan) dispatched.unpassedSecretScan = secretScan;
+    else delete dispatched.unpassedSecretScan;
     dispatched.saved = saveUnverifiedAttempt({
       worktree: taskRuntime.worktree,
       baseSha: taskRuntime.baseSha,
@@ -1858,7 +1862,9 @@ export const runAuto = async ({
     });
     if (dispatched.saved) {
       say(`AUTO: saved builder ${taskId} attempt ${dispatched.attempt}'s work, unverified, as ${dispatched.saved.ref} (${dispatched.saved.sha.slice(0, 8)}).`);
-      const pushProblem = pr === PR_EACH ? pushSavedAttempt({ root, saved: dispatched.saved }) : null;
+      if (secretScan) dispatched.saved.unpassedSecretScan = secretScan;
+      if (secretScan && pr === PR_EACH) say(`AUTO: did not push ${dispatched.saved.ref} to origin, so only this machine has it: the secret scan \`${secretScan}\` has not passed on this work, and a push would publish what it found.`);
+      const pushProblem = pr === PR_EACH && !secretScan ? pushSavedAttempt({ root, saved: dispatched.saved }) : null;
       if (pushProblem) say(`AUTO: could not push ${dispatched.saved.ref} to origin, so only this machine has it: ${pushProblem}`);
     }
     return dispatched.saved;
@@ -1923,6 +1929,7 @@ export const runAuto = async ({
       model: route?.model ?? asked.model ?? null,
       reason: route?.reason ?? null,
       ...(resolved?.tier ? { tier: route?.fallback ? "critical" : resolved.tier } : {}),
+      ...(savedAttempt?.unpassedSecretScan ? { unpassedSecretScan: savedAttempt.unpassedSecretScan } : {}),
       outcome: null,
     });
     Object.assign(taskRuntime, {
