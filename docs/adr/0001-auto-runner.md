@@ -446,6 +446,14 @@ checks do not count is still rebuilt, so a reverted manifest edit is reported ag
 A lane that already failed from this very tip stays failed until `afk reset`, as any
 failed lane does. A new commit on top moves the tip and is picked up.
 
+### `scripts/auto.mjs`: `if (tipIsNew) state.tasks[id].retryAt = null;`
+
+A lane stopped by a far quota limit is `infra_failed` with `retryAt` at the reset, and the
+scheduler waits for a `pending` task. Made `pending` with that time kept, a hand commit held
+the run open for days. A new commit is a person asking for another try now, as `afk reset` is.
+Fail direction: one early try into the limit, which stops the lane again. A tip the sweep has
+already kept leaves the wait alone.
+
 ### `scripts/auto.mjs`: `if (worktreeGone && (verification || tip === state.tasks[id].commitSha)) continue;`
 
 A branch whose worktree was deleted is kept too, or the next builder would reset it.

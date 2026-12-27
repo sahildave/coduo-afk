@@ -1340,6 +1340,7 @@ const runAutoUntilStop = async ({
             resolve(afkDir, "recovery", `${id}-unverified-branch.patch`),
             recoveryPatch,
           );
+        const tipIsNew = tip !== state.tasks[id].keptBranch?.sha;
         Object.assign(state.tasks[id], {
           lifecycle: "pending",
           branch,
@@ -1347,6 +1348,7 @@ const runAutoUntilStop = async ({
           baseSha: base,
           recoveredFrom: "unverified_branch",
         });
+        if (tipIsNew) state.tasks[id].retryAt = null;
         state.integrationQueue = (state.integrationQueue ?? []).filter((queued) => queued !== id);
         if (verification) {
           say(`AUTO: ${branch} did not pass its checks; saved its patch, and it will be rebuilt before integration.`);

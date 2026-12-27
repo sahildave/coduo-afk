@@ -217,6 +217,22 @@ test("a relaunch waits for a far reset to pass, then resumes the lane without an
   assert.deepEqual(fx.builds().map((build) => [build.resume, build.foundHalf]), [[null, false], [SESSION, true]]);
 });
 
+test("a hand commit made before a far reset is built on by the next relaunch, which then ends", async (t) => {
+  const fx = fixture(t, { plan: [limited({ resetsIn: DAYS_AWAY })] });
+  await fx.run();
+  git(fx.lane(), "add", "-A");
+  git(fx.lane(), "commit", "-qm", "hand");
+  let timer;
+  const waitedForReset = new Promise((done) => { timer = setTimeout(done, 20_000, "still waiting"); });
+  const relaunch = fx.run({ explicitTaskId: null }).then(() => "ended");
+  assert.equal(await Promise.race([relaunch, waitedForReset]), "ended", fx.log());
+  clearTimeout(timer);
+  assert.equal(fx.builds().length, 2, fx.log());
+  assert.equal(fx.builds()[1].foundHalf, true);
+  assert.equal(fx.task().lifecycle, "passed", fx.log());
+  assert.equal(git(fx.repo, "show", "main:half.txt"), "half done");
+});
+
 const interruptResumedLane = async (fx) => {
   await fx.run();
   writeFileSync(join(fx.lane(), "AGENTS.md"), "edited while running\n");
