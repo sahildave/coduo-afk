@@ -60,7 +60,7 @@ const reviewOnly = async ({ root, state, config, dag, epicBody, epicBase, number
   const gate = await runGate({ root, config, number, state, epicBase, saveState: () => atomicWrite(statePath, `${JSON.stringify(state, null, 2)}\n`) });
   close.fixGate = gate;
   atomicWrite(statePath, `${JSON.stringify(state, null, 2)}\n`);
-  const report = await verify({ root, config, dag, epicBody, branch: dag.branch ?? null, baseBranch: epicBase, outstanding: [], gate, reuse: true });
+  const report = await verify({ root, config, dag, epicBody, branch: dag.branch ?? null, baseBranch: epicBase, outstanding: [], gate, reuse: true, taskRecords: state?.tasks ?? {} });
   const decision = report ? verifierDecision(report) : null;
   close.verifier = report && report.status !== "failed"
     ? {

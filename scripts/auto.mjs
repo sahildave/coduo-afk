@@ -2759,6 +2759,7 @@ export const runAuto = async ({
         outstanding,
         gate,
         reuse: true,
+        taskRecords: state.tasks,
       });
       if (!report?.reused) sayModelSwitch("closeout verifier", report?.modelCheck);
       return { report, skipped: null };

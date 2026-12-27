@@ -2356,6 +2356,33 @@ test("the prompt names the lane checks that passed at the reviewed head, and lea
   assert.doesNotMatch(block, /#256|old-parser-check/, "that record is from an earlier commit");
 });
 
+test("after integration deletes the lane branch and its note, the run-state record still feeds both prompt blocks", async (t) => {
+  const fx = gitRepo(t, "afk-proven-integrated-");
+  const { git, commit, repo } = fx;
+  const id = DAG.tasks[0].id;
+  git("branch", "feat/255-keymap");
+  git("checkout", "-q", "-b", `afk/task-${id}`);
+  commit("src/parser.js", "1\n");
+  const builderCommit = git("rev-parse", "HEAD");
+  git("checkout", "-q", "feat/255-keymap");
+  git("merge", "-q", "--no-ff", "--no-edit", `afk/task-${id}`);
+  git("branch", "-D", `afk/task-${id}`);
+  git("checkout", "-q", "main");
+  const taskVerification = { taskId: id, agentExitCode: 0, blocked: false, producedFiles: ["src/parser.js"], checks: LANE_CHECKS, openChecklistItems: ["Capture the teeth evidence"] };
+  const taskRecords = { [id]: { lifecycle: "passed", commitSha: builderCommit, taskVerification } };
+
+  const promptWith = async (records) => {
+    await runVerifier({ root: repo, config: {}, dag: DAG, branch: "feat/255-keymap", baseBranch: "main", taskRecords: records, runAgent: fakeAgent(() => streamWith(agentText())) });
+    const prompt = readFileSync(resolve(repo, ".afk", "verifier", "255", "prompt.md"), "utf8");
+    return prompt.slice(prompt.indexOf("Lane checks already proven at this head"), prompt.indexOf("Step 1d"));
+  };
+  const without = await promptWith({});
+  assert.match(without, /at this head: none/, "with neither a note nor a run-state record there is nothing to cite");
+  const block = await promptWith(taskRecords);
+  assert.match(block, new RegExp(`#${id}[^]*npm run typecheck`));
+  assert.match(block, new RegExp(`Checklist items left open\\.[\\s\\S]*- #${id}:\\n  - Capture the teeth evidence`));
+});
+
 test("a --no-ff merge and the runner's status commit keep a lane's record; one more code change drops it", async (t) => {
   const fx = gitRepo(t, "afk-proven-merge-");
   const { git, commit } = fx;

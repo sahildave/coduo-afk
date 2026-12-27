@@ -1097,21 +1097,30 @@ const holdsSameCode = (root, laneCommit, reviewedHead) =>
   laneCommit === reviewedHead
   || (changedPathsBetween(root, laneCommit, reviewedHead)?.every(isStatusFlushPath) ?? false);
 
-export const laneChecksProvenAt = ({ root, tasks = [], reviewedHead }) => {
+const laneRecordOf = (root, id, taskRecords) => {
+  const branch = taskBranch(id);
+  const note = readLaneVerification(root, id, branch);
+  if (note) return { verification: note, ref: branch };
+  const runtime = taskRecords?.[String(id)];
+  if (!runtime?.taskVerification) return null;
+  return { verification: runtime.taskVerification, ref: runtime.commitSha ?? null };
+};
+
+export const laneChecksProvenAt = ({ root, tasks = [], reviewedHead, taskRecords = {} }) => {
   if (!reviewedHead) return [];
   return tasks.flatMap((task) => {
-    const branch = taskBranch(task.id);
-    const verification = readLaneVerification(root, task.id, branch);
-    const commit = laneVerified(verification) ? commitOf(root, branch) : null;
+    const record = laneRecordOf(root, task.id, taskRecords);
+    const verification = record?.verification ?? null;
+    const commit = laneVerified(verification) && record.ref ? commitOf(root, record.ref) : null;
     if (!commit || !holdsSameCode(root, commit, reviewedHead)) return [];
     const commands = verification.checks.filter((check) => check.code === 0 && !check.skipped).map((check) => check.command);
     return commands.length ? [{ taskId: String(task.id), commit, commands }] : [];
   });
 };
 
-export const checklistItemsLeftOpen = ({ root, tasks = [] }) =>
+export const checklistItemsLeftOpen = ({ root, tasks = [], taskRecords = {} }) =>
   tasks.flatMap((task) => {
-    const items = readLaneVerification(root, task.id, taskBranch(task.id))?.openChecklistItems ?? [];
+    const items = laneRecordOf(root, task.id, taskRecords)?.verification?.openChecklistItems ?? [];
     return items.length ? [{ taskId: String(task.id), items }] : [];
   });
 
@@ -1188,6 +1197,7 @@ export const runVerifier = async ({
   gate = null,
   ranAt = null,
   scratchReportPath = null,
+  taskRecords = {},
   runAgent = spawnVerifier,
 }) => {
   const epic = {
@@ -1206,7 +1216,7 @@ export const runVerifier = async ({
   const criteria = extractAcceptanceCriteria(dag, epicBody);
   const reach = collectReach({ root, branch: featureBranch, baseBranch, dag, config });
   const reviewedHead = featureBranch ? commitOf(root, featureBranch) : head;
-  const provenChecks = { reviewedHead, lanes: laneChecksProvenAt({ root, tasks: dag.tasks, reviewedHead }) };
+  const provenChecks = { reviewedHead, lanes: laneChecksProvenAt({ root, tasks: dag.tasks, reviewedHead, taskRecords }) };
   const role = roleFor("verifier");
   const dir = verifierDir(root, epic.id);
   ensureDir(dir);
@@ -1232,7 +1242,7 @@ export const runVerifier = async ({
       tasks: dag.tasks ?? [],
       gate,
       provenChecks,
-      leftOpen: checklistItemsLeftOpen({ root, tasks: dag.tasks }),
+      leftOpen: checklistItemsLeftOpen({ root, tasks: dag.tasks, taskRecords }),
       schema: VERIFIER_JSON_SCHEMA,
       reach,
     }).replaceAll(VERIFIER_REPORT_PATH_MARK, reportPath)),
