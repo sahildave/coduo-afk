@@ -1312,3 +1312,30 @@ test("a gate that went red over the same tree after the baseline outweighs its g
   await fx.gate({ baseline: { at: "2999-01-01T00:00:00.000Z" } });
   assert.equal(fx.ran.length, 2, "a baseline that went green after the red is the newer answer");
 });
+
+test("the closeout gate reuses its green pass over the runner's evidence sweep, as the merge guards do (#151)", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "afk-gate-sweep-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  seedRepo(root);
+  mkdirSync(join(root, ".agents", "evidence", "7"), { recursive: true });
+  writeFileSync(join(root, ".agents", "evidence", "7", "walkthrough.json"), "{}\n");
+  gitIn(root, "add", "-A");
+  gitIn(root, "commit", "-qm", "evidence");
+  const config = { baselineChecks: ["xcodebuild test"] };
+  let runs = 0;
+  const runChecks = async () => { runs += 1; return { ok: true }; };
+  const first = await runCloseoutGate({ root, config, epicId: "7", headBefore: headOf(root), force: true, runChecks, say: () => {} });
+  assert.equal(first.status, "passed");
+  gitIn(root, "rm", "-rq", ".agents/evidence/7");
+  gitIn(root, "commit", "-qm", "afk: sweep run artefacts for epic 7");
+  const again = await runCloseoutGate({ root, config, epicId: "7", headBefore: headOf(root), force: true, runChecks, say: () => {} });
+  assert.equal(runs, 1, "the sweep only deleted evidence, so the chain is not re-run");
+  assert.equal(again.status, "passed");
+
+  mkdirSync(join(root, ".agents", "evidence", "7"), { recursive: true });
+  writeFileSync(join(root, ".agents", "evidence", "7", "new.json"), "{}\n");
+  gitIn(root, "add", "-A");
+  gitIn(root, "commit", "-qm", "evidence added after the gate");
+  await runCloseoutGate({ root, config, epicId: "7", headBefore: headOf(root), force: true, runChecks, say: () => {} });
+  assert.equal(runs, 2, "evidence added after the gate is a change, so the chain runs");
+});
