@@ -131,6 +131,24 @@ test("the baseline excerpt keeps TAP `not ok` lines, then `: error:` lines, capp
   assert.deepEqual(lib.baselineExcerpt(""), { failures: [], tail: [] });
 });
 
+test("failing test names are read from each runner's own format, colour stripped, once each (#75)", () => {
+  const names = [
+    "not ok 2 - broken",
+    " FAIL  src/deal.test.ts > totals > adds tax",
+    "   × totals > adds tax 3ms",
+    "  ● totals › adds tax",
+    "--- FAIL: TestTotals (0.00s)",
+    "test totals::adds_tax ... FAILED",
+    "FAILED tests/test_totals.py::test_adds_tax - assert 1 == 2",
+    "Test Case '-[AppTests.Totals testAddsTax]' failed (0.002 seconds).",
+    "Test case 'Totals.testAddsTax()' failed on 'iPhone 17' (0.002 seconds)",
+    '✘ Test "adds tax" recorded an issue at Totals.swift:9:5: Expectation failed: 1 == 2',
+  ];
+  const noise = ["ok 1 - fine", "PASS src/a.test.ts", "✔ Test \"fine\" passed after 0.001 seconds.", "0 tests failed", "warning: failed to index"];
+  const output = [...noise, ...names.map((name) => `\u001b[31m${name}\u001b[39m`), names[0]].join("\n");
+  assert.deepEqual(lib.failingTests(output), names);
+});
+
 test("a run of `: error:` lines before the TAP section cannot crowd out its `not ok` line (#79 review)", () => {
   const output = [
     ...Array.from({ length: 25 }, (_, i) => `/w/a${i}.swift:1:1: error: cannot find 'x' in scope`),

@@ -2,6 +2,18 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **A red baseline runs every check and reports all the failures at once (2026-12-27, #75).**
+  The baseline used to stop at the first red check, so a base with four red checks cost four launches. It now runs the rest too, then halts with one report: `AUTO: baseline red — 2 of 4 check(s) failed at <sha>`, a line per red check with its exit code or its timeout, then each one's failing test names and last 25 lines. Failing names are now also read from Swift Testing, XCTest, vitest, jest, pytest, go and cargo output, and are kept as `failingTests` on the command in `.afk/runs/gate-events.jsonl`. Each attempt first logs its head and `baselineTimeoutMs`. The one environment rerun now needs every red check to read as the environment. The closeout fix gate still stops at its first red. No config change.
+
+- **A changed `node`, `swift` or `xcodebuild` version forces a fresh baseline (2026-12-27, #75).**
+  An Xcode upgrade used to skip the baseline as unchanged. The versions are now part of what a green baseline is matched on: in `.afk/state.json`, `gate.json`, the gate events and the shared `afk/baseline/<machine>` commit status. A green recorded before this change has no versions, so the first launch after updating runs its baseline once more. No config change.
+
+- **A launch uses the `baselineTimeoutMs` committed on the epic branch (2026-12-27, #75).**
+  `afk epic` read the config from the checkout it was started in, so a timeout raised on the epic branch was ignored by the relaunch. The branch's value now wins and the log says so; a branch that sets none keeps the checkout's. Every other key still comes from the checkout.
+
+- **An environment rerun waits for a quiet host just before it starts (2026-12-27, #75).**
+  A baseline rerun rechecks the load before each check that was red, not only at the start of the gate, and the closeout fix gate and proof reruns, which did not check it at all, now do. `quietHostLoad` sets the threshold, as before. Lane and post-merge check reruns are unchanged.
+
 - **The epic-ended message is written from the open items, not their count (2026-12-27).**
   The supervisor's `epic_ended` evidence held only counts such as "1 must-fix item". It now holds each must-fix item's text, each unmet or partial criterion's id and text, whether the fix pass repaired it, the number of open minor findings, and the paths of the review report and `closeout.md`. In `decision.json`, `evidence.verifier.mustFix` is now a list of `{ text, fixedByFixPass }`, or null when no usable review was read; the counts it held are in `blocking`. No config change.
 

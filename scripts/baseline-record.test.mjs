@@ -141,6 +141,16 @@ for (const [name, edit] of [
   });
 }
 
+test("another toolchain does not count as a shared green (#75)", (t) => {
+  const fx = makeRepo(t);
+  const at = { root: fx.repo, sha: fx.head, commands: fx.commands };
+  recordBaseline({ ...at, toolchain: { node: "v22.1.0" }, results: GREEN });
+  assert.ok(sharedGreenBaseline({ ...at, toolchain: { node: "v22.1.0" } }));
+  assert.equal(sharedGreenBaseline({ ...at, toolchain: { node: "v22.2.0" } }), null);
+  assert.equal(recordBaseline({ ...at, toolchain: null, results: GREEN }), null, "unread versions record nothing");
+  assert.equal(sharedGreenBaseline({ ...at, toolchain: null }), null);
+});
+
 test("a newer failure cancels an older green at the same commit", (t) => {
   const fx = makeRepo(t);
   const at = { root: fx.repo, sha: fx.head, commands: fx.commands };
@@ -285,6 +295,11 @@ test("runner files left uncommitted during the gate do not stop the reuse", asyn
 
 const forgottenFile = (fx) => writeFileSync(join(fx.repo, "forgotten file.js"), "3\n");
 const dropForgottenFile = (fx) => rmSync(join(fx.repo, "forgotten file.js"));
+const fromAnotherToolchain = (fx) => {
+  const event = JSON.parse(readFileSync(gateEventsFile(fx), "utf8"));
+  assert.match(event.toolchain?.node, /^v/, "fixture precondition: the gate wrote its toolchain");
+  writeFileSync(gateEventsFile(fx), `${JSON.stringify({ ...event, toolchain: { node: "v0.0.1" } })}\n`);
+};
 const withoutCleanField = (fx) => {
   const { clean, ...event } = JSON.parse(readFileSync(gateEventsFile(fx), "utf8"));
   assert.equal(clean, true, "fixture precondition: only the missing field stops the reuse");
@@ -299,6 +314,7 @@ for (const [name, options] of [
     beforeGate: (fx) => writeFileSync(join(fx.repo, "src/a.js"), "edited\n"), afterGate: (fx) => fx.git("checkout", "-q", "src/a.js"),
   }],
   ["a gate recorded before the runner noted a clean checkout", { afterGate: withoutCleanField }],
+  ["a gate that ran on another toolchain", { afterGate: fromAnotherToolchain }],
   ["files the gate did not see", { late: { "src/late.js": "2\n" } }],
   ["a gate that skipped a command", { gate: { ran: [], skipped: [{ command: "cargo test" }] } }],
   ["a red gate", { gate: { ok: false, ran: [{ command: "x", code: 1 }] } }],

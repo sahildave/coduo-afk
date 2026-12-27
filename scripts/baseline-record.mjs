@@ -1,13 +1,14 @@
 import { createHash } from "node:crypto";
 import { CHECKOUT_REPO, ghFailure, restGet, restList } from "./gh-rest.mjs";
 import { run, shellQuote } from "./lib.mjs";
+import { toolchainVersions } from "./toolchain.mjs";
 
 export const BASELINE_GREEN_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 export const machineType = () => `${process.platform}-${process.arch}`;
 export const baselineContext = () => `afk/baseline/${machineType()}`;
-const describeCommands = (commands) =>
-  `checks ${createHash("sha256").update(JSON.stringify(commands)).digest("hex").slice(0, 16)}`;
+const describeChecks = (commands, toolchain) =>
+  `checks ${createHash("sha256").update(JSON.stringify({ commands, toolchain })).digest("hex").slice(0, 16)}`;
 
 export const isFresh = (at, now = Date.now()) => now - Date.parse(at) < BASELINE_GREEN_MAX_AGE_MS;
 
@@ -18,21 +19,22 @@ export const baselineState = ({ results, skipped = [] }) => {
   return provenRed ? "failure" : null;
 };
 
-export const readBaselineRecord = ({ root, sha, commands, exec = run }) => {
+export const readBaselineRecord = ({ root, sha, commands, toolchain, exec = run }) => {
+  if (!toolchain) return null;
   const statuses = restList({
     path: `repos/${CHECKOUT_REPO}/commits/${sha}/statuses`, what: `read the statuses of ${sha.slice(0, 12)}`, exec, cwd: root,
   });
   const newest = statuses.find((status) => status.context === baselineContext());
-  if (!newest || newest.description !== describeCommands(commands)) return null;
+  if (!newest || newest.description !== describeChecks(commands, toolchain)) return null;
   return { state: newest.state, at: newest.created_at };
 };
 
 const hasOrigin = (root) => run("git remote get-url origin", { cwd: root }).status === 0;
 
-export const sharedGreenBaseline = ({ root, sha, commands, exec = run, now = Date.now(), say = () => {} }) => {
+export const sharedGreenBaseline = ({ root, sha, commands, toolchain = toolchainVersions({ cwd: root }), exec = run, now = Date.now(), say = () => {} }) => {
   if (!sha || !commands.length || !hasOrigin(root)) return null;
   try {
-    const record = readBaselineRecord({ root, sha, commands, exec });
+    const record = readBaselineRecord({ root, sha, commands, toolchain, exec });
     return record?.state === "success" && isFresh(record.at, now) ? { at: record.at, machine: machineType() } : null;
   } catch (error) {
     say(`could not look up a shared baseline record: ${error.message}`);
@@ -59,17 +61,21 @@ const whyNotRecordable = ({ root, sha, exec }) => {
   return pull ? `it is the head of PR #${pull.number}` : null;
 };
 
-export const recordBaseline = ({ root, sha, commands, results, skipped = [], exec = run, say = () => {} }) => {
+export const recordBaseline = ({ root, sha, commands, results, skipped = [], toolchain = toolchainVersions({ cwd: root }), exec = run, say = () => {} }) => {
   const state = baselineState({ results, skipped });
   if (!state || !sha || !commands.length || !hasOrigin(root)) return null;
   const at = sha.slice(0, 12);
+  if (!toolchain) {
+    say(`baseline result not recorded on ${at}: this host's toolchain versions could not be read.`);
+    return null;
+  }
   try {
     const why = whyNotRecordable({ root, sha, exec });
     if (why) {
       say(`baseline result not recorded on ${at}: ${why}.`);
       return null;
     }
-    const fields = { state, context: baselineContext(), description: describeCommands(commands) };
+    const fields = { state, context: baselineContext(), description: describeChecks(commands, toolchain) };
     const posted = exec(
       `gh api -X POST ${shellQuote(`repos/${CHECKOUT_REPO}/statuses/${sha}`)} ${Object.entries(fields).map(([key, value]) => `-f ${shellQuote(`${key}=${value}`)}`).join(" ")}`,
       { cwd: root },

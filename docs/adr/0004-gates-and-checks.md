@@ -571,12 +571,13 @@ counted against them. The lock is released however `gate` ends, including a
 throw and a per-command timeout kill. While waiting, `.afk/gate-wait.json`
 names the holder for `afk status`.
 
-### `scripts/gate-lock.mjs`: `export const recordGateWait = (state, { lockWaitS = 0, quietWaitS = 0 }) => {`
+### `scripts/gate-lock.mjs`: `export const recordGateWait = (state, { lockWaitS = 0, quietWaitS = 0, newGate = true }) => {`
 
 (coduo-afk#89) Adds one gate's waits to `state.gateWaits`, which a relaunch
 keeps, so the closeout can total them. `gates` counts a gate once if it waited
 for the lock, a quiet host or both. It is called when the wait ends, before the
-checks run, so a runner that dies mid-check keeps the wait.
+checks run, so a runner that dies mid-check keeps the wait. A rerun waits a second
+time inside one gate; `newGate: false` adds that wait without counting the gate again.
 
 The baseline, integration, closeout fix and proof gates report here. The
 preflight baseline does not: it runs before there is run state to add to.
@@ -592,6 +593,11 @@ epic's lanes. harbour #545's relaunch baseline ran while atlas #1184's lane
 vitest pushed the 1-minute load from 4.5 to 24, and went red on timeouts that
 passed alone. So a baseline, and the one rerun an environment red earns,
 waits for the load to fall under a threshold after it holds the lock.
+
+The load is read again just before each check that was red (#75). A rerun runs the
+whole list, so a heavy check ahead of the red one can put the load back over the
+threshold. The closeout fix gate and proof reruns wait too. Lane and post-merge
+reruns do not: in a lane, the other lanes are the load, and it would wait on them.
 
 ### `scripts/gate-lock.mjs`: `export const QUIET_HOST_MAX_WAIT_MS = 30 * 60_000;`
 
@@ -932,7 +938,9 @@ A suite that fails one test of 73 buries the name far above its summary, which
 a tail alone cannot show. TAP prints `not ok`; swiftlint's serious violations,
 the Swift compiler and XCTest print `<path>:<line>: error:` (#79). `not ok`
 lines come first, so a run of compiler errors cannot push a failing test's
-name out of the cap.
+name out of the cap. `failingTests` reads the other test runners' formats too (#75):
+shareling #684's log held only build warnings, so the owner ran `swift test` by hand
+to learn which test had failed.
 
 ### `scripts/reset-gate.test.mjs`: `import { test } from "node:test";`
 

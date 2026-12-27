@@ -11,7 +11,7 @@ import {
   parseEpicBlock,
   validateEpicSpec,
 } from "./epic-spec.mjs";
-import { configPath, currentRepo, DEFAULT_PROTECTED_EDITS, dirtyTreeLines, isMainModule, isProtectedPath, loadConfig, normalizeId, parseStatusPaths, run, shellQuote } from "./lib.mjs";
+import { configPath, currentRepo, DEFAULT_PROTECTED_EDITS, dirtyTreeLines, headSha, isMainModule, isProtectedPath, loadConfig, loadConfigAt, normalizeId, parseStatusPaths, run, shellQuote } from "./lib.mjs";
 import { createEpicWorktree, epicWorktree, liveEpics, sharedBuildPaths } from "./worktree.mjs";
 import { preflightConfigErrors, supabaseJourneyBlockers } from "./scheduler.mjs";
 import {
@@ -716,6 +716,19 @@ const readConfig = (root) => {
   return loadConfig(root);
 };
 
+export const withCommittedBaselineTimeout = ({ config, runRoot, branch, say = console.log }) => {
+  let committed;
+  try {
+    committed = loadConfigAt(runRoot, headSha(runRoot))?.baselineTimeoutMs;
+  } catch (error) {
+    say(`EPIC: could not read .afk-setup/config.yaml on ${branch} (${error.message}); keeping this checkout's baselineTimeoutMs.`);
+    return config;
+  }
+  if (committed == null || committed === config.baselineTimeoutMs) return config;
+  say(`EPIC: baselineTimeoutMs is ${committed}, as committed on ${branch}.`);
+  return { ...config, baselineTimeoutMs: committed };
+};
+
 const tookOverHere = (root, epicId) => [root, epicWorktree(root, epicId)].some((checkout) => {
   try {
     const state = JSON.parse(readFileSync(resolve(checkout, ".afk", "state.json"), "utf8"));
@@ -1038,7 +1051,7 @@ const cliEpic = async ({
 
   try {
     return await runAuto({
-      config: { ...config, maxParallel: report.effectiveMaxParallel },
+      config: { ...withCommittedBaselineTimeout({ config, runRoot, branch }), maxParallel: report.effectiveMaxParallel },
       dag: report.dag,
       root: runRoot,
       baseBranch: branch,

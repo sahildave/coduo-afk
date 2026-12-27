@@ -158,8 +158,10 @@ parser the epic's `afk:` block uses, so the runner stays dependency-free.
   to switch it off: "no bound" is how a `swift test` sat behind a macOS consent
   dialog for six hours with nobody awake to click it. It does not reach the
   baseline: each `baselineChecks` command is bounded by `baselineTimeoutMs`
-  instead, default `600000` (10 minutes), and one that hits it halts the start
-  with `baseline check timed out after Ns (baselineTimeoutMs): <command>`.
+  instead, default `600000` (10 minutes), and one that hits it halts the start,
+  once the other checks have run, with `baseline check timed out after Ns
+  (baselineTimeoutMs): <command>`. The value committed on the epic branch wins
+  over the one in the checkout you launch from.
 - **`requiredEnv`** (optional) names secrets the preflight verifies are present
   before the first builder is spawned, so a missing token fails with a message
   instead of looking like a run of bad tickets.

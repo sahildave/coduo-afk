@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { describeAnswers } from "./tier-router.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import { loadavg } from "node:os";
+import { stripVTControlCharacters } from "node:util";
 import { parseYamlSubset } from "./epic-spec.mjs";
 
 export const root = process.cwd();
@@ -892,8 +893,11 @@ export const onlyStatusFlushSince = (root, recorded, head, inert = isStatusFlush
   return commits.length > 0 && commits.every((changes) => isStatusFlushCommit(changes, inert));
 };
 
-export const sameGreenBaseline = (record, { headSha: sha, commands }, isCurrent = (a, b) => a === b) =>
+export const sameToolchain = (a, b) => Boolean(a && b) && JSON.stringify(a) === JSON.stringify(b);
+
+export const sameGreenBaseline = (record, { headSha: sha, commands, toolchain }, isCurrent = (a, b) => a === b) =>
   Boolean(record && sha && record.headSha && isCurrent(record.headSha, sha))
+  && sameToolchain(record.toolchain, toolchain)
   && JSON.stringify(record.commands ?? null) === JSON.stringify(commands);
 
 export const reviewIsCurrentAt = (root, verifier, head, exec = run) => Boolean(verifier && !verifier.skipped
@@ -964,17 +968,31 @@ export const builderFailureReason = (verification) => {
   return `${checkFailureReason(failed)}${exit}`;
 };
 
-const TAP_FAILURE_LINE = /^\s*not ok\b/;
+const FAILED_TEST_LINES = [
+  /^\s*not ok\b/,
+  /^\s*(?:FAIL|FAILED)\s+\S/,
+  /^\s*--- FAIL:/,
+  /^\s*[✘✖×✗]\s+\S/,
+  /^\s*● .+ › /,
+  /^\s*test .+ \.\.\. FAILED$/,
+  /^\s*Test [Cc]ase .+ failed\b/,
+  /\bTest .+ (?:failed after|recorded an issue)\b/,
+];
 const ERROR_LINE = /: error:/;
 const BASELINE_FAILURE_CAP = 20;
 const BASELINE_TAIL_LINES = 25;
 
+const isFailedTestLine = (line) => FAILED_TEST_LINES.some((pattern) => pattern.test(line));
+const outputLines = (output) => (output ? stripVTControlCharacters(output).trimEnd().split("\n").map((line) => line.trimEnd()) : []);
+
+export const failingTests = (output) =>
+  [...new Set(outputLines(output).filter(isFailedTestLine))].slice(0, BASELINE_FAILURE_CAP);
+
 export const baselineExcerpt = (output) => {
-  const lines = output ? output.trimEnd().split("\n") : [];
-  const tap = lines.filter((line) => TAP_FAILURE_LINE.test(line));
-  const errors = lines.filter((line) => !TAP_FAILURE_LINE.test(line) && ERROR_LINE.test(line));
+  const lines = outputLines(output);
+  const errors = lines.filter((line) => !isFailedTestLine(line) && ERROR_LINE.test(line));
   return {
-    failures: [...tap, ...errors].slice(0, BASELINE_FAILURE_CAP),
+    failures: [...failingTests(output), ...errors].slice(0, BASELINE_FAILURE_CAP),
     tail: lines.slice(-BASELINE_TAIL_LINES),
   };
 };

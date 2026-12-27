@@ -24,6 +24,7 @@ import {
   runCloseoutGate,
   settleCloseoutFix,
 } from "./fixer.mjs";
+import { toolchainVersions } from "./toolchain.mjs";
 import { findingId } from "./fate.mjs";
 import { runAuto } from "./auto.mjs";
 import { epicToDag } from "./epic.mjs";
@@ -1001,7 +1002,7 @@ const fixRepo = (t, files) => {
   return { repo, base };
 };
 
-const settle = ({ repo, base }, { fixed, allowedPaths = ["**"], items = [], runProof, onGateWait }) => settleCloseoutFix({
+const settle = ({ repo, base }, { fixed, allowedPaths = ["**"], items = [], runProof, onGateWait, quietHost }) => settleCloseoutFix({
   root: repo,
   config: {},
   dag: { tasks: [{ id: "204", allowedPaths }] },
@@ -1011,6 +1012,7 @@ const settle = ({ repo, base }, { fixed, allowedPaths = ["**"], items = [], runP
   report: { fixed, deferred: [] },
   runProof,
   ...(onGateWait ? { onGateWait } : {}),
+  ...(quietHost ? { quietHost } : {}),
 });
 
 test("a proof runs under the baseline timeout when the project sets none", async (t) => {
@@ -1049,6 +1051,22 @@ test("proofs run under the gate lock, and a proof that fails on the environment 
   assert.equal(waits.length, 1, "the proof gate reports its wait once");
   assert.ok(waits[0].lockWaitS >= 1, JSON.stringify(waits));
   assert.equal(settled.ok, true, settled.problems.join("; "));
+});
+
+test("a proof's environment rerun waits for a quiet host just before it starts (#75)", async (t) => {
+  const order = [];
+  const waits = [];
+  await settle(fixRepo(t, { "src/deal.ts": "price\n" }), {
+    fixed: [{ id: "F1", title: "drops the price", proof: "npm test -- deal" }],
+    onGateWait: (wait) => waits.push(wait),
+    quietHost: async () => { order.push("quiet"); return 7; },
+    runProof: () => {
+      order.push("proof");
+      return order.length === 1 ? { status: 1, stdout: "", stderr: "Error: listen EADDRINUSE: address already in use :::3000\n" } : { status: 0 };
+    },
+  });
+  assert.deepEqual(order, ["proof", "quiet", "proof"]);
+  assert.deepEqual(waits.at(-1), { quietWaitS: 7, newGate: true });
 });
 
 test("one red proof reopens only its own finding; the other fixes and their proofs stay (#101)", async (t) => {
@@ -1233,7 +1251,7 @@ const baselineGateFixture = (t) => {
   t.after(() => rmSync(root, { recursive: true, force: true }));
   seedRepo(root);
   const commands = ["npm run lint", "npm test"];
-  const lastGreenBaseline = { headSha: headOf(root), commands, at: "2026-12-27T10:00:00.000Z" };
+  const lastGreenBaseline = { headSha: headOf(root), commands, toolchain: toolchainVersions({ cwd: root }), at: "2026-12-27T10:00:00.000Z" };
   const said = [];
   const ran = [];
   const commit = (path) => {
@@ -1292,6 +1310,7 @@ test("a product commit on top of the baseline runs the closeout gate (#150)", as
 
 for (const [why, baseline] of [
   ["ran different commands", { commands: ["npm test"] }],
+  ["ran on another toolchain", { toolchain: { node: "v0.0.1" } }],
   ["skipped a check", { skipped: [{ command: "npm test", skipped: true, code: null, reason: "no Rust-relevant change" }] }],
 ]) {
   test(`a baseline that ${why} runs the closeout gate (#150)`, async (t) => {
