@@ -2,6 +2,9 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **A failed assertion is no longer read as an environment problem because the log has a refused connection (2026-12-27).**
+  Any line such as `connect ECONNREFUSED` earned the red gate a rerun, even when the suite prints it while passing. When an assertion failed, the sign now counts only inside a failing test's own error; otherwise the red is read as `ticket` and is not rerun. A test that failed on the refused connection itself, a held port with no failed assertion, and timeouts read as before. No config change.
+
 - **`afk merge` works in a cloud session too, over REST only (2026-12-24).**
   It read the epic's PR with `gh pr view`, its checks with `gh pr checks`, the repository with `gh repo view` and a walkthrough ticket with `gh issue view`, merged with `gh pr merge`, and commented and closed issues with `gh pr comment`, `gh issue comment` and `gh issue close`, all of which use GraphQL. Each now goes through REST: the merge is `PUT /pulls/<n>/merge` pinned to the guarded head, closing an issue posts its comment and then sets it closed, and a draft is marked ready with `gh pr ready`, falling back to the cloud's REST route for it. Every guardrail runs as before; a read that cannot be answered in full fails its guardrail. `ci-green` now also lists commit statuses, as `gh pr checks` did on GitHub. No config change.
 

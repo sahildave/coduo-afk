@@ -401,13 +401,27 @@ not a status, so the 5xx must follow the URL after a space.
 
 ### `scripts/supervisor.mjs`: `const TICKET_SIGN = /AssertionError|SyntaxError|TypeError|ReferenceError|error TS\d+/;`
 
-Only read when no environment sign matched: an assertion that failed BECAUSE
-a port was held is still the port.
+Only read when no environment sign counted. An assertion whose own error names
+the held port is still the port; see `failureErrorLines` for one that does not.
+
+### `scripts/supervisor.mjs`: `const failureErrorLines = (lines) => {`
+
+(#149) Once an assertion failed, an environment sign counts only on a line of
+some failure's own error: the failure's header, the first line under it, or a
+line shaped like an error or its cause before the next result. Suites print
+refused connections while passing, and 11 of 14 reruns granted on one host
+failed again.
+
+Fail direction: towards `environment`. Reading noise as the environment costs
+one gate run; reading a real refusal as the ticket halts the epic. So a refused
+connection in ANY failure's error keeps `environment`, even beside an unrelated
+failed assertion, and output with no failed assertion is read as before.
 
 ### `scripts/supervisor.mjs`: `export const classifyGateFailure = ({ output = "", timedOut = false, changedFiles = null } = {}) => {`
 
 The deterministic reading of one red gate command: `environment` at high
-confidence when its output carries a line from `ENVIRONMENT_SIGNS`, `ticket`
+confidence when its output carries a line from `ENVIRONMENT_SIGNS` (once an assertion
+failed, only in a failure's own error, #149), `ticket`
 when it names a broken assertion or a compile error instead, `unclear`
 otherwise. The runner reruns the gate once on `environment`/`high` and halts
 on anything else, exactly as before.

@@ -241,6 +241,60 @@ test("classifyGateFailure: a timeout outside the epic's diff is the environment,
   assert.equal(classifyGateFailure({ output: `${PLAYWRIGHT_TIMEOUT}\n[WebServer]   code: 'ECONNRESET'`, changedFiles: ["e2e/board.spec.ts"] }).classification, "ticket");
 });
 
+const DOWNLOAD_NOISE = "Download attempt 1 failed (connect ECONNREFUSED 127.0.0.1:9); retrying in 1000ms...";
+const ROUTE_ASSERTION = [
+  " FAIL  src/app/route.test.ts > answers 404",
+  "AssertionError: expected 308 to be 404",
+  " ❯ src/app/route.test.ts:12:5",
+].join("\n");
+const REFUSED_FETCH = [
+  " FAIL  src/app/fetch.test.ts > reads the row",
+  "TypeError: fetch failed",
+  " ❯ src/app/fetch.test.ts:8:3",
+  "",
+  "Caused by: Error: connect ECONNREFUSED 127.0.0.1:54321",
+].join("\n");
+
+const NOISE_BESIDE_AN_ASSERTION = {
+  "noise before the failure": `${DOWNLOAD_NOISE}\n${ROUTE_ASSERTION}`,
+  "noise after the failure": `${ROUTE_ASSERTION}\n${DOWNLOAD_NOISE}`,
+  "coloured output": `${DOWNLOAD_NOISE}\n\x1b[41m FAIL \x1b[49m src/app/route.test.ts\n\x1b[31mAssertionError\x1b[39m: expected 308 to be 404`,
+  "an error a passing test logged": `${ROUTE_ASSERTION}\nstderr | src/b.test.ts > retries\nError: connect ECONNREFUSED 127.0.0.1:9`,
+  "node:test": `not ok 1 - answers 404\n  ---\n  error: 'Expected values to be strictly equal'\n  name: 'AssertionError'\n  ...\n# ${DOWNLOAD_NOISE}`,
+  "jest": `${DOWNLOAD_NOISE}\n  ● answers 404\n\n    expect(received).toBe(expected) // Object.is equality`,
+  "a held port nothing failed on": `[WebServer] ${PORT_HELD}\n${ROUTE_ASSERTION}`,
+};
+
+for (const [name, output] of Object.entries(NOISE_BESIDE_AN_ASSERTION)) {
+  test(`classifyGateFailure: a failed assertion beside background noise is the ticket: ${name} (#149)`, () => {
+    const reading = classifyGateFailure({ output, changedFiles: ["src/app/route.ts"] });
+    assert.equal(reading.classification, "ticket");
+    assert.equal(supervisor.earnsGateRerun(reading), false);
+    assert.doesNotMatch(reading.evidence.join("\n"), /ECONNREFUSED|EADDRINUSE/);
+  });
+}
+
+const ENVIRONMENT_IN_THE_FAILURE = {
+  "a refused fetch": REFUSED_FETCH,
+  "a refused fetch beside a failed assertion": `${ROUTE_ASSERTION}\n\n${REFUSED_FETCH}`,
+  "an assertion caused by the refusal": `${ROUTE_ASSERTION}\n\nCaused by: Error: connect ECONNREFUSED 127.0.0.1:54321`,
+  "node:test": "not ok 1 - reads\n  ---\n  error: 'connect ECONNREFUSED 127.0.0.1:1'\n  ...\nnot ok 2 - b\n  ---\n  name: 'AssertionError'\n  ...",
+  "jest": "  ● reads\n\n    connect ECONNREFUSED 127.0.0.1:1\n\n  ● b\n\n    expect(received).toBe(expected)",
+  "a held port with no assertion": PORT_HELD,
+  "a passing test named after an assertion": `✓ throws AssertionError\n${PORT_HELD}`,
+  "a vitest timeout beside a failed assertion": `${ROUTE_ASSERTION}\n${VITEST_LOCATOR_TIMEOUT}`,
+  "a playwright timeout beside a failed assertion": `${ROUTE_ASSERTION}\n${PLAYWRIGHT_TIMEOUT}`,
+};
+
+for (const [name, output] of Object.entries(ENVIRONMENT_IN_THE_FAILURE)) {
+  test(`classifyGateFailure: a failure whose own error is the environment earns the rerun: ${name} (#149)`, () => {
+    const reading = classifyGateFailure({ output, changedFiles: ["src/app/route.ts"] });
+    assert.equal(reading.classification, "environment");
+    assert.equal(reading.confidence, "high");
+    assert.equal(supervisor.earnsGateRerun(reading), true);
+  });
+}
+
 const withQuietThreshold = async (value, body) => {
   const previous = process.env.AFK_QUIET_HOST_LOAD;
   process.env.AFK_QUIET_HOST_LOAD = value;
