@@ -100,6 +100,15 @@ the review raises these. The same rule, here: `last` cannot hold while a
 task with no stop of its own waits behind it. Fails closed: the stop is
 left unanswered, so `--unattended` refuses.
 
+### `scripts/forecast.mjs`: `if (stop.answer.kind !== "last") {`
+
+`park` and `delegate` are refused on every stop the review raises. These tasks
+have no gate (a gated one is already in `taken`), and an answer changes no
+scheduling, so the runner builds the task while the forecast says it is held.
+Seen on 2026-10-16: an ungated task answered `park` was built anyway. Refusing
+a launch costs one edit to the epic; a hold that never happens costs the
+decision, so this fails closed. No gate is injected: that is the author's call.
+
 ### `scripts/forecast.mjs`: `const STOP_LABEL = { gate_before: "gate: before", gate_after: "gate: after", needs_human: "needs_human" };`
 
 `needs_human` is raised by the plan reviewer (scripts/plan-review.mjs), not

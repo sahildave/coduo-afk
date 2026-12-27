@@ -941,7 +941,7 @@ naming its fix, and the caller prints it and carries on. See the header.
 
 @returns {{action: "created"|"updated"|"skipped"|"failed", number: number|null, warnings: string[], notes: string[], failure?: {step: string, message: string}}}
 
-### `scripts/pr.mjs`: `const done = (action, number = null, failure = null) => ({ action, number, warnings, notes, ...(failure ? { failure } : {}) });`
+### `scripts/pr.mjs`: `const done = (action, number = null, failure = null) => ({`
 
 (#179) `failure` names the step that refused and what it said, so a caller
 can record a refused push as its own state instead of a log line.
@@ -998,7 +998,14 @@ failed body refresh on an open PR (step `edit`) leaves branch and PR there, so
 it counts as delivered. A compare or thrown error says nothing either way and
 leaves the record alone. Returns true when `state` changed.
 
-### `scripts/pr.mjs`: `export const persistPrDelivery = (root, outcome) => {`
+### `scripts/pr.mjs`: `export const recordPrOpened = (state, outcome, mode) => {`
+
+(#28) `createdAt` is on every outcome that saw an open PR, not only
+`created`: the PR `afk epic` opens before `.afk/state.json` exists has nowhere
+to be written, and the refresh after the next ticket reads the same time back.
+`pr: each` only; why is in ADR 0025 under `prOpened`.
+
+### `scripts/pr.mjs`: `export const persistPrDelivery = (root, outcome, { mode = PR_ONCE } = {}) => {`
 
 `applyPrDelivery` for the callers outside `runAuto` (`afk finish --push`,
 `afk epic`): re-reads `.afk/state.json` and writes it back only on a change.

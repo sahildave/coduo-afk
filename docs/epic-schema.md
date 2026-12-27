@@ -172,9 +172,11 @@ Field rules:
   its own, because ungated work still waits behind it. An answer on a task
   with no declared gate is a `stop_without_gate` warning, since the plan
   reviewer may raise a stop there later. If the reviewer does raise one, the
-  same `last` rule applies to it: the answer is dropped, the stop counts as
-  unanswered and its line says why. An answer changes no scheduling:
-  `park` and `delegate` both still park. `stops:` is not graph shape, so it
+  same `last` rule applies to it, and `park` and `delegate` are refused there:
+  the task has no gate, so the runner would build it without waiting. A refused
+  answer is dropped, the stop counts as unanswered and its line says why. An
+  answer changes no scheduling: on a declared gate, `park` and `delegate` both
+  still park. `stops:` is not graph shape, so it
   stays out of the shape hash and editing it mid-run refuses nothing.
 - Anything not listed here is a validation error, not a silently ignored key.
 
@@ -264,7 +266,9 @@ names no task or more than one, or when the task already has `gate: before` or
 `gate: after` ("the gate already covers it"). A kept finding becomes a stop of
 kind `needs_human` in the stop forecast below: it blocks the task and every
 transitive dependant, its line quotes the evidence, and under `--unattended` it
-needs an answer in `stops:` like a declared gate.
+refuses the launch while unanswered. `park` and `delegate` cannot answer it,
+because the task has no gate to hold it: add `gate: before` to the task, or
+write the decision into the ticket.
 
 `inconsistent_ticket` aborts on the `missing_dependency` terms: the reviewer may
 mark it `severity: warning` to signal low confidence, and once the task it names
@@ -741,7 +745,10 @@ mitigation is wider, shallower graphs.
 **4. A restart can see a changed DAG.** The accepted cost of holding no local
 copy. The restart path diffs the re-fetched graph against the shape recorded in
 `.afk/state.json` at run start and **refuses** on a structural change. A child
-issue closed mid-run stops the runner; it does not silently orphan a lane.
+issue closed mid-run stops the runner; it does not silently orphan a lane. One
+change is accepted: a graph that only adds tasks, with every recorded task's
+edges and gates as they were. The new tasks are seeded and the rest keep their
+state.
 
 **5. `gate: after` needed a lifecycle of its own.** `gate: before` maps onto the
 existing `humanGated` skip. `gate: after` maps onto nothing: an acceptance gate

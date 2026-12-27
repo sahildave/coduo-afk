@@ -93,7 +93,7 @@ export const validateStops = (spec) => {
       warnings.push({
         code: "stop_without_gate",
         taskId: id,
-        message: `stops: task \`${id}\` has an answer but no declared gate — it is recorded in case the plan reviewer raises a stop there`,
+        message: `stops: task \`${id}\` has an answer but no declared gate, so the runner will not hold it — add \`gate: before\` to the task to park it. If the plan reviewer raises a stop there, only \`last\` can answer it`,
       });
       continue;
     }
@@ -161,7 +161,12 @@ export const withReviewStops = (forecast, { spec, findings = [] }) => {
     });
   }
   for (const stop of added) {
-    if (stop.answer?.kind !== "last") continue;
+    if (!stop.answer) continue;
+    if (stop.answer.kind !== "last") {
+      stop.note += `; \`${stop.answer.kind}\` refused: #${stop.task} has no gate, so the runner builds it without waiting; add \`gate: before\` to #${stop.task}, or write the decision into the ticket`;
+      stop.answer = null;
+      continue;
+    }
     const ungated = stop.blocks.filter((id) => !taken.has(id));
     if (!ungated.length) continue;
     stop.answer = null;

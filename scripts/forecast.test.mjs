@@ -157,10 +157,36 @@ test("`last` on a needs_human stop with an ungated dependant is refused and left
   assert.equal(unattendedVerdict({ report: { ok: true, forecast }, review: { ok: true } }).ok, false);
 });
 
+const refusedOnUngatedNeedsHuman = (answer) => {
+  const spec = specOf({ stops: { 204: "park", 206: answer, 211: "last" } });
+  const findings = [{ kind: "needs_human", tasks: ["206"], evidence: "the client signs the DPA" }];
+  const forecast = withReviewStops(buildForecast({ spec, config: CONFIG }), { spec, findings });
+  const stopOf = (id) => forecast.stops.find((stop) => stop.task === id);
+  assert.equal(stopOf("206").answer, null, "the runner builds #206 whatever the answer says");
+  assert.deepEqual(stopOf("204").answer, { kind: "park" }, "a gated stop keeps its answer");
+  assert.equal(forecast.unanswered, 1);
+  const verdict = unattendedVerdict({ report: { ok: true, forecast }, review: { ok: true } });
+  assert.equal(verdict.ok, false);
+  assert.match(verdict.line, /1 stop unanswered \(#206\)/);
+  return stopOf("206").note;
+};
+
+test("`park` on a needs_human stop whose task has no gate is refused and left unanswered", () => {
+  assert.match(refusedOnUngatedNeedsHuman("park"), /`park` refused: .*add `gate: before` to #206, or write the decision into the ticket$/);
+});
+
+test("`delegate` on a needs_human stop whose task has no gate is refused and left unanswered", () => {
+  assert.match(
+    refusedOnUngatedNeedsHuman('"delegate: the signed DPA is attached"'),
+    /`delegate` refused: .*add `gate: before` to #206, or write the decision into the ticket$/,
+  );
+});
+
 test("an answer on a task with no declared stop is a warning, not an error", () => {
   const result = validateEpicSpec(specOf({ stops: { 206: "park" } }));
   assert.deepEqual(result.errors, []);
   assert.deepEqual(result.warnings.map((warning) => [warning.code, warning.taskId]), [["stop_without_gate", "206"]]);
+  assert.match(result.warnings[0].message, /the runner will not hold it.*add `gate: before`/);
 });
 
 test("two epic bodies that differ only in stops: hash to the same graph shape", () => {

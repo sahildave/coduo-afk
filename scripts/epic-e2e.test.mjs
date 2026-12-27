@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -104,7 +104,8 @@ process.stdin.on('end', () => {
 });
 `;
 
-const OPENED_PR = restPull({ number: 77, headRefOid: "0".repeat(40) });
+const PR_CREATED_AT = "2026-12-27T08:00:00Z";
+const OPENED_PR = { ...restPull({ number: 77, headRefOid: "0".repeat(40) }), created_at: PR_CREATED_AT };
 
 const fixture = (epicIssue = EPIC_ISSUE) => {
   const dir = mkdtempSync(join(tmpdir(), "afk-e2e-"));
@@ -450,6 +451,39 @@ test("under pr: each, a refusing pre-push hook lets the per-ticket pushes throug
   assert.equal(delivery?.status, "failed", output);
   assert.equal(delivery.step, "push");
   assert.match(delivery.message, /needs a Mac/);
+});
+
+const closeRowOf = (t, pr) => {
+  const fx = fixture(payloadFor(GATED_LAST_BODY, [CHILD(301, "First"), CHILD(302, "Second"), CHILD(303, "Accept")]));
+  t.after(() => rmSync(fx.dir, { recursive: true, force: true }));
+  writeConfig(fx.repo, { ...readConfig(fx.repo), pr });
+  fx.git("add", ".");
+  fx.git("commit", "-m", `pr: ${pr}`);
+  const githubLike = join(fx.dir, "github.com", "owner");
+  mkdirSync(githubLike, { recursive: true });
+  symlinkSync(join(fx.dir, "remote.git"), join(githubLike, "e2e.git"));
+  assert.equal(fx.git("remote", "set-url", "origin", join(githubLike, "e2e.git")).status, 0);
+  const env = { AFK_MEASURE_ROOT: join(fx.dir, "measure") };
+  const parked = epic(fx, [], env);
+  assert.equal(parked.status, 0, `${parked.stdout}\n${parked.stderr}`);
+  assert.equal(ghCalls(fx).filter(isPrCreate).length, 1, "the PR was opened before the epic closed");
+  const accepted = epic(fx, ["--accept=303"], env);
+  const output = `${accepted.stdout}\n${accepted.stderr}`;
+  assert.equal(stateOf(fx).epicClose.lifecycle, "closed", output);
+  const rows = readFileSync(join(fx.dir, "measure", "e2e.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  const close = rows.filter((row) => row.type === "close");
+  assert.equal(close.length, 1, output);
+  return close[0];
+};
+
+test("the close row of a pr: each run carries the PR's creation time, and the park at its gate", { timeout: 300_000 }, (t) => {
+  const close = closeRowOf(t, "each");
+  assert.equal(close.times.prOpened, PR_CREATED_AT);
+  assert.deepEqual(close.stops.map((stop) => stop.kind), ["human gate"]);
+});
+
+test("the close row of a pr: once run has no PR time, even when the PR opened at a gate before the close", { timeout: 300_000 }, (t) => {
+  assert.equal(closeRowOf(t, "once").times.prOpened, null);
 });
 
 const RACE_BODY = UNGATED_BODY.replace("    302:\n      depends_on: [301]", "    302:\n      depends_on: []\n    303:\n      depends_on: [301]");
