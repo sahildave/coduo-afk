@@ -598,7 +598,7 @@ entries 2 and 4 cover those.
 
 **Then check the one thing no gate checks.** Diff `producedFiles` in
 `.afk/runs/<id>/builder-<n>/verification.json` (or `git notes --ref=afk-verification/<id>
-show <branch>`, the copy on the task commit) against what the ticket actually asked for, every
+show <branch>`, the copy on the task commit, with long check output cut) against what the ticket actually asked for, every
 time. Builders have repeatedly deleted a *previous* ticket's committed fixes —
 one task removed another's props twice, the second time after the spec
 explicitly forbade it. Allowed paths are advisory and would not have caught it;

@@ -204,9 +204,8 @@ const runIn = async (repo, args = {}) => {
       builder: async ({ worktree }) => {
         commitFile(worktree, "lane.txt");
         commitFile(repo, "other.txt");
-        const note = join(repo, ".afk", "lane-note.json");
-        writeFileSync(note, JSON.stringify({ agentExitCode: 0, producedFiles: ["lane.txt"], checks: [] }));
-        assert.equal(attachLaneVerification({ worktree, id: "500", file: note }), null);
+        const verification = { agentExitCode: 0, producedFiles: ["lane.txt"], checks: [] };
+        assert.equal(attachLaneVerification({ worktree, id: "500", verification }), null);
         return { outcome: "ready_to_integrate", commitSha: git(worktree, "rev-parse", "HEAD").trim(), verification: { checks: [] } };
       },
       integrate: (input) => runIntegration({ ...input, launchRetryDelaysMs: NO_WAIT }),

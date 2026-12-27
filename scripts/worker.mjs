@@ -562,7 +562,7 @@ export const runBuilder = async ({ root, config, task, worktree, branch, baseSha
   const commit = run(`git commit --no-verify -m ${shellQuote(message)}`, { cwd: worktree });
   if (commit.status !== 0) return { outcome: 'failed', verification: { ...verification, commitError: commit.stderr } };
   const commitSha = run('git rev-parse HEAD', { cwd: worktree }).stdout.trim();
-  const noteError = attachLaneVerification({ worktree, id: task.id, file: resolve(runDir, 'verification.json') });
+  const noteError = attachLaneVerification({ worktree, id: task.id, verification });
   if (noteError) {
     verification.verificationNoteError = noteError;
     say(`WORKER: task ${task.id}: could not attach verification.json to ${commitSha.slice(0, 8)} as a git note (${noteError}); a restart will rebuild this lane instead of integrating it.`);

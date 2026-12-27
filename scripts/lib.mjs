@@ -950,6 +950,20 @@ export const checkResult = (command, result, timeoutMs) => ({
   ...(result.startedAt ? { startedAt: result.startedAt, durationMs: result.durationMs, load1: result.load1 } : {}),
 });
 
+export const KEPT_CHECK_OUTPUT_CHARS = 4000;
+
+const keepTail = (record, field) => (typeof record[field] === "string" && record[field].length > KEPT_CHECK_OUTPUT_CHARS
+  ? { ...record, [field]: record[field].slice(-KEPT_CHECK_OUTPUT_CHARS), [`${field}Trimmed`]: true }
+  : record);
+
+export const compactVerification = (verification) => ({
+  ...verification,
+  checks: (verification.checks ?? []).map((check) => keepTail(check, "output")),
+  ...(verification.checkReruns
+    ? { checkReruns: verification.checkReruns.map((rerun) => keepTail(rerun, "firstOutput")) }
+    : {}),
+});
+
 export const checkFailureReason = (check) =>
   check.timedOut
     ? `check timed out after ${Math.round(check.timeoutMs / 1000)}s: ${check.command}`

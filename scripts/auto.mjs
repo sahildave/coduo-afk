@@ -30,6 +30,7 @@ import {
   renderTaskGraphSection,
   resolveBackend,
   baselineExcerpt,
+  compactVerification,
   builderFailureReason,
   baselineCommands,
   DEFAULT_BASELINE_TIMEOUT_MS,
@@ -354,21 +355,6 @@ const LIMIT_MAX_SLEEP_MS = 20 * 60_000;
 const LIMIT_TOTAL_MAX_MS = 12 * 60 * 60_000;
 const quotaResetLabel = (epochSec) =>
   new Date(epochSec * 1000).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" });
-
-function compactVerification(verification) {
-  return {
-    ...verification,
-    checks: (verification.checks ?? []).map((check) => ({
-      ...check,
-      ...(typeof check.output === "string"
-        ? { output: check.output.slice(-4000) }
-        : {}),
-    })),
-    ...(verification.checkReruns ? {
-      checkReruns: verification.checkReruns.map((rerun) => ({ ...rerun, firstOutput: String(rerun.firstOutput ?? "").slice(-4000) })),
-    } : {}),
-  };
-}
 
 export const normalizeDag = (dag, config = {}) => ({
   epic: dag.epic ?? null,
