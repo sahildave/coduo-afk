@@ -616,7 +616,9 @@ export const renderCloseout = (dag, state, report, fixReport) => {
         "| --- | --- | --- | --- | --- |",
         ...(dag.tasks ?? []).map((task) => {
           const lifecycle = lifecycleOf(task, state);
-          return `| ${mark[lifecycle] ?? "·"} | ${task.id} | ${(task.title ?? "").replace(/\|/g, "\\|")}${task.humanGated ? " 🔒" : ""}${task.gateAfter ? " 🧾" : ""} | ${lifecycle} | ${(task.dependsOn ?? []).join(", ") || "—"} |`;
+          const evidence = state.tasks?.[task.id]?.noOp?.evidence;
+          const status = evidence ? `${lifecycle}, evidence: <${evidence.replaceAll("|", "%7C")}>` : lifecycle;
+          return `| ${mark[lifecycle] ?? "·"} | ${task.id} | ${(task.title ?? "").replace(/\|/g, "\\|")}${task.humanGated ? " 🔒" : ""}${task.gateAfter ? " 🧾" : ""} | ${status} | ${(task.dependsOn ?? []).join(", ") || "—"} |`;
         }),
       ].join("\n"),
     }),

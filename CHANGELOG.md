@@ -2,6 +2,9 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **A ticket whose work is already done no longer blocks its dependants (2026-12-27, #40).**
+  The supervisor's high-confidence `no-op-ticket` on a blocked lane now marks the task `no-op` whatever it recommends; it used to count only with `leave`, so a `wake-human` left the whole subtree blocked. The notification then says the task needed no change, not that it is blocked. New: `afk reset --no-op <id> --evidence=<url>` marks one task no-op by hand while no run is going. The link is required, is kept in `.afk/state.json` (`tasks.<id>.noOp`) and shows in the closeout's task table; the next launch builds the dependants. It refuses a finished task, one with verified work waiting to be merged, and a `gate: after` task. No config change. If your project overrides `prompts/supervisor.md`, add its two sentences on `no-op-ticket`.
+
 - **A run records its base as `epicBase` in `.afk/state.json` (2026-12-27).**
   `afk review plan`, `afk close --redo` and `afk finish --push` already read that key, but nothing wrote it, so an epic on a base other than `main` was checked, re-reviewed and given a PR against `main`. Every start now writes the base it was given. A run started before this has no key until it is started again; until then pass `--base=` to `review plan` and `close`. No config change.
 
