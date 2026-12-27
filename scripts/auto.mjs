@@ -2477,6 +2477,7 @@ export const runAuto = async ({
     taskRuntime.integrationAttempt = (taskRuntime.integrationAttempt ?? 0) + 1;
     taskRuntime.lifecycle = "integrating";
     taskRuntime.integrationRetryAt = null;
+    delete taskRuntime.mergerLaunchFailure;
     const integrationBase = currentBaseSha(root, baseBranch);
     state.activeIntegrator = {
       taskId,
@@ -2566,6 +2567,13 @@ export const runAuto = async ({
         `AUTO: integration ${taskId} hit a full disk — ${line}. ${baseBranch} restored; the lane is kept ready_to_integrate and not retried this run. Free space, then restart.`,
       );
       recordOutcome(taskId, true, 0, { neverReachedApi: true });
+    } else if (result.outcome === "launch_failed") {
+      taskRuntime.lifecycle = "ready_to_integrate";
+      taskRuntime.integrationAttempt = Math.max(0, (taskRuntime.integrationAttempt ?? 1) - 1);
+      taskRuntime.mergerLaunchFailure = { at: new Date().toISOString(), reason: result.failureReason };
+      say(
+        `AUTO: integration ${taskId}: ${result.failureReason}; gave up after ${result.verification?.launchFailures?.length ?? 1} launches. ${baseBranch} restored; the lane is kept ready_to_integrate, no integration attempt spent. Fix the launch, then restart.`,
+      );
     } else if (result.outcome === "passed") {
       taskRuntime.lifecycle = "passed";
       taskRuntime.integrationBase = result.integrationBase;
@@ -3444,11 +3452,17 @@ export const runAuto = async ({
       if (event.type === "builder") finishBuilder(event);
       if (event.type === "integration") finishIntegration(event);
     }
-    const parked = dag.tasks
-      .filter((task) => state.tasks[task.id]?.lifecycle === "ready_to_integrate" && state.tasks[task.id]?.diskFull?.where === "integration" && !state.integrationQueue?.includes(task.id))
+    const parkedBy = (isCause) => dag.tasks
+      .filter((task) => state.tasks[task.id]?.lifecycle === "ready_to_integrate" && isCause(state.tasks[task.id]) && !state.integrationQueue?.includes(task.id))
       .map((task) => task.id);
+    const neverMerged = parkedBy((runtime) => runtime.mergerLaunchFailure);
+    const parked = parkedBy((runtime) => runtime.diskFull?.where === "integration" && !runtime.mergerLaunchFailure);
     if (parked.length) {
       say(`AUTO: ${parked.join(", ")} parked after a full disk during integration; free space, then restart.`);
+      exitCode = 1;
+    }
+    if (neverMerged.length) {
+      say(`AUTO: ${neverMerged.join(", ")} parked because the merger never started; fix the launch, then restart.`);
       exitCode = 1;
     }
   } catch (error) {

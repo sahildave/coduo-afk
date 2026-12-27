@@ -669,7 +669,14 @@ Mutually exclusive with the `before` firing above: a pending
 human-gated task makes `epicOutcome` `in_progress`, never
 `awaiting_acceptance`, so the two can never both fire in one pass.
 
-### `scripts/auto.mjs`: `const parked = dag.tasks`
+### `scripts/auto.mjs`: `} else if (result.outcome === "launch_failed") {`
+
+Parked like a full disk, but without `recordOutcome`: a merger that cannot start
+says nothing about the tickets, and even the infra counter would stop new lanes.
+FAIL DIRECTION: the lane waits for a restart rather than failing, because a failed
+integration closes the epic as incomplete over work that is verified and intact.
+
+### `scripts/auto.mjs`: `const parkedBy = (isCause) => dag.tasks`
 
 A lane parked for a disk-full restart means this run is NOT done, and a
 wrapper reading exit 0 would say it was.

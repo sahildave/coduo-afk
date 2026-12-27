@@ -689,8 +689,11 @@ export const buildAgentCommand = (agent, paths) =>
     ? codexAgentCommand(agent, paths)
     : claudeAgentCommand(agent, paths);
 
+const agentRedirects = ({ promptPath, streamPath, stderrToPipe = false }) =>
+  ` < ${shellQuote(promptPath)} > ${shellQuote(streamPath)}${stderrToPipe ? "" : " 2>&1"}`;
+
 const codexAgentCommand = (agent, paths) => {
-  const { nodeBin, promptPath, streamPath, taskId, processName, cwd, addDirs = [] } = paths;
+  const { nodeBin, taskId, processName, cwd, addDirs = [] } = paths;
   const model = codexModel(agent.model, "the Codex agent's model");
   const effort = shellQuote(
     `model_reasoning_effort=${codexReasoningEffort(agent.reasoningEffort, "the Codex agent's reasoningEffort")}`,
@@ -705,7 +708,7 @@ const codexAgentCommand = (agent, paths) => {
   return (
     `${launchPrefix(nodeBin, taskId, processName)}${shellQuote(agent.command)} --ask-for-approval ${approval} exec --json` +
     ` --model ${shellQuote(model)} -c ${effort}${env} --sandbox ${sandbox}${extraDirs} --skip-git-repo-check --cd ${dir}` +
-    ` < ${shellQuote(promptPath)} > ${shellQuote(streamPath)} 2>&1`
+    agentRedirects(paths)
   );
 };
 
@@ -713,7 +716,7 @@ const DROP_HOST_SESSION_ENV =
   `unset $(env | awk -F= '/^(CLAUDECODE|CLAUDE_CODE_|CLAUDE_AGENT_SDK_|CLAUDE_PID=|CLAUDE_PLUGIN_|CLAUDE_EFFORT=|CLAUDE_PREVIEW_|MCP_CONNECTION_NONBLOCKING=|MCP_SERVER_CONNECTION_BATCH_SIZE=)/ && !/^CLAUDE_CODE_(OAUTH_TOKEN|USE_|API_KEY)/ {print $1}');`;
 
 const claudeAgentCommand = (agent, paths) => {
-  const { nodeBin, promptPath, streamPath, taskId, processName } = paths;
+  const { nodeBin, streamPath, taskId, processName } = paths;
   const access = agent.bypassPermissions
     ? " --dangerously-skip-permissions"
     : ` --permission-mode ${shellQuote(agent.permissionMode || "acceptEdits")}`;
@@ -733,7 +736,7 @@ const claudeAgentCommand = (agent, paths) => {
   return (
     `${DROP_HOST_SESSION_ENV} ${launchPrefix(nodeBin, taskId, processName)}${shellQuote(agent.command)} -p --output-format stream-json --verbose` +
     `${access}${effort} --model ${shellQuote(agent.model)}${isolate}${settings}${append}${resume}` +
-    ` < ${shellQuote(promptPath)} > ${shellQuote(streamPath)} 2>&1`
+    agentRedirects(paths)
   );
 };
 

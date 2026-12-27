@@ -18,6 +18,9 @@ import { checkRerunRecord, classifyGateFailure } from './supervisor.mjs';
 
 const LIMIT_RE = /(session[ _]limit|usage[ _]limit|rate[ _]limit|quota[ _]exceeded|too many requests|agent[ _]limit|resets? (at )?\d)/i;
 const DIFF_CHAR_BUDGET = 400_000;
+const LAUNCH_RETRY_DELAYS_MS = [5_000, 30_000];
+const LAUNCH_OUTPUT_CHARS = 4000;
+const LAUNCH_REASON_CHARS = 300;
 const MERGE_LEFTOVER_RE = /\.(orig|rej|BACKUP\.\d+|BASE\.\d+|LOCAL\.\d+|REMOTE\.\d+)$/;
 
 export const untrackedPaths = (root) =>
@@ -35,11 +38,36 @@ const restoreMain = (root, integrationBase, preserved) => {
   return removed;
 };
 
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+
+const launchReason = ({ status, signal, stderr, launchError }) => {
+  const exit = Number.isInteger(status) ? `exited ${status}` : signal ? `killed by ${signal}` : 'did not spawn';
+  const detail = String(launchError || stderr || '').split('\n').map((line) => line.trim()).filter(Boolean);
+  const line = launchError ? detail[0] : detail.at(-1);
+  return line ? `${exit}: ${line.slice(0, LAUNCH_REASON_CHARS)}` : `${exit} with no output`;
+};
+
+const launchFailureOf = ({ runtime, result, raw, rateLimited }) => {
+  if (result.status === 0 || result.timedOut || result.agentStillRunning || rateLimited) return null;
+  const neverStarted = runtime === 'herdr' ? result.launchFailed === true : !raw.trim();
+  if (!neverStarted) return null;
+  return {
+    at: new Date().toISOString(),
+    runtime,
+    exitCode: result.status,
+    signal: result.signal ?? null,
+    reason: launchReason(result),
+    ...(runtime === 'herdr'
+      ? { herdrError: result.launchError ?? null, paneText: result.paneOutput?.slice(-LAUNCH_OUTPUT_CHARS) ?? null }
+      : { stderr: (result.stderr ?? '').slice(-LAUNCH_OUTPUT_CHARS) }),
+  };
+};
+
 export const postMergeChecks = (task, config) => [
   ...new Set([...task.checks, ...(config.integrationChecks ?? config.baselineChecks ?? config.defaultChecks ?? [])]),
 ];
 
-export const runIntegration = async ({ root, config, epic = null, say = console.log, task, branch, baseSha, baseBranch = 'main', attempt, taskVerification, onPid = () => {}, onCheckRerun = () => {}, onGateWait = () => {} }) => {
+export const runIntegration = async ({ root, config, epic = null, say = console.log, task, branch, baseSha, baseBranch = 'main', attempt, taskVerification, onPid = () => {}, onCheckRerun = () => {}, onGateWait = () => {}, launchRetryDelaysMs = LAUNCH_RETRY_DELAYS_MS }) => {
   const baseRead = run('git rev-parse HEAD', { cwd: root });
   const tipRead = run(`git rev-parse ${shellQuote(branch)}`, { cwd: root });
   const integrationBase = baseRead.status === 0 ? baseRead.stdout.trim() : '';
@@ -77,6 +105,16 @@ export const runIntegration = async ({ root, config, epic = null, say = console.
   let agentResult;
   let diffTruncated = false;
   let raw = '';
+  let launchFailure = null;
+  const launchFailures = [];
+  const hitRateLimit = () => {
+    const stats = parseStream(raw);
+    const said = `${raw}${agentResult.stderr ?? ''}`;
+    return stats.apiErrorStatus === 429
+      || stats.rateLimit?.status === 'rejected'
+      || (said.length <= 600 && LIMIT_RE.test(said))
+      || agentResult.rateLimited === true;
+  };
   if (fastForward) {
     onPid(null, integrationBase);
     const message = `Merge task ${task.id}${task.title ? `: ${task.title}` : ''}`;
@@ -103,38 +141,55 @@ export const runIntegration = async ({ root, config, epic = null, say = console.
     atomicWrite(promptPath, rolePrompt(role, config, { task, taskText, branch, baseSha, baseBranch, integrationBase, taskVerification, diff }));
 
     const runtime = config.agent?.runtime || 'direct';
-    if (runtime === 'herdr') {
-      onPid(null, integrationBase);
-      agentResult = await runHerdrRole({
-        role,
-        root,
-        task,
-        agent,
-        promptPath,
-        attempt,
-        onPid: (pid) => onPid(pid, integrationBase),
-      });
-    } else {
+    const launchMerger = (launch) => {
+      if (runtime === 'herdr') {
+        onPid(null, integrationBase);
+        return runHerdrRole({
+          role,
+          root,
+          task,
+          agent,
+          promptPath,
+          attempt: launch === 1 ? attempt : `${attempt}-${launch}`,
+          onPid: (pid) => onPid(pid, integrationBase),
+        });
+      }
       const command = buildAgentCommand(agent, {
         nodeBin: process.execPath.replace(/\/node$/, ''), promptPath, streamPath,
         taskId: task.id, processName: role.processName(task.id),
         cwd: root,
         addDirs: metadataDirs ?? [],
+        stderrToPipe: true,
       });
-      agentResult = await runAsync(command, {
+      return runAsync(command, {
         cwd: root,
         timeout: agent.timeoutMs,
         onSpawn: (child) => onPid(child.pid, integrationBase),
       });
+    };
+    for (let launch = 1; ; launch += 1) {
+      rmSync(streamPath, { force: true });
+      agentResult = await launchMerger(launch);
+      raw = '';
+      try { raw = readFileSync(streamPath, 'utf8'); } catch {}
+      launchFailure = launchFailureOf({ runtime, result: agentResult, raw, rateLimited: hitRateLimit() });
+      if (!launchFailure) break;
+      launchFailures.push(launchFailure);
+      const delay = launchRetryDelaysMs[launch - 1];
+      if (delay === undefined) break;
+      say(`AUTO: integration ${task.id}: merger never started: ${launchFailure.reason}; launching it again in ${Math.round(delay / 1000)}s (${launch} of ${launchRetryDelaysMs.length}), no integration attempt spent.`);
+      onPid(null, integrationBase);
+      restoreMain(root, integrationBase, preexistingUntracked);
+      await sleep(delay);
     }
-    try { raw = readFileSync(streamPath, 'utf8'); } catch {}
-    atomicWrite(resolve(runDir, 'agent-output.log'), finalText(raw) || raw.slice(0, 4000));
+    atomicWrite(
+      resolve(runDir, 'agent-output.log'),
+      finalText(raw) || `${raw}${agentResult.stderr ?? ''}`.slice(0, 4000)
+        || (launchFailure ? `merger never started: ${launchFailure.reason}\n${launchFailure.paneText ?? ''}` : ''),
+    );
   }
   const stats = parseStream(raw);
-  const rateLimited = stats.apiErrorStatus === 429
-    || stats.rateLimit?.status === 'rejected'
-    || (raw.length <= 600 && LIMIT_RE.test(raw))
-    || agentResult.rateLimited === true;
+  const rateLimited = hitRateLimit();
 
   const inspectHead = () => {
     const conflicts = run('git diff --name-only --diff-filter=U', { cwd: root }).stdout.trim().split('\n').filter(Boolean);
@@ -162,6 +217,7 @@ export const runIntegration = async ({ root, config, epic = null, say = console.
   let ok = !rateLimited && agentResult.status === 0 && !redoneNoFf?.exitCode && head !== integrationBase && parents.length >= 2 && parents[0] === integrationBase && containsTask && !conflicts.length && cleanBeforeChecks;
   let failureReason = agentResult.agentStillRunning ? 'merger agent is still running in its Herdr pane'
     : rateLimited ? 'rate limited'
+    : launchFailure ? `merger never started: ${launchFailure.reason}`
     : agentResult.timedOut ? `merger timed out after ${agent.timeoutMs}ms`
     : agentResult.status !== 0
       ? (fastForward ? `--no-ff merge exited ${agentResult.status}` : `merger exited ${agentResult.status}`)
@@ -216,6 +272,8 @@ export const runIntegration = async ({ root, config, epic = null, say = console.
     gitMetadataDirs: metadataDirs,
     mergerExitCode: agentResult.status, timedOut: agentResult.timedOut,
     ...(agentResult.agentStillRunning ? { agentStillRunning: true } : {}),
+    ...(launchFailure ? { launchFailed: true } : {}),
+    ...(launchFailures.length ? { launchFailures } : {}),
     rateLimited, diffTruncated, fastForward, redoneNoFf,
     resultingHead: head, mergeParents: parents, containsTask, conflicts,
     cleanBeforeChecks, dirtyBeforeChecks, preexistingUntracked, checks, checkReruns,
@@ -236,7 +294,7 @@ export const runIntegration = async ({ root, config, epic = null, say = console.
     verification.removedOnRollback = removed;
     atomicWrite(resolve(runDir, 'verification.json'), `${JSON.stringify(verification, null, 2)}\n`);
     return {
-      outcome: rateLimited ? 'rate_limited' : 'integration_failed',
+      outcome: rateLimited ? 'rate_limited' : launchFailure ? 'launch_failed' : 'integration_failed',
       verification, integrationBase, rateLimit: stats.rateLimit ?? agentResult.rateLimit, failureReason, removed,
       checkRerun: checkReruns.some((rerun) => !rerun.passed) || checks.some((check) => check.timedOut),
     };
