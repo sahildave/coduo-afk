@@ -70,6 +70,7 @@ const dedupeItems = (entries) => {
     group.file = group.file ?? entry.file;
     group.howToShowItFails = group.howToShowItFails ?? entry.howToShowItFails;
     if (group.checkOnly && !entry.checkOnly) delete group.checkOnly;
+    if (entry.criterionIds) group.criterionIds = [...(group.criterionIds ?? []), ...entry.criterionIds];
     group.variants.push(entry);
     if (target) group.targets.add(target);
     for (const k of keys) if (!byKey.has(k)) byKey.set(k, group);
@@ -200,12 +201,12 @@ export const fixerItems = (report, { skipTasks = [] } = {}) => {
         `the verifier could not run this check: ${criterion.evidence}`,
         null,
         null,
-        { checkOnly: true, criterionId: criterion.id },
+        { checkOnly: true, criterionId: criterion.id, criterionIds: [String(criterion.id)] },
       );
       continue;
     }
     if (criterion.verdict !== "unmet" && criterion.verdict !== "partial") continue;
-    push(`acceptance criterion ${criterion.id} (${criterion.verdict})`, criterion.text);
+    push(`acceptance criterion ${criterion.id} (${criterion.verdict})`, criterion.text, null, null, null, { criterionIds: [String(criterion.id)] });
   }
   return dedupeItems(entries);
 };
@@ -344,11 +345,12 @@ const mustFixReasons = (report) => {
 export const reviewItemsForOwner = (report, fixReport = null) => {
   if (report?.status !== "ok") return { mustFix: null, unmetCriteria: null, openMinorFindings: null };
   const fixed = fixedByTitle(fixReport);
+  const fixedCriteria = new Set((fixReport?.fixed ?? []).flatMap((entry) => entry?.criterionIds ?? []));
   return {
     mustFix: mustFixReasons(report).map((text) => ({ text, fixedByFixPass: fixed.has(text) })),
     unmetCriteria: (report.criteria ?? [])
       .filter((entry) => entry.verdict === "unmet" || entry.verdict === "partial")
-      .map(({ id, text, verdict }) => ({ id, text, verdict, fixedByFixPass: fixed.has(text) })),
+      .map(({ id, text, verdict }) => ({ id, text, verdict, fixedByFixPass: fixedCriteria.has(String(id)) })),
     openMinorFindings: unqueuedFindings(report),
   };
 };
@@ -406,6 +408,7 @@ export const normalizeFixerReport = (value, items = []) => {
         id: item.id,
         title: item.title,
         ...(item.aliases?.length ? { aliases: item.aliases } : {}),
+        ...(item.criterionIds?.length ? { criterionIds: item.criterionIds } : {}),
         detail: pickString(hit.detail),
         files: (Array.isArray(hit.files) ? hit.files : []).map((f) => pickString(f)).filter(Boolean),
         ...(pickString(hit.proof) ? { proof: pickString(hit.proof) } : {}),
@@ -1056,13 +1059,24 @@ export const reopenSetAsideReport = (report, setAside, { unproven = [], unchecke
   if (!report) return report;
   const failedProof = (entry) => failed.find((proof) => proof.id === entry.id)
     ?? (entry.duplicateOf ? failed.find((proof) => proof.id === entry.duplicateOf) : null);
+  const byId = declarantsById(report);
+  const hasNoProof = (entry) => {
+    const seen = new Set();
+    let current = entry;
+    while (current && !current.proof && !seen.has(String(current.id))) {
+      if (unproven.includes(current.id)) return true;
+      seen.add(String(current.id));
+      current = byId.get(String(current.duplicateOf));
+    }
+    return false;
+  };
   const proofReason = (proof) => (proof.broken
     ? `the proof \`${proof.command}\` exited ${proof.exit ?? "before it ran"}, which reads as a broken check rather than an unfixed finding; look at the check before trusting either the fix or the finding`
     : `the proof \`${proof.command}\` exited ${proof.exit ?? "non-zero"}, so the fix did not hold; the rest of the pass was kept`);
   const reason = (entry) => (setAside
     ? `set aside: ${setAside.why}; the commit is kept on ${setAside.ref}, not on the branch`
     : unchecked ? `the fix commit could not be checked or set aside: ${unchecked}`
-    : unproven.includes(entry.id) ? "claimed fixed with no proof command, so the runner could not re-run it"
+    : hasNoProof(entry) ? "claimed fixed with no proof command, so the runner could not re-run it"
     : failedProof(entry) ? proofReason(failedProof(entry)) : null);
   const reopened = report.fixed.filter((entry) => reason(entry));
   if (!reopened.length) return report;
@@ -1073,6 +1087,7 @@ export const reopenSetAsideReport = (report, setAside, { unproven = [], unchecke
       title: entry.title,
       reason: reason(entry),
       kind: "needs_human",
+      ...(!setAside && !unchecked && entry.duplicateOf && hasNoProof(entry) ? { duplicateOf: entry.duplicateOf } : {}),
       ...(proof?.broken ? { brokenProof: proof.command } : {}),
     };
   });

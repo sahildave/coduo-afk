@@ -262,6 +262,8 @@ const NOISE_BESIDE_AN_ASSERTION = {
   "an error a passing test logged": `${ROUTE_ASSERTION}\nstderr | src/b.test.ts > retries\nError: connect ECONNREFUSED 127.0.0.1:9`,
   "node:test": `not ok 1 - answers 404\n  ---\n  error: 'Expected values to be strictly equal'\n  name: 'AssertionError'\n  ...\n# ${DOWNLOAD_NOISE}`,
   "jest": `${DOWNLOAD_NOISE}\n  ● answers 404\n\n    expect(received).toBe(expected) // Object.is equality`,
+  "an expected value in a diff": `${ROUTE_ASSERTION}\n\n- connect ECONNREFUSED 127.0.0.1:9\n+ not found`,
+  "an assertion a passing test logged first": `stderr | b.test.ts > rejects\nAssertionError: boom\nError: connect ECONNREFUSED 127.0.0.1:9\n\n${ROUTE_ASSERTION}`,
   "a held port nothing failed on": `[WebServer] ${PORT_HELD}\n${ROUTE_ASSERTION}`,
 };
 
@@ -274,7 +276,15 @@ for (const [name, output] of Object.entries(NOISE_BESIDE_AN_ASSERTION)) {
   });
 }
 
+const COLD_SCHEMA_CACHE = "Could not find the table x in the schema cache";
+
 const ENVIRONMENT_IN_THE_FAILURE = {
+  "an assertion a passing vitest test logged": `stderr | a.test.ts > rejects\nAssertionError: boom\n\n ✓ a.test.ts (3 tests)\n${PORT_HELD}`,
+  "an assertion a passing jest test logged": `PASS a.test.ts\n  ● Console\n\n    console.error\n      AssertionError: boom\n\n${PORT_HELD}`,
+  "an assertion logged with no header before a pass": `AssertionError: boom\n✔ rejects\n${PORT_HELD}`,
+  "a received value in a vitest diff": ` FAIL  src/db.test.ts > reads\nAssertionError: expected { …(4) } to be null\n\n- Expected:\nnull\n\n+ Received:\n+   "message": "${COLD_SCHEMA_CACHE}"`,
+  "a received string in a vitest diff": ` FAIL  src/db.test.ts > reads\nAssertionError: expected 'Could not…' to be ''\n\n+ ${COLD_SCHEMA_CACHE}`,
+  "a received value in jest": `  ● reads\n\n    expect(received).toBeNull()\n\n    Received: {"message": "${COLD_SCHEMA_CACHE}"}`,
   "a refused fetch": REFUSED_FETCH,
   "a refused fetch beside a failed assertion": `${ROUTE_ASSERTION}\n\n${REFUSED_FETCH}`,
   "an assertion caused by the refusal": `${ROUTE_ASSERTION}\n\nCaused by: Error: connect ECONNREFUSED 127.0.0.1:54321`,

@@ -267,37 +267,50 @@ const ASSERTION_SIGN = /^\s*(?:(?:E|→|Uncaught|name:)\s*'?)?AssertionError\b|^
 
 const FAILURE_HEADER = /\bFAIL\b|[❯✘✖×●]|\bnot ok\b|^\s*\d+\) /;
 const STACK_FRAME = /:\d+:\d+\)?\s*$/;
-const FAILURE_END = /^\s*(?:[✓✔√]|ok \d+|PASS\b|console\.\w+\s*$)|^(?:stdout|stderr) \|/;
+const PASSED_RESULT = /^\s*(?:[✓✔√]|ok \d+|PASS\b)/;
+const CAPTURED_LOG = /^\s*console\.\w+\s*$|^(?:stdout|stderr) \|/;
 const ERROR_LINE = /^\s*(?:(?:→|E|Uncaught|Caused by:|\[?cause\]?:|\[errors\]:)\s*)*\[?\s*(?:\w*Error\b|(?:error|code|message|thrown):|(?:connect|listen|read|write) E[A-Z]+|socket hang up|Test time)/;
 
-const failureErrorLines = (lines) => {
-  const own = [];
+const RECEIVED_LINE = /^\s*(?:\+\s|Received:)/;
+
+const readFailures = (lines) => {
+  const errorLines = [];
+  let failedAssertion = null;
+  let unownedAssertion = null;
   let inFailure = false;
+  let inCapturedLog = false;
   let messageNext = false;
   for (const line of lines) {
-    if (FAILURE_END.test(line)) {
+    if (PASSED_RESULT.test(line) || CAPTURED_LOG.test(line)) {
       inFailure = false;
       messageNext = false;
+      inCapturedLog = CAPTURED_LOG.test(line);
+      if (!inCapturedLog) unownedAssertion = null;
     } else if (FAILURE_HEADER.test(line) && !STACK_FRAME.test(line)) {
       inFailure = true;
+      inCapturedLog = false;
       messageNext = true;
-      own.push(line);
+      errorLines.push(line);
+      if (ASSERTION_SIGN.test(line)) failedAssertion ??= line;
+    } else if (inCapturedLog) {
+      continue;
     } else if (ASSERTION_SIGN.test(line)) {
-      inFailure = true;
+      if (inFailure) failedAssertion ??= line;
+      else unownedAssertion ??= line;
       messageNext = false;
-      own.push(line);
-    } else if (inFailure && line.trim()) {
-      if (messageNext || ERROR_LINE.test(line)) own.push(line);
+      errorLines.push(line);
+    } else if ((inFailure || unownedAssertion) && line.trim()) {
+      if (messageNext || ERROR_LINE.test(line) || RECEIVED_LINE.test(line)) errorLines.push(line);
       messageNext = false;
     }
   }
-  return own;
+  return { errorLines, failedAssertion: failedAssertion ?? unownedAssertion };
 };
 
 export const classifyGateFailure = ({ output = "", timedOut = false, changedFiles = null } = {}) => {
   const lines = stripVTControlCharacters(String(output ?? "")).split("\n");
-  const failedAssertion = lines.find((line) => ASSERTION_SIGN.test(line));
-  const signLines = failedAssertion && !timedOut ? failureErrorLines(lines) : lines;
+  const { errorLines, failedAssertion } = readFailures(lines);
+  const signLines = failedAssertion && !timedOut ? errorLines : lines;
   const evidence = [];
   for (const [pattern, reason] of ENVIRONMENT_SIGNS) {
     const line = signLines.find((candidate) => pattern.test(candidate));

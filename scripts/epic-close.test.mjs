@@ -35,7 +35,7 @@ import {
 } from "./auto.mjs";
 import { freePort } from "./free-port.mjs";
 import { recordGateWait } from "./gate-lock.mjs";
-import { reviewItemsForOwner } from "./fixer.mjs";
+import { fixerItems, normalizeFixerReport, reopenSetAsideReport, reviewItemsForOwner } from "./fixer.mjs";
 import { supervisorEvidence } from "./supervisor.mjs";
 
 process.setMaxListeners(60);
@@ -1050,7 +1050,7 @@ test("the owner's items name what the counts hid, and mark what the fix pass rep
     seams: [{ file: "d.ts", tasks: ["204", "205"], read: false }, { file: "e.ts", tasks: [], read: true }],
   };
   const items = reviewItemsForOwner(review, { fixed: [
-    { id: "F1", title: "a.ts:3 drops the price" }, { id: "F3", title: "undo restores the row" },
+    { id: "F1", title: "a.ts:3 drops the price" }, { id: "F3", title: "undo restores the row", criterionIds: ["204.1"] },
   ] });
   assert.deepEqual(items.mustFix, [
     { text: "a.ts:3 drops the price", fixedByFixPass: true },
@@ -1060,6 +1060,30 @@ test("the owner's items name what the counts hid, and mark what the fix pass rep
   ]);
   assert.equal(items.unmetCriteria[0].fixedByFixPass, true);
   assert.equal(reviewItemsForOwner({ ...review, status: "unparseable" }).openMinorFindings, null);
+});
+
+test("a criterion of a task that never landed stays open when a landed task's same words were fixed (#154 F6)", () => {
+  const review = { status: "ok", criteria: [
+    criterion("204.1", "unmet", "the empty state is shown"),
+    { ...criterion("205.1", "unmet", "the empty state is shown"), taskId: "205" },
+    criterion("204.2", "partial", "the empty state is shown"),
+  ] };
+  const queued = fixerItems(review, { skipTasks: ["205"] });
+  const fix = normalizeFixerReport({ fixed: queued.map(({ id }) => ({ id, proof: "true" })) }, queued);
+  assert.deepEqual(reviewItemsForOwner(review, fix).unmetCriteria.map((entry) => [entry.id, entry.fixedByFixPass]),
+    [["204.1", true], ["205.1", false], ["204.2", true]]);
+});
+
+test("a restatement reopens with its unproven primary, and one with its own proof does not (#154 F5)", () => {
+  const review = { status: "ok", mustFix: ["one", "three", "four", "five"] };
+  const reopened = reopenSetAsideReport({ items: [], deferred: [], fixed: [
+    { id: "F1", title: "one" },
+    { id: "F3", title: "three", duplicateOf: "F1" },
+    { id: "F4", title: "four", duplicateOf: "F3" },
+    { id: "F5", title: "five", duplicateOf: "F1", proof: "true" },
+  ] }, null, { unproven: ["F1"] });
+  assert.deepEqual(reviewItemsForOwner(review, reopened).mustFix.map((entry) => entry.fixedByFixPass), [false, false, false, true]);
+  assert.deepEqual(reopened.deferred.map((entry) => entry.duplicateOf), [undefined, "F1", "F3"]);
 });
 
 test("an epic stopped on a ready gate: before task tells onEpicEnded it waits on a human (#111)", async () => {
