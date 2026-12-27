@@ -70,17 +70,36 @@ you discovering it.
 
 ## 2. A lane died to "You've hit your session limit", with uncommitted work
 
-**What it means.** The lane's agent process was killed by the provider, not by
-the runner. The worktree survives with a full, uncommitted tree and no commit —
-the runner leaves it exactly as the agent left it. Nothing is lost; it is just
-somewhere nobody thinks to look.
+**What it means.** The lane's agent process was stopped by the provider, not by
+the runner. A Claude lane on the direct runtime keeps its worktree as the agent
+left it and, once the limit resets, continues the same Claude session there with
+`claude -p --resume <session id>`. Two things change in the tree: commits the
+agent made are taken off the branch with their files kept, and edits to protected
+files are reverted.
 
-Distinguish this from an ordinary rate limit. A *soft* limit puts the task back
-to `pending` with a `retryAt` and the log says `rate-limited; retrying
-independently in Nm` — that one needs nothing from you but patience, up to a 12h
-cap after which the task is marked `failed`.
+What happens next depends on how far away the reset is:
 
-**Do this.** Look at the tree before you reset anything:
+- **Within the 12h wait budget** (the 5-hour limit): the task goes back to
+  `pending` with a `retryAt`, and the log says `rate-limited; retrying
+  independently in Nm, resuming session <id> on its kept worktree`. It needs
+  nothing from you. The runner tries again at least every 20 minutes, so a long
+  wait logs that line several times. A lane that waits more than 12h in total is
+  marked `failed`.
+- **Past it** (the weekly limit): the task is `infra_failed`, and the log says
+  `quota exhausted until <time>`. The worktree and session id are kept. After the
+  reset, `afk reset <id>` and a relaunch resume the session; so does a relaunch
+  alone. To try before that time, for example on another account, run `afk reset <id>`.
+
+A runner restart keeps a waiting lane's session. If the runner died while a
+resumed lane was running, that session is resumed again, and the lane's
+`git diff` is also saved to `.afk/recovery/<id>.patch`.
+
+The runner starts a fresh builder on a clean worktree instead when the resumed
+session exits without reaching the API (`resumed session never reached the API`),
+when the lane's worktree is gone, or when worktree setup fails on it. Codex lanes
+and Herdr lanes always start fresh after a limit.
+
+**Do this.** Usually nothing. To see what the lane holds:
 
 ```bash
 git -C ~/.afk-claude/worktrees/<sanitised-project-path>/<id>/<repo> status
@@ -91,7 +110,9 @@ afk stats <id>          # the lane's last line usually says exactly where it was
 If the work is nearly complete, finish it by hand in that worktree, commit on
 `afk/task-<id>`, and start the run again: the next builder continues from your
 commit and must pass the lane's checks. Commit everything, because uncommitted
-edits do not carry over. If it is not, stop the runner and start the lane over.
+edits carry over only when the lane resumes its session. If it is not, stop the runner and
+start the lane over. A lane with a stored session resumes even after `afk reset`; to start
+it fresh, remove its worktree first with `git worktree remove --force <worktree>`.
 A task branch with commits past the base is continued even after a reset, so to
 drop them first run `git reset --hard $(git merge-base <run branch> HEAD)` in
 the lane's worktree:
@@ -101,8 +122,8 @@ afk reset <id>
 afk epic <n>
 ```
 
-The runner saves the work of an attempt that failed, was rate limited or hit its deadline before
-it resets the worktree, and `afk reset` does not delete it. With `pr: each` it is on origin too. `afk finish`
+The runner saves the work of an attempt that failed, was rate limited or hit its deadline when
+the attempt ends, before any reset of the worktree, and `afk reset` does not delete it. With `pr: each` it is on origin too. `afk finish`
 deletes it once the ticket has passed. Find it and look at it:
 
 ```bash
