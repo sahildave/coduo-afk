@@ -31,7 +31,7 @@ import { epicToDag } from "./epic.mjs";
 import { measurePath } from "./measure.mjs";
 import { renderCloseoutGateLine, renderDigest } from "./wave-driver.mjs";
 import { cliWaveRun } from "./wave.mjs";
-import { holdGateLock, readConfig, writeConfig } from "./test-helpers.mjs";
+import { holdGateLock, isolateEnv, readConfig, writeConfig } from "./test-helpers.mjs";
 import { freePort } from "./free-port.mjs";
 
 process.setMaxListeners(60);
@@ -120,7 +120,7 @@ test("with a lighter `integrationChecks`, an unmoved tip still gets the full cha
     config: { baselineChecks: ["pnpm run check", "pnpm run test:e2e"], integrationChecks: ["tsc"] },
     epicId: "545",
     headBefore: before,
-    runChecks: async (args) => { seen.push(args); return { ok: true }; },
+    runChecks: async ({ commands, cwd }) => { seen.push({ commands, cwd }); return { ok: true }; },
   });
 
   assert.equal(gate.status, "passed");
@@ -1056,6 +1056,9 @@ test("proofs run under the gate lock, and a proof that fails on the environment 
 test("a proof's environment rerun waits for a quiet host just before it starts (#75)", async (t) => {
   const order = [];
   const waits = [];
+  const lockDir = mkdtempSync(join(tmpdir(), "afk-proof-lock-"));
+  t.after(() => rmSync(lockDir, { recursive: true, force: true }));
+  isolateEnv(t, lockDir, { AFK_GATE_LOCK_DIR: lockDir });
   await settle(fixRepo(t, { "src/deal.ts": "price\n" }), {
     fixed: [{ id: "F1", title: "drops the price", proof: "npm test -- deal" }],
     onGateWait: (wait) => waits.push(wait),

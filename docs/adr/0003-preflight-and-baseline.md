@@ -34,14 +34,14 @@ whether a branch carries "no work" and may be deleted (`branchWorkAheadOf` in
 wave.mjs) and whether evidence is stale (`markStaleEvidence` in verifier.mjs),
 and an evidence-only branch is somebody's work.
 
-### `scripts/auto.mjs`: `export const baselineRustSkipReason = (root, greenHead, head) => {`
+### `scripts/check-groups.mjs`: `const rustAffected = ({ root, base, head, changed }) => {`
 
-Why a baseline at `head` may skip its Rust checks, or null to run them (#176
-W3). Only when the diff from `greenHead` — the head the same command list last
-went green at — names no Rust-relevant path (`baselineRustRelevant`). Fails
+Whether a baseline at `head` must run its Rust checks (#176 W3). Not when the
+diff from `base` — the head the same command list last went green at — names no
+Rust-relevant path (`baselineRustRelevant`). Fails
 toward running: no green head, a diff git could not produce, or an empty one.
 
-### `scripts/auto.mjs`: `const scriptsAfter = scriptsAt(head) ?? (changed.includes("package.json") ? null : {});`
+### `scripts/check-groups.mjs`: `const scriptsAfter = packageScriptsAt(root, head) ?? (manifestChanged ? null : {});`
 
 `package.json` absent at both ends is a project with no scripts to name.
 
@@ -127,7 +127,7 @@ closeout's artefact sweep (`isBaselineInertPath`).
 
 ### `scripts/auto.mjs`: `.sort((a, b) => String(b.at ?? "").localeCompare(String(a.at ?? "")));`
 
-Newest first: the Rust skip below diffs from the latest green.
+Newest first: the check-group skip below diffs from the latest green.
 
 ### `scripts/auto.mjs`: `const integratedMerges = new Map(Object.entries(state.tasks ?? {})`
 
@@ -135,10 +135,10 @@ Newest first: the Rust skip below diffs from the latest green.
 on the merged tree, so a relaunch after them need not re-gate the whole of
 it. The merge commit is the one `integratedHead` recorded, nothing else.
 
-### `scripts/auto.mjs`: `const rustSkip = baselineSkipped ? null : baselineRustSkipReason(root, greens[0]?.headSha, baselineKey.headSha);`
+### `scripts/auto.mjs`: `const skipUnaffected = checkGroupSkip({`
 
-(#176 W3) Rust checks are skipped when nothing Rust-relevant changed since
-the latest green for this same list. Computed once, only for a baseline that
+(#176 W3, #42) A check group's checks are skipped when nothing it covers changed
+since the latest green for this same list. Computed once, only for a baseline that
 runs; no green record means every check runs.
 
 ### `scripts/auto.mjs`: `const runBaselineGate = baselineGate ?? (() => withGateLock(`

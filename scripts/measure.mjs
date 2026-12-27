@@ -112,7 +112,8 @@ export const recordGate = async (meta, runner = null) => {
           ? { command: check.command, startedAt: rerun.firstStartedAt ?? null, durationMs: rerun.firstDurationMs ?? null, code: rerun.firstCode ?? null }
           : commandRecord(check);
       };
-      const checks = meta.checks ?? [];
+      const checks = (meta.checks ?? []).filter((check) => !check.skipped);
+      const skipped = (meta.checks ?? []).filter((check) => check.skipped).map((check) => check.command);
       const firstLoad = checks[0] && reruns.has(checks[0].command)
         ? reruns.get(checks[0].command).firstLoad1 ?? null
         : checks[0]?.load1 ?? null;
@@ -120,6 +121,7 @@ export const recordGate = async (meta, runner = null) => {
         ...base, kind, load1: firstLoad, lockWaitS,
         declared: meta.commands ?? checks.map((check) => check.command),
         commands: checks.map(firstRun),
+        ...(skipped.length ? { skipped } : {}),
       });
       for (const check of checks.filter((entry) => reruns.has(entry.command))) {
         events.push({

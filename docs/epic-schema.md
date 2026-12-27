@@ -49,6 +49,45 @@ full chain over it. Use it when the full chain takes minutes and an epic
 integrates many tasks: a break the lighter list misses then surfaces at
 closeout, not at the task that caused it.
 
+`checkGroups` (optional) ties checks to the paths that can affect them, for a
+repository that holds more than one stack:
+
+```yaml
+checkGroups:
+  web:
+    paths: ["web/**"]
+    match: '^cd web && '
+  apple:
+    paths: ["Sources/**", "Tests/**", "Package.swift", "project.yml"]
+    match: '^(swift|xcodegen|xcodebuild)'
+inert: ["docs/**", "*.md"]
+```
+
+`match` is a regular expression over the command text. `paths` takes globs (`**`
+crosses directories, `*` and `?` do not), files and directories. The three
+repo-wide gates skip a grouped check when their diff touches none of its group's
+paths:
+
+| Gate | Diff |
+| --- | --- |
+| baseline | the last green head for these checks, to the head |
+| post-merge | the run branch before the merge, to the merge commit |
+| closeout | the tip that passed before the fix commit, to the head; with no such pass, the last green baseline to the head |
+
+- A check that matches no group always runs. One that matches several runs when
+  any of them changed.
+- A changed file in no group and not `inert` runs every check, and the log names
+  the file. So does a missing base, a failed diff or an empty diff.
+- `inert` paths affect no check. Before listing one, check that no script reads
+  it: a check that reads `docs/harvest.md` needs that file in its group's `paths`,
+  which win over `inert`. The runner's own status and evidence files are always
+  inert.
+- A skipped check is recorded as `skipped` with its reason, never as exit 0.
+- Lane gates do not read this: a task narrows its own `checks`.
+
+No gate runs a skipped check as a backstop, so a path that affects two stacks
+belongs in both groups.
+
 `launchStatus` says whether the product has users yet: `pre-launch` or
 `launched`. Any other value is a validate error. A missing key is read as
 `launched`, and validate says so (`launch status: not declared, treated as

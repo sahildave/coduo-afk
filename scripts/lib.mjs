@@ -188,6 +188,7 @@ const parseConfig = (text) => {
   validateLandConfig(config);
   validateMergeChecksConfig(config);
   validateCloudConfig(config);
+  validateCheckGroupsConfig(config);
   return config;
 };
 
@@ -246,6 +247,37 @@ export const validateMergeChecksConfig = (config) => {
       if (check[field] !== undefined && !isText(check[field])) {
         throw new Error(`${where}: \`${key}.${field}\` must be text, got ${JSON.stringify(check[field])}.`);
       }
+    }
+  }
+};
+
+const compiles = (pattern) => {
+  try {
+    return Boolean(new RegExp(pattern));
+  } catch {
+    return false;
+  }
+};
+export const validateCheckGroupsConfig = (config) => {
+  const where = ".afk-setup/config.yaml";
+  if (Object.hasOwn(config ?? {}, "inert") && !(Array.isArray(config.inert) && config.inert.every(isText))) {
+    throw new Error(`${where}: \`inert\` must be a list of paths, got ${JSON.stringify(config.inert)}.`);
+  }
+  if (!Object.hasOwn(config ?? {}, "checkGroups")) return;
+  const groups = config.checkGroups;
+  if (groups === null || typeof groups !== "object" || Array.isArray(groups)) {
+    throw new Error(`${where}: \`checkGroups:\` must be a mapping of group names.`);
+  }
+  for (const [name, group] of Object.entries(groups)) {
+    const key = `checkGroups.${name}`;
+    if (group === null || typeof group !== "object" || Array.isArray(group) || Object.keys(group).some((field) => !["paths", "match"].includes(field))) {
+      throw new Error(`${where}: \`${key}\` must be a mapping with two keys, paths and match.`);
+    }
+    if (!isTextList(group.paths)) {
+      throw new Error(`${where}: \`${key}.paths\` must be a list of paths, got ${JSON.stringify(group.paths)}.`);
+    }
+    if (!isText(group.match) || !compiles(group.match)) {
+      throw new Error(`${where}: \`${key}.match\` must be a regular expression, got ${JSON.stringify(group.match)}.`);
     }
   }
 };

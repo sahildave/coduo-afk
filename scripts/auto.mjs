@@ -1,15 +1,14 @@
 import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, renameSync, rmSync, statfsSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
+import { checkGroupSkip, gateRan, gateSkipNote } from "./check-groups.mjs";
 import { createLaneAdmission, registerLane } from "./lane-admission.mjs";
 import { fileURLToPath } from "node:url";
 import {
   agentConfig,
   atomicWrite,
-  baselineRustRelevant,
   buildAgentCommand,
   checkResult,
-  isRustCheck,
   dirtyTreeLines,
   ensureDir,
   isBookkeeping,
@@ -276,28 +275,6 @@ export const runBaselineChecks = async ({
   }
   if (failures.length) return { ok: false, ...failures[0], failures, skipped, ran };
   return { ok: true, skipped, ran };
-};
-
-export const baselineRustSkipReason = (root, greenHead, head) => {
-  if (!greenHead || !head) return null;
-  const diff = run(`git diff --no-renames --name-only ${shellQuote(greenHead)} ${shellQuote(head)}`, { cwd: root });
-  if (diff.status !== 0) return null;
-  const changed = diff.stdout.split("\n").map((line) => line.trim()).filter(Boolean);
-  if (!changed.length) return null;
-  const scriptsAt = (sha) => {
-    const shown = run(`git show ${shellQuote(`${sha}:package.json`)}`, { cwd: root });
-    if (shown.status !== 0) return null;
-    try {
-      return JSON.parse(shown.stdout).scripts ?? {};
-    } catch {
-      return null;
-    }
-  };
-  const scriptsAfter = scriptsAt(head) ?? (changed.includes("package.json") ? null : {});
-  const scriptsBefore = changed.includes("package.json") ? scriptsAt(greenHead) : scriptsAfter;
-  return baselineRustRelevant({ changed, scriptsBefore, scriptsAfter })
-    ? null
-    : `no Rust-relevant change since the green baseline at ${greenHead.slice(0, 12)}`;
 };
 
 export const onlyIntegratedMergesSince = (root, recorded, head, merges, inert = isBaselineInertPath, exec = run) => {
@@ -571,7 +548,7 @@ export const renderStageHeader = (close = {}, report = null, fixReport = null) =
       "passed",
       gate.source === "baseline"
         ? `${gate.checks?.length ?? 0} check(s) already passed as the baseline at \`${gate.fixSha.slice(0, 8)}\`, not re-run`
-        : `${gate.checks?.length ?? 0} check(s) re-run over ${over} \`${(gate.fixSha ?? "").slice(0, 8)}\``,
+        : `${gateRan(gate).length} check(s) re-run over ${over} \`${(gate.fixSha ?? "").slice(0, 8)}\`${gateSkipNote(gate)}`,
     ));
   } else {
     rows.push(row(
@@ -1666,7 +1643,9 @@ export const runAuto = async ({
         : "only the runner's status commits have landed since";
       say(`AUTO: baseline check skipped — ${greenRecord.source === "fix gate" ? "the closeout fix gate" : "it"} went green at ${green.slice(0, 12)} with these ${baselineChecks.length} command(s) on ${greenRecord.at ?? "an earlier start"}, and neither has changed${green === baselineKey.headSha ? "" : ` (${since}, up to ${baselineKey.headSha.slice(0, 12)})`}.`);
     }
-    const rustSkip = baselineSkipped ? null : baselineRustSkipReason(root, greens[0]?.headSha, baselineKey.headSha);
+    const skipUnaffected = checkGroupSkip({
+      root, config, gate: "baseline", base: baselineSkipped ? null : greens[0]?.headSha, head: baselineKey.headSha, since: "the green baseline", say,
+    });
     const quietBaselineHost = () => quietHost({ threshold: quietHostLoad(config), kind: "baseline", say });
     let baselineAttempts = 0;
     const runBaselineGate = baselineGate ?? ((redBefore = []) => withGateLock(
@@ -1693,7 +1672,7 @@ export const runAuto = async ({
           cwd: root,
           timeoutMs: baselineTimeoutMs,
           say,
-          skip: (command) => (rustSkip && isRustCheck(command) ? rustSkip : null),
+          skip: skipUnaffected,
           runAll: true,
           beforeCheck: recheckLoad,
         }));
@@ -2912,9 +2891,10 @@ export const runAuto = async ({
         saveState,
         changedFiles: () => epicChangedFiles(root, epicBase ?? "main"),
         quietHost,
-        runChecks: ({ commands, cwd }) => runBaselineChecks({
+        runChecks: ({ commands, cwd, skip }) => runBaselineChecks({
           commands,
           cwd,
+          skip,
           timeoutMs: config.baselineTimeoutMs ?? DEFAULT_BASELINE_TIMEOUT_MS,
           say,
           label: "closeout fix gate check",

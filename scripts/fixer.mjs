@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { atomicWrite, baselineCommands, isBookkeeping, isProtectedPath, pathAllowed, run, shellQuote, buildAgentCommand, CHECK_TIMEOUT_EXIT_CODE, DEFAULT_BASELINE_TIMEOUT_MS, withTimeBudget, checkFailed, details, ensureDir, headSha, isReviewInertChange, isStatusFlushPath, lifecycleOf, normalizeId, onlyStatusFlushSince, runAsync, sameGreenBaseline } from "./lib.mjs";
 import { reportText } from "./agent-stats.mjs";
 import { modelCheck } from "./model-check.mjs";
+import { checkGroupSkip, closeoutDiffBase } from "./check-groups.mjs";
 import { recordGate } from "./measure.mjs";
 import { quietHostLoad, recordGateWait, waitForQuietHost, withGateLock } from "./gate-lock.mjs";
 import { classifyGateFailure, earnsGateRerun, recordGateRerun } from "./supervisor.mjs";
@@ -844,13 +845,23 @@ export const runCloseoutGate = async ({
       record.problem = "this project declares no checks to re-run";
     } else {
       record.fixSha = head;
+      const skipped = new Map();
+      const skip = checkGroupSkip({
+        root, config, gate: "fix", head, say,
+        ...closeoutDiffBase({ root, state, gate: readCloseoutGate(root, id), headBefore, head, commands, toolchain }),
+      });
+      const runGate = async (list) => {
+        const outcome = await runChecks({ commands: list, cwd: root, skip });
+        for (const check of outcome.skipped ?? []) skipped.set(check.command, check);
+        return outcome;
+      };
       try {
         const outcome = await withGateLock({ root, config, epic: id, kind: "fix", say }, async ({ lockWaitS }) => {
           if (state) {
             recordGateWait(state, { lockWaitS });
             saveState(state);
           }
-          const first = await recordGate({ root, kind: "fix", commands, toolchain, lockWaitS }, () => runChecks({ commands, cwd: root }));
+          const first = await recordGate({ root, kind: "fix", commands, toolchain, lockWaitS }, () => runGate(commands));
           if (first.ok) return first;
           record.failureReading = readGateFailure(first, changedFiles);
           if (!earnsGateRerun(record.failureReading) || !commands.includes(first.command)) return first;
@@ -870,7 +881,7 @@ export const runCloseoutGate = async ({
             saveState(state);
           }
           let again = await recordGate({ root, kind: "fix", commands: [first.command, ...after], toolchain, quietWaitS },
-            () => runChecks({ commands: [first.command, ...after], cwd: root }));
+            () => runGate([first.command, ...after]));
           record.rerun.passed = again.ok || (again.command != null && again.command !== first.command);
           if (again.ok && headSha(root) !== head) {
             record.rerun.passed = false;
@@ -890,6 +901,7 @@ export const runCloseoutGate = async ({
           return again;
         });
         record.checks = [...commands];
+        if (skipped.size) record.skipped = [...skipped.values()];
         record.status = outcome.ok ? "passed" : "failed";
         if (!outcome.ok) {
           record.failingCommand = outcome.command ?? null;

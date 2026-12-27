@@ -12,6 +12,7 @@ import { modelCheck } from './model-check.mjs';
 import { roleAgent, roleFor, rolePrompt } from './roles.mjs';
 import { runHerdrRole } from './runtime-herdr.mjs';
 import { gitMetadataDirs } from './worktree.mjs';
+import { checkGroupSkip } from './check-groups.mjs';
 import { recordGate } from './measure.mjs';
 import { withGateLock } from './gate-lock.mjs';
 import { checkRerunRecord, classifyGateFailure } from './supervisor.mjs';
@@ -179,6 +180,7 @@ export const runIntegration = async ({ root, config, epic = null, say = console.
   const checkReruns = [];
   if (ok) {
     const commands = postMergeChecks(task, config);
+    const skip = checkGroupSkip({ root, config, gate: 'integration', base: integrationBase, head, since: 'the integration base', say });
     const checkTimeout = checkTimeoutMs(config);
     const runCheck = async (commandText) => checkResult(commandText, await runAsync(commandText, {
       cwd: root,
@@ -188,6 +190,12 @@ export const runIntegration = async ({ root, config, epic = null, say = console.
     await withGateLock({ root, config, epic, kind: 'integration', say }, async ({ lockWaitS }) => {
       onGateWait({ lockWaitS });
       for (const commandText of commands) {
+        const reason = skip(commandText);
+        if (reason) {
+          checks.push({ command: commandText, skipped: true, code: null, reason });
+          say(`AUTO: post-merge check skipped: ${commandText} — ${reason}.`);
+          continue;
+        }
         let check = await runCheck(commandText);
         if (checkFailed(check) && !check.timedOut) {
           onCheckRerun(commandText, checkFailureReason(check));
