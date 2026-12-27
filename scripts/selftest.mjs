@@ -99,7 +99,6 @@ import {
   taskBranch,
   taskWorktree,
 } from "./worktree.mjs";
-import { freePort } from "./free-port.mjs";
 import { restoreMain } from "./integrate.mjs";
 import { postMergeChecks, runIntegration } from "./integrate.mjs";
 import { authCommands, herdrRefusal, normalizeDag, preflightLine } from "./auto.mjs";
