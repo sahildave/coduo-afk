@@ -84,6 +84,25 @@ test("the closeout outcome line carries the verifier recommendation", () => {
   assert.match(markdown, /Outcome: `completed_with_findings`\*\* — .*recommends `must-fix`/);
 });
 
+test("the closeout names the checklist items each builder left open", () => {
+  const state = {
+    ...stateOf({ 204: "passed", 205: "passed", 206: "failed" }),
+    epicClose: {
+      ...closedState().epicClose,
+      unpassedLanes: [{ taskId: "206", lifecycle: "failed", branch: "afk/task-206", stage: "builder", attempt: 2, checks: [], openChecklistItems: ["Wire the button"] }],
+    },
+  };
+  state.tasks["204"].taskVerification = { openChecklistItems: ["Capture the teeth evidence", "Self-check"] };
+  state.tasks["205"].taskVerification = {};
+  state.tasks["206"].taskVerification = { openChecklistItems: ["left by an older attempt"] };
+  const dag = dagOf(task("204"), task("205"), task("206"));
+  const markdown = renderCloseout(dag, state, null);
+  const section = markdown.slice(markdown.indexOf("## Checklist items left open")).split("\n## ")[0];
+  assert.match(section, /- \*\*204\*\*.*\n  - Capture the teeth evidence\n  - Self-check\n- \*\*206\*\*.*\n  - Wire the button/);
+  assert.doesNotMatch(section, /205|older attempt/);
+  assert.doesNotMatch(renderCloseout(dagOf(task("204")), closedState(), null), /left open/);
+});
+
 test("the closeout totals the gate waits, and says nothing under a minute", () => {
   const waited = (...waits) => {
     const state = closedState();
@@ -1632,6 +1651,7 @@ test("a failed task's criteria never reach the fixer, and the closeout names its
   mkdirSync(runDir, { recursive: true });
   writeFileSync(join(runDir, "verification.json"), JSON.stringify({
     branch: "afk/task-205",
+    openChecklistItems: ["Open the drawer in the app"],
     checks: [{ command: "npm run lint", code: 0 }, { command: "npm test", code: 1 }],
   }));
   let fixerCalls = 0;
@@ -1653,6 +1673,7 @@ test("a failed task's criteria never reach the fixer, and the closeout names its
   const state = readState(repo);
   const closeout = readFileSync(state.epicClose.closeout.path, "utf8");
   assert.match(closeout, /## Tasks that did not pass/);
+  assert.match(closeout, /## Checklist items left open[\s\S]*- \*\*205\*\*.*\n  - Open the drawer in the app/);
   assert.match(closeout, /\*\*205\*\* `failed` — branch `afk\/task-205`, builder attempt 2: ✅ `npm run lint` · ❌ `npm test` \(exit 1\)/);
 });
 

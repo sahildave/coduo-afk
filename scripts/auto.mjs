@@ -592,6 +592,21 @@ export const renderStageHeader = (close = {}, report = null, fixReport = null) =
 const landedNote = (runtime) =>
   runtime?.landedBy === "fixer" ? ` (landed by the closeout fixer as \`${runtime.landedSha.slice(0, 12)}\`)` : "";
 
+const itemsLeftOpen = (id, state) => {
+  const builderLane = state.epicClose?.unpassedLanes?.find((lane) => lane.taskId === id && lane.stage === "builder");
+  return (builderLane ?? state.tasks?.[id]?.taskVerification)?.openChecklistItems ?? [];
+};
+
+const renderItemsLeftOpen = (dag, state) => {
+  const tasks = (dag.tasks ?? []).flatMap((task) => {
+    const items = itemsLeftOpen(task.id, state);
+    return items.length ? [`- **${task.id}** ${task.title ?? ""}`.trimEnd(), ...items.map((item) => `  - ${item}`)] : [];
+  });
+  return tasks.length
+    ? ["## Checklist items left open", "", "The builder stopped with these unticked on its own checklist. The runner did not check whether the work was done.", "", ...tasks].join("\n")
+    : "";
+};
+
 export const renderCloseout = (dag, state, report, fixReport) => {
   const close = state.epicClose ?? {};
   const label = dag.epic?.title ?? dag.epic?.id ?? state.epic ?? "epic";
@@ -656,6 +671,8 @@ export const renderCloseout = (dag, state, report, fixReport) => {
   }
   const unpassed = renderUnpassedLanes(close.unpassedLanes);
   if (unpassed) lines.push("", unpassed);
+  const leftOpen = renderItemsLeftOpen(dag, state);
+  if (leftOpen) lines.push("", leftOpen);
   const defects = renderMidRunDefects(state);
   if (defects) lines.push("", defects);
   lines.push("", report

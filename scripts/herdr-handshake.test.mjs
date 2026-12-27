@@ -416,16 +416,18 @@ const checklistLane = async ({ reportOnPrompt, checklist, workingFromPrompt = 0,
   const fx = fixture({ reportOnPrompt, workingFromPrompt, stopOnCtrlC: true });
   const checklistPath = join(fx.dir, "checklist.md");
   writeFileSync(checklistPath, checklist);
-  const result = await runLane(fx, ROLE, agent, { checklistPath, idleUnreportedMs });
+  const lines = [];
+  const result = await runLane(fx, ROLE, agent, { checklistPath, idleUnreportedMs, say: (line) => lines.push(line) });
   const prompts = calls(fx).filter((call) => call.startsWith("agent prompt"));
   rmSync(fx.dir, { recursive: true, force: true });
-  return { result, prompts };
+  return { result, prompts, lines };
 };
 
 const OPEN = "- [x] Resolve\n- [x] Implement\n- [ ] Test\n- [ ] Self-check\n- [ ] Report\n";
 
 test("an idle lane with open checklist items is sent back to them", async () => {
-  const { result, prompts } = await checklistLane({ reportOnPrompt: 2, checklist: OPEN });
+  const { result, prompts, lines } = await checklistLane({ reportOnPrompt: 2, checklist: OPEN });
+  assert.ok(lines.some((line) => /idle with 2 open checklist item\(s\): Test; Self-check — continuing \(1\/2\)\./.test(line)), lines.join("\n"));
   assert.equal(prompts.length, 2, prompts.join("\n"));
   assert.match(prompts[1], /Your checklist still has open items: Test; Self-check\. Continue with them\. If one is blocked, say what is blocking it\./);
   assert.equal(result.status, 0);

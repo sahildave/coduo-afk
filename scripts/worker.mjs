@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import {
   atomicWrite, buildAgentCommand, checkFailed, checkFailureReason, checkResult,
-  checklistContinuation, checkTimeoutMs, continuationFloorMs, DEFAULT_BACKEND, MAX_CHECKLIST_CONTINUATIONS, readOpenChecklistItems, withTimeBudget, DEFAULT_PROTECTED_EDITS,
+  checklistContinuation, checkTimeoutMs, continuationFloorMs, DEFAULT_BACKEND, MAX_CHECKLIST_CONTINUATIONS, openChecklistLine, readOpenChecklistItems, withTimeBudget, DEFAULT_PROTECTED_EDITS,
   ensureDir, globToRegExp, isBookkeeping, isProtectedPath, isRustCheck, MANIFEST_FILES,
   parseStatusPaths, pathAllowed, run, runAsync, shellQuote, shouldSkipRustChecks,
 } from './lib.mjs';
@@ -365,7 +365,7 @@ export const runBuilder = async ({ root, config, task, worktree, branch, baseSha
         try { sessionId = sessionIdOf(readFileSync(streamPath, 'utf8')); } catch {}
         if (!open.length || !sessionId || remaining < continuationFloorMs(agent.timeoutMs)
           || (agent.backend ?? DEFAULT_BACKEND) !== 'claude') break;
-        say(`WORKER: builder ${task.id} stopped with ${open.length} open checklist item(s); continuing (${n}/${MAX_CHECKLIST_CONTINUATIONS}).`);
+        say(`WORKER: builder ${task.id} stopped with ${openChecklistLine(open)} — continuing (${n}/${MAX_CHECKLIST_CONTINUATIONS}).`);
         const continuePrompt = resolve(runDir, `continue-${n}.md`);
         const continueStream = resolve(runDir, `stream-continue-${n}.jsonl`);
         atomicWrite(continuePrompt, `${checklistContinuation(open)}\n`);
@@ -391,6 +391,7 @@ export const runBuilder = async ({ root, config, task, worktree, branch, baseSha
     }
     rmSync(dirname(checklistScratch), { recursive: true, force: true });
   }
+  const leftOpen = readOpenChecklistItems(checklistPath, role.phases.at(-1));
   const durationMs = Date.now() - startedAt;
   let raw = '';
   try { raw = readFileSync(streamPath, 'utf8'); } catch {}
@@ -481,6 +482,7 @@ export const runBuilder = async ({ root, config, task, worktree, branch, baseSha
   const escaped = landedWrites(foreign);
 
   let ok = agentResult.status === 0 && !rateLimited && !escaped.length;
+  if (ok && leftOpen.length) say(`WORKER: builder ${task.id} passed to checks with ${openChecklistLine(leftOpen)}`);
   const checks = [];
   const checkReruns = [];
   const skipRust = shouldSkipRustChecks(changed);
@@ -518,6 +520,7 @@ export const runBuilder = async ({ root, config, task, worktree, branch, baseSha
     ...(backendFallbackReason ? { backendFallbackReason } : {}),
     modelCheck: models,
     ...(checklistPath ? { checklistPath } : {}),
+    ...(leftOpen.length ? { openChecklistItems: leftOpen } : {}),
     agentExitCode: agentResult.status, timedOut: agentResult.timedOut, durationMs, rateLimited,
     ...(quotaRejected ? { quotaRejected } : {}),
     ...(escaped.length ? { wroteOutsideLane: escaped } : {}),
