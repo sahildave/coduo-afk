@@ -417,6 +417,13 @@ A restart keeps the paths the first run published rather than blanking them:
 `afk auto` invoked directly supplies none, and an epic that silently stopped
 claiming anything mid-run would go invisible to the epic starting beside it.
 
+### `scripts/auto.mjs`: `state.epicBase = epicBase ?? "main";`
+
+The base this run's closeout diffs against, for the commands that run later
+without the launch flags: `afk review plan`, `afk close --redo` and
+`afk finish --push`. Written on every start from what this start was given, so
+it always names the base the run is using, never an earlier start's.
+
 ### `scripts/auto.mjs`: `const close = ensureEpicClose(state);`
 
 The epic's lifecycle record. `??=` on purpose: a `.afk/state.json` written
