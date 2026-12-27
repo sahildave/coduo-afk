@@ -329,6 +329,23 @@ A snapshot, read by the caller; this module never reads state.json.
 (#179) A refused push or failed PR creation at closeout, with the
 refusing hook's own words. Clipped: a hook can print a whole log.
 
+### `scripts/supervisor.mjs`: `mustFix: clipReviewItems(context.verifier.mustFix),`
+
+The items themselves, not their count (#152): the owner's message is written
+from this, and "one must-fix item" sends them looking. `blocking` keeps the
+counted reasons, which also say why a review was inconclusive. `mustFix` names
+whatever made the review recommend must-fix: its own lines, then blockers,
+unwired symbols and unread seams no line already names.
+
+`fixedByFixPass` says the closeout fix pass repaired the item after the review,
+so the message does not call it open. It is false when unsure: calling a fixed
+item open costs a look, calling an open one fixed hides it.
+
+`mustFix`, `unmetCriteria` and `openMinorFindings` are null, never empty or 0,
+when no usable review could be read: that is not "nothing to fix". Each text is
+clipped and no item is dropped. `closeoutPath` is the rendered `closeout.md`,
+null until the epic closes; `reportPath` is the review's `report.json`.
+
 ### `scripts/supervisor.mjs`: `neverReachedApi: neverReachedApi(verification),`
 
 Decided HERE, by the scheduler predicate, against the raw verification —

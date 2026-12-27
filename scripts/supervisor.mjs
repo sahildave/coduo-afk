@@ -141,6 +141,11 @@ const clipCheckOutput = (value) => {
   return `${head}\n…[${text.length - CHECK_OUTPUT_BUDGET} more chars]\n${tail}`;
 };
 
+const REVIEW_ITEM_BUDGET = 1_000;
+
+const clipReviewItems = (items) =>
+  items?.map((item) => ({ ...item, text: clip(item.text, REVIEW_ITEM_BUDGET) })) ?? null;
+
 export const supervisorEvidence = (event, context = {}) => {
   const base = {
     event,
@@ -177,9 +182,14 @@ export const supervisorEvidence = (event, context = {}) => {
         ? {
             status: context.verifier.status ?? null,
             recommendation: context.verifier.recommendation ?? null,
-            mustFix: context.verifier.mustFix ?? [],
+            blocking: (context.verifier.blocking ?? []).map((reason) => clip(reason, REVIEW_ITEM_BUDGET)),
+            mustFix: clipReviewItems(context.verifier.mustFix),
+            unmetCriteria: clipReviewItems(context.verifier.unmetCriteria),
+            openMinorFindings: context.verifier.openMinorFindings ?? null,
+            reportPath: context.verifier.reportPath ?? null,
           }
         : null,
+      closeoutPath: context.closeoutPath ?? null,
     };
   }
 

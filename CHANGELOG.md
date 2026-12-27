@@ -2,6 +2,9 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **The epic-ended message is written from the open items, not their count (2026-12-27).**
+  The supervisor's `epic_ended` evidence held only counts such as "1 must-fix item". It now holds each must-fix item's text, each unmet or partial criterion's id and text, whether the fix pass repaired it, the number of open minor findings, and the paths of the review report and `closeout.md`. In `decision.json`, `evidence.verifier.mustFix` is now a list of `{ text, fixedByFixPass }`, or null when no usable review was read; the counts it held are in `blocking`. No config change.
+
 - **The runner's evidence sweep no longer makes a clean closeout review stale (2026-12-27).**
   The sweep commits deletions under `.agents/evidence/` after the review, so the PR got no review marker, `afk merge` refused it and it needed a second review. A commit that only deletes files there, or changes the runner's status files, now leaves the review, the fix gate and an earlier green CI run or `mergeChecks` status valid. Evidence added or edited after the review, or any other file in the same commit, still counts as a change. No config change.
 

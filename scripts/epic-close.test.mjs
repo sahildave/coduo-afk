@@ -35,6 +35,8 @@ import {
 } from "./auto.mjs";
 import { freePort } from "./free-port.mjs";
 import { recordGateWait } from "./gate-lock.mjs";
+import { reviewItemsForOwner } from "./fixer.mjs";
+import { supervisorEvidence } from "./supervisor.mjs";
 
 process.setMaxListeners(60);
 
@@ -975,6 +977,90 @@ const epicEndedOn = async (tasks, lifecycles) => {
   });
   return calls.filter(([event]) => event === "onEpicEnded").map(([, context]) => context);
 };
+
+const epicEndedEvidence = async ({ repo, dag }, verify, extra = {}) => {
+  const calls = [];
+  await close({
+    repo, dag, verify, supervisor: fakeSupervisor(calls), notify: () => {},
+    commentOnEpic: () => ({ status: 0 }),
+    fixAgent: async () => ({ status: 1, timedOut: false, stderr: "no fixer in this test" }),
+    ...extra,
+  });
+  const [, context] = calls.find(([event]) => event === "onEpicEnded");
+  return supervisorEvidence("epic_ended", context);
+};
+const closingEpic = () => makeRepo([task("204")], { 204: "passed" });
+const criterion = (id, verdict, text) => ({ id, taskId: "204", source: "issue", text, verdict, evidence: null });
+
+test("epic_ended evidence names the must-fix item and the closeout report (#152)", async () => {
+  const evidence = await epicEndedEvidence(closingEpic(), async () => report({ mustFix: ["restore the webhook signature check"] }));
+  assert.deepEqual(evidence.verifier.mustFix, [{ text: "restore the webhook signature check", fixedByFixPass: false }]);
+  assert.deepEqual(evidence.verifier.blocking, ["1 must-fix item"]);
+  assert.equal(evidence.verifier.reportPath, "/tmp/report.json");
+  assert.match(readFileSync(evidence.closeoutPath, "utf8"), /restore the webhook signature check/);
+});
+
+test("epic_ended evidence names every unmet and partial criterion, and no other (#152)", async () => {
+  const evidence = await epicEndedEvidence(closingEpic(), async () => report({ criteria: [
+    criterion("204.1", "met", "it builds"),
+    criterion("204.2", "unmet", "undo restores the row"),
+    criterion("204.3", "partial", "the export has a header"),
+  ] }));
+  assert.equal(evidence.verifier.recommendation, "criteria-unmet");
+  assert.deepEqual(evidence.verifier.unmetCriteria, [
+    { id: "204.2", text: "undo restores the row", verdict: "unmet", fixedByFixPass: false },
+    { id: "204.3", text: "the export has a header", verdict: "partial", fixedByFixPass: false },
+  ]);
+});
+
+test("epic_ended evidence counts the open minors of a clean review (#152)", async () => {
+  const minor = (title) => ({ axis: "spec", severity: "minor", title, detail: null, file: null });
+  const evidence = await epicEndedEvidence(closingEpic(), async () => report({ findings: [minor("stale label"), minor("slow list")] }));
+  assert.equal(evidence.verifier.recommendation, "clean");
+  assert.equal(evidence.verifier.openMinorFindings, 2);
+  assert.deepEqual(evidence.verifier.mustFix, []);
+});
+
+test("epic_ended evidence is null, not empty, when the review did not run (#152)", async () => {
+  const evidence = await epicEndedEvidence(closingEpic(), async () => { throw new Error("no claude login"); });
+  assert.equal(evidence.verifier.status, "skipped");
+  assert.equal(evidence.verifier.mustFix, null);
+  assert.equal(evidence.verifier.openMinorFindings, null);
+});
+
+test("a restart on a closed epic reads the same items from the stored review (#152)", async () => {
+  const fx = closingEpic();
+  stateBelongsToEpic(fx.repo, "203");
+  const first = await epicEndedEvidence(fx, writingVerifier(mustFixSaying("blocker A")));
+  const again = await epicEndedEvidence(fx, async () => assert.fail("a closed epic is not reviewed again"));
+  assert.deepEqual(first.verifier.mustFix, [{ text: "blocker A", fixedByFixPass: false }]);
+  assert.deepEqual(again.verifier, first.verifier);
+  assert.equal(again.closeoutPath, first.closeoutPath);
+});
+
+test("the owner's items name what the counts hid, and mark what the fix pass repaired (#152)", () => {
+  const review = {
+    ...reviewWith("a.ts:3 drops the price"),
+    criteria: [criterion("204.1", "unmet", "undo restores the row")],
+    findings: [
+      { axis: "spec", severity: "blocker", title: "drops the price", detail: null, file: "a.ts:3" },
+      { axis: "spec", severity: "blocker", title: "the token is logged", detail: null, file: "b.ts:9" },
+    ],
+    unwired: [{ symbol: "resolveToggle", file: "c.ts" }],
+    seams: [{ file: "d.ts", tasks: ["204", "205"], read: false }, { file: "e.ts", tasks: [], read: true }],
+  };
+  const items = reviewItemsForOwner(review, { fixed: [
+    { id: "F1", title: "a.ts:3 drops the price" }, { id: "F3", title: "undo restores the row" },
+  ] });
+  assert.deepEqual(items.mustFix, [
+    { text: "a.ts:3 drops the price", fixedByFixPass: true },
+    { text: "the token is logged", fixedByFixPass: false },
+    { text: "`resolveToggle` (`c.ts`) has no non-test caller", fixedByFixPass: false },
+    { text: "`d.ts` was written by two or more lanes and this review did not open it", fixedByFixPass: false },
+  ]);
+  assert.equal(items.unmetCriteria[0].fixedByFixPass, true);
+  assert.equal(reviewItemsForOwner({ ...review, status: "unparseable" }).openMinorFindings, null);
+});
 
 test("an epic stopped on a ready gate: before task tells onEpicEnded it waits on a human (#111)", async () => {
   const [context, ...rest] = await epicEndedOn(
