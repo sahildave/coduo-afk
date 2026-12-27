@@ -1151,6 +1151,7 @@ export const runAuto = async ({
   state.epic = epic ?? dag.epic ?? state.epic ?? null;
   state.claimedPaths = claimedPaths.length ? claimedPaths : (state.claimedPaths ?? []);
   state.branch = dag.branch ?? state.branch ?? null;
+  state.epicBase = epicBase ?? "main";
   state.graphShapeHash = shapeHash;
   state.dag = dagShape(dag);
 

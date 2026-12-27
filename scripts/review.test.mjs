@@ -5,7 +5,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ghIssueRoutes, writeConfig } from "./test-helpers.mjs";
+import { runAuto } from "./auto.mjs";
+import { ghIssueRoutes, startThenStopBeforeBuilding, writeConfig } from "./test-helpers.mjs";
 import {
   auditFindings,
   carriedFindings,
@@ -375,6 +376,20 @@ test("`afk review plan` defaults to the epic's recorded base when the run state 
     const result = fx.afk("plan", "1230", "--repo=owner/atlas");
     assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
     assert.doesNotMatch(result.stdout, /branch_divergent/);
+  } finally {
+    fx.done();
+  }
+});
+
+test("`afk review plan` reads back the base a real run recorded when it started", async () => {
+  const fx = cli(report([]));
+  try {
+    mainMovedOn(fx);
+    const state = await startThenStopBeforeBuilding(runAuto, { root: fx.repo, epicId: "1230", epicBase: "trunk" });
+    assert.equal(state.epicBase, "trunk", "the run recorded its base");
+    const result = fx.afk("plan", "1230", "--repo=owner/atlas");
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    assert.doesNotMatch(result.stdout, /branch_divergent/, "checked against trunk, not main");
   } finally {
     fx.done();
   }

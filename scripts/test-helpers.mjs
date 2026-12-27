@@ -81,3 +81,17 @@ export const GH_NO_PULLS_ROUTE = '  "api repos/"*"/pulls?"*) echo "[]" ;;';
 export const isPrCreate = (call) => /^api -X POST repos\/[^/]+\/[^/]+\/pulls /.test(call);
 export const isPrEdit = (call) => /^api -X PATCH repos\/[^/]+\/[^/]+\/pulls\/\d+ /.test(call);
 export const commentedIssue = (call) => /^api -X POST repos\/[^/]+\/[^/]+\/issues\/(\d+)\/comments /.exec(call)?.[1] ?? null;
+
+export const startThenStopBeforeBuilding = async (runAuto, { root, epicId, epicBase }) => {
+  await runAuto({
+    config: readConfig(root),
+    dag: { epic: { id: epicId, title: "x" }, branch: "main", tasks: [{ id: "9001", title: "never built", dependsOn: [], checks: ["true"] }] },
+    root,
+    interactive: false,
+    epicBase,
+    preflightProbeOverrides: { checkAuth: () => true },
+    freeDisk: () => 0,
+    builder: () => { throw new Error("the run must stop at the disk floor, before any builder"); },
+  });
+  return JSON.parse(readFileSync(join(root, ".afk", "state.json"), "utf8"));
+};

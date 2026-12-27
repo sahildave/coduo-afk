@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
-import { writeConfig } from "./test-helpers.mjs";
+import { runAuto } from "./auto.mjs";
+import { startThenStopBeforeBuilding, writeConfig } from "./test-helpers.mjs";
 import { cli, gateDefault } from "./close.mjs";
 import { fixerReportPath } from "./fixer.mjs";
 import { verifierReportPath } from "./verifier.mjs";
@@ -134,4 +135,26 @@ test("the redo's default gate reads the epic's diff: a timeout in a test the epi
   assert.equal(record.failureReading?.classification, "ticket", "the epic's own test timing out is the epic's red");
   assert.equal(readFileSync(ran, "utf8").trim().split("\n").length, 1, "no rerun");
   assert.equal(state.gateReruns, undefined);
+});
+
+test("`afk close --redo` reads back the base a real run recorded when it started", async (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "afk-close-base-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const git = (...args) => spawnSync("git", ["-c", "user.email=t@t.t", "-c", "user.name=t", ...args], { cwd: root, encoding: "utf8" });
+  git("init", "-q", "-b", "main");
+  writeFileSync(join(root, ".gitignore"), ".afk/\n");
+  writeConfig(root, { defaultChecks: ["true"] });
+  git("add", ".");
+  git("commit", "-qm", "base");
+  const state = await startThenStopBeforeBuilding(runAuto, { root, epicId: "545", epicBase: "trunk" });
+  for (const task of Object.values(state.tasks)) task.lifecycle = "passed";
+  state.epicClose.lifecycle = "closed";
+  writeFileSync(join(root, ".afk", "state.json"), JSON.stringify(state));
+  const started = [];
+  const code = await cli(["--redo", "545", "--repo=acme/app"], root, {
+    loadEpic: async () => ({ dag: { epic: { id: "545", title: "x" }, branch: "feat/545", tasks: [] }, epicBody: "body", title: "x" }),
+    runAuto: async (args) => { started.push(args); return 0; },
+  });
+  assert.equal(code, 0);
+  assert.deepEqual(started.map((args) => args.epicBase), ["trunk"]);
 });
