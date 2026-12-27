@@ -1656,3 +1656,33 @@ and tasks blocked on it can now run. So `closeEpic` returns to the scheduler,
 and the epic closes on a review of the branch with the work on it. It cannot
 loop: each return moves at least one task out of `integration_failed`. A
 `--redo` of a closed epic only recomputes the outcome.
+
+### `scripts/pass-reports.mjs`: `export const startPass = (dir, names) => {`
+
+Each closeout review and fix pass keeps its report as `report-<N>.json`.
+`report.json` stays the latest pass, so every reader of it is unchanged.
+Before this, epic 318's first fix pass (35 findings, 5 fixed) survived only as
+one log line, because the second pass wrote over it.
+
+The number is one more than the highest on disk, so a pass that died before its
+report gives its number to the next. A `report.json` with no numbered file
+beside it came from a runner before this, and is copied to pass 1 first. The
+settle step that reopens a finding rewrites its own pass's file, never an
+earlier one (`writeFixerReport` in `scripts/fixer.mjs`).
+
+### `scripts/pass-reports.mjs`: `const isRunnerCommit = ({ subject, parents, onBranchItself }) =>`
+
+The runner's own commits are its status, ledger and sweep commits, its lane
+merges, the lane commits those merges brought in, and the closeout fixer's
+commit. They are told by the subjects the runner and the fixer prompt write.
+
+FAIL DIRECTION: towards naming a commit. One runner commit too many in the list
+costs a glance; a person's commit left out is what the list exists to show. So a
+`task <id>:` subject counts as the runner's only when a merge brought it in, and
+anything else a person added to a lane is named.
+
+### `scripts/pass-reports.mjs`: `return { since, commits: null, problem: error.message };`
+
+`commits: null` is "could not be listed" and is never written as an empty list,
+which means "none landed". The first pass has no previous head, so its
+`landedSince` is null.

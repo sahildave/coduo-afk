@@ -355,7 +355,7 @@ const verifierReport = (over = {}) => ({
   ...over,
 });
 
-const closedEpic = async ({ mustFix, commit, before = null, fixAgent = null, config = {}, baselineCheck = null, allowedPaths = ["**"], ticket = {}, moreTasks = [] }) => {
+const closedEpic = async ({ mustFix, commit, before = null, fixAgent = null, config = {}, baselineCheck = null, allowedPaths = ["**"], ticket = {}, moreTasks = [], verify = async () => verifierReport({ mustFix }) }) => {
   const repo = realpathSync(mkdtempSync(join(tmpdir(), "afk-gate-close-")));
   const marker = join(repo, "..", `${repo.split("/").pop()}-gates.txt`);
   const git = (...args) => spawnSync("git", args, { cwd: repo, encoding: "utf8" });
@@ -408,7 +408,7 @@ const closedEpic = async ({ mustFix, commit, before = null, fixAgent = null, con
         root: repo,
         interactive: false,
         preflightProbeOverrides: { ghAuthProbe: null },
-        verify: async () => verifierReport({ mustFix }),
+        verify,
         commentOnEpic: () => ({ status: 0 }),
         fixAgent: fixAgent ?? (async ({ streamPath }) => {
           writeFileSync(
@@ -550,11 +550,18 @@ const seedArtefacts = ({ repo, git }) => {
   assert.equal(git("commit", "-qm", "lanes: run artefacts").status, 0);
 };
 
+const reviewsTheTip = (mustFix) => async ({ root }) => verifierReport({ mustFix, head: headOf(root) });
+
 const trackedIn = (repo) =>
   spawnSync("git", ["ls-files"], { cwd: repo, encoding: "utf8" }).stdout.trim().split("\n").sort();
 
 test("closing an epic sweeps its own run artefacts off the branch, after the fix gate, and not a sibling's", async (t) => {
-  const run = await closedEpic({ mustFix: ["reroute the appearance test"], commit: true, before: seedArtefacts });
+  const run = await closedEpic({
+    mustFix: ["reroute the appearance test"],
+    commit: true,
+    before: seedArtefacts,
+    verify: reviewsTheTip(["reroute the appearance test"]),
+  });
   t.after(run.cleanup);
 
   assert.deepEqual(trackedIn(run.repo), [
@@ -594,6 +601,7 @@ test("the close row is written before the artefact sweep commits (#177 story 2)"
   const run = await closedEpic({
     mustFix: [],
     commit: false,
+    verify: reviewsTheTip([]),
     config: { pr: "off" },
     before: ({ repo, git }) => {
       git("remote", "add", "origin", "https://github.com/acme/afk-order.git");
@@ -834,6 +842,22 @@ const fixingAgent = ({ files, proof = "true", dirty = {} }) => async ({ root, st
   }) + "\n```\n");
   return { status: 0 };
 };
+
+test("evidence the closeout fixer commits is still on the branch after the close (#13)", async (t) => {
+  const mustFix = ["the unmet criterion has no record"];
+  const record = ".agents/evidence/204/unmet-criterion.md";
+  const run = await closedEpic({
+    mustFix,
+    before: seedArtefacts,
+    verify: reviewsTheTip(mustFix),
+    fixAgent: fixingAgent({ files: { [record]: "the only record\n" } }),
+  });
+  t.after(run.cleanup);
+
+  assert.deepEqual(trackedIn(run.repo).filter((file) => file.includes("/204/")), [record]);
+  assert.deepEqual(run.state.epicClose.sweep.kept, [record]);
+  assert.equal(run.state.epicClose.lifecycle, "closed");
+});
 
 const setAsideRef = (repo) => spawnSync("git", ["rev-parse", "--verify", "-q", "refs/afk/closeout-set-aside/203"], { cwd: repo, encoding: "utf8" }).stdout.trim();
 const inTip = (repo, path) => spawnSync("git", ["cat-file", "-e", `HEAD:${path}`], { cwd: repo }).status === 0;

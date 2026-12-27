@@ -1860,6 +1860,48 @@ test("close --redo reviews the head a later commit moved, so review-at-head pass
   assert.match(readFileSync(join(repo, ".afk", "agent-auto.log"), "utf8"), /closeout redone/);
 });
 
+test("a close and its redo leave both reviews, both fix reports and the rendered closeout on disk", async (t) => {
+  const { runVerifier } = await import("./verifier.mjs");
+  const { repo, dag } = makeRepo([task("204")], { 204: "passed" });
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  stateBelongsToEpic(repo, "203");
+  const fence = (value) => `\`\`\`json\n${JSON.stringify(value)}\n\`\`\`\n`;
+  let reviews = 0;
+  let fixes = 0;
+  const hooks = {
+    verify: (args) => runVerifier({ ...args, runAgent: async ({ streamPath }) => {
+      reviews += 1;
+      writeFileSync(streamPath, fence({ summary: `review ${reviews}`, criteria: [], findings: [], mustFix: [`defect ${reviews}`] }));
+      return { status: 0 };
+    } }),
+    fixAgent: async ({ root, streamPath }) => {
+      fixes += 1;
+      writeFileSync(join(root, "repair.txt"), `repair ${fixes}\n`);
+      spawnSync("git", ["add", "repair.txt"], { cwd: root });
+      spawnSync("git", ["commit", "-qm", "fix: closeout findings for #203"], { cwd: root });
+      writeFileSync(streamPath, fence({ summary: `fix ${fixes}`, fixed: [{ id: "F1", detail: "claimed with no proof", files: ["repair.txt"] }], deferred: [] }));
+      return { status: 0 };
+    },
+    commentOnEpic: () => ({ status: 0 }),
+    gateHolder: null,
+  };
+  assert.equal(await close({ repo, dag, ...hooks }), 0);
+  writeFileSync(join(repo, "later.txt"), "a commit after the close\n");
+  spawnSync("git", ["add", "later.txt"], { cwd: repo });
+  spawnSync("git", ["commit", "-qm", "later work"], { cwd: repo });
+  assert.equal(await close({ repo, dag, redoClose: true, ...hooks }), 0);
+
+  const at = (...parts) => join(repo, ".afk", ...parts);
+  const json = (path) => JSON.parse(readFileSync(path, "utf8"));
+  for (const [role, label] of [["verifier", "review"], ["fixer", "fix"]]) {
+    assert.deepEqual([1, 2].map((n) => json(at(role, "203", `report-${n}.json`)).summary), [`${label} 1`, `${label} 2`]);
+    assert.deepEqual(json(at(role, "203", "report-2.json")).landedSince.commits.map((commit) => commit.subject), ["later work"]);
+  }
+  for (const n of [1, 2]) assert.equal(json(at("fixer", "203", `report-${n}.json`)).fixed.length, 0, "the reopened claim is on the pass's own file");
+  assert.equal(readState(repo).epicClose.closeout.keptPath, at("epic-close", "203", "closeout-1.md"));
+  assert.equal(readFileSync(at("epic-close", "203", "closeout-1.md"), "utf8"), readFileSync(at("epic-close", "203", "closeout.md"), "utf8"));
+});
+
 test("close --redo refuses while a lane or a gate runs, or before the epic closed", async () => {
   const { redoCloseRefusal } = await import("./auto.mjs");
   const root = realpathSync(mkdtempSync(join(tmpdir(), "afk-redo-")));

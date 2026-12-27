@@ -36,6 +36,7 @@ import { describeFate, findingId, readFates } from "./fate.mjs";
 import { gateOf } from "./forecast.mjs";
 import { laneVerified } from "./scheduler.mjs";
 import { changedPaths } from "./lane-context.mjs";
+import { commitsLandedSince, passFileName, renderLandedSince, startPass } from "./pass-reports.mjs";
 
 export const VERIFIER_REPORT_VERSION = 1;
 
@@ -745,6 +746,8 @@ export const renderVerifierMarkdown = (report, { heading = "## Verifier" } = {})
     "",
     `Ran ${report.ranAt} over \`${report.branch ?? "?"}\` against \`${report.baseBranch ?? "?"}\` (status: \`${report.status}\`).`,
   ];
+  const landed = renderLandedSince(report.landedSince);
+  if (landed) lines.push("", landed);
   if (report.outstanding?.length) {
     lines.push(
       "",
@@ -968,6 +971,8 @@ export const renderPriorFindings = ({ previous = null, ledger = { fates: new Map
     "You must not raise a fated finding again unless the lines it names changed since the review it was fated at: check with `git diff <that review>..HEAD -- <file>`. If they changed and the problem is still there, raise it with a fresh one-line wording that says what changed, and quote the changed hunk in `detail`. A finding listed with no fate may be raised again if it still holds. Review the whole branch as before; this list is not your scope and is not a reason to skip any other code.",
   ].join("\n");
 };
+
+export const VERIFIER_PASS_FILES = ["report.json", "report.md", "review.md"];
 
 export const readVerifierReport = (root, epicId) => {
   const path = verifierReportPath(root, epicId);
@@ -1203,7 +1208,10 @@ export const runVerifier = async ({
   const streamPath = resolve(dir, "stream.jsonl");
   const derivedScratch = !scratchReportPath;
   const reportPath = scratchReportPath ?? verifierScratchReportPath(epic.id);
-  const priorFindings = renderPriorFindings({ previous: readVerifierReport(root, epic.id), ledger: readFates(root, epic.id) });
+  const previous = readVerifierReport(root, epic.id);
+  const pass = startPass(dir, VERIFIER_PASS_FILES);
+  const landedSince = commitsLandedSince({ root, since: previous?.head, head });
+  const priorFindings = renderPriorFindings({ previous, ledger: readFates(root, epic.id) });
   const withPrior = (text) => (text.includes(VERIFIER_PRIOR_FINDINGS_MARK)
     ? text.replaceAll(VERIFIER_PRIOR_FINDINGS_MARK, priorFindings)
     : `${text.trimEnd()}\n\n${priorFindings}\n`);
@@ -1305,6 +1313,7 @@ export const runVerifier = async ({
   if (cwdHeld && runAgent === spawnVerifier && featureBranch) removeRoleCwd({ root, key: verifierCwdKey(epic.id) });
   const durationMs = Date.now() - startedAt;
   const text = reportText(raw) || raw;
+  atomicWrite(resolve(dir, passFileName("review.md", pass)), `${text}\n`);
   atomicWrite(resolve(dir, "review.md"), `${text}\n`);
   let fileText = null;
   try {
@@ -1353,8 +1362,14 @@ export const runVerifier = async ({
       report.problems.push(`${cause}; ${nudge.problem}, so the first session's review is kept as it stood`);
   }
   report.modelCheck = modelCheck(raw);
-  atomicWrite(verifierReportPath(root, epic.id), `${JSON.stringify(report, null, 2)}\n`);
-  atomicWrite(resolve(dir, "report.md"), renderVerifierMarkdown(report));
+  Object.assign(report, { pass, landedSince });
+  for (const [name, body] of [
+    ["report.json", `${JSON.stringify(report, null, 2)}\n`],
+    ["report.md", renderVerifierMarkdown(report)],
+  ]) {
+    atomicWrite(resolve(dir, passFileName(name, pass)), body);
+    atomicWrite(resolve(dir, name), body);
+  }
   return report;
 };
 
