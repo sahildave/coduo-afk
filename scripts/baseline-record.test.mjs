@@ -199,7 +199,7 @@ test("a run with a skipped command, a timeout or a killed check writes nothing",
 });
 
 test("a check that outlives its timeout and exits 0 fails the gate and is never recorded green", async (t) => {
-  const ignoresTheTimeout = `node -e 'process.on("SIGTERM",()=>process.exit(0));setInterval(()=>{},1000)'`;
+  const ignoresTheTimeout = `exec node -e 'process.on("SIGTERM",()=>process.exit(0));setInterval(()=>{},1000)'`;
   const fx = makeRepo(t, { checks: () => [ignoresTheTimeout] });
   const gate = await runBaselineChecks({ commands: fx.commands, cwd: fx.repo, timeoutMs: 1500, say: () => {} });
   assert.deepEqual([gate.result?.status, gate.result?.timedOut], [0, true], "fixture precondition: timed out, then exited 0");
