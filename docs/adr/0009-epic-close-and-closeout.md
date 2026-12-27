@@ -220,6 +220,12 @@ check run of its own, which is the thing worth saying out loud.
 
 No fix commit, but `integrationChecks` is lighter, so the tip was gated anyway.
 
+### `scripts/auto.mjs`: `const itemsLeftOpen = (id, state) => {`
+
+A task that did not pass is read from its latest builder record, because
+`taskVerification` is only written when a lane passes and may describe an older
+attempt.
+
 ### `scripts/auto.mjs`: `export const renderCloseout = (dag, state, report, fixReport) => {`
 
 Neither report is defaulted: a nullish one is handled below, and an arity of 4

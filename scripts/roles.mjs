@@ -137,7 +137,7 @@ const renderReachBlock = (reach) => {
 
 export const verifierPrompt = ({
   epic = {}, epicBody = null, branch = null, baseBranch = 'main', criteria = [], tasks = [],
-  gate = null, provenChecks = null, schema = '', skills = null, projectRoot = null, reach = null,
+  gate = null, provenChecks = null, leftOpen = [], schema = '', skills = null, projectRoot = null, reach = null,
 }) => promptFor('verifier', projectRoot, {
   phases: phaseLine('verifier'),
   epic: { id: epic.id ?? '?' },
@@ -156,6 +156,7 @@ export const verifierPrompt = ({
   reachBlock: renderReachBlock(reach),
   gateBlock: renderGateBlock(gate),
   laneChecksBlock: renderLaneChecksBlock(provenChecks),
+  leftOpenBlock: renderLeftOpenBlock(leftOpen),
   criteriaBlock: criteria.length
     ? `Acceptance criteria (${criteria.length}):\n${criteria.map((c) => `- [${c.id}] (task #${c.taskId}) ${c.text}`).join('\n')}`
     : 'Acceptance criteria: none were extractable. No child issue body carries a `## Acceptance criteria` section. Review the diff on its own merits and return an empty `criteria` array; do not invent criteria.',
@@ -173,6 +174,12 @@ const renderLaneChecksBlock = (proven) => {
     ]),
   ].join('\n');
 };
+
+const renderLeftOpenBlock = (lanes) => (lanes.length ? [
+  "Checklist items left open. These builders stopped with the items below unticked on their own checklists, and their lanes went on to the checks anyway. An open item is not a finding by itself: the work may be done and the box unticked. Where an item asks for something a criterion needs, look for it on the branch before you call that criterion `met`.",
+  '',
+  ...lanes.flatMap((lane) => [`- #${lane.taskId}:`, ...lane.items.map((item) => `  - ${item}`)]),
+].join('\n') : '');
 
 const renderGateBlock = (gate) => {
   if (!gate || !gate.status || gate.status === 'no_commit') return '';

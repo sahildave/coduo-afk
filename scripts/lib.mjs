@@ -784,6 +784,15 @@ export const readOpenChecklistItems = (path, terminalPhase = null) => {
   return terminal ? open.filter((item) => !terminal.test(item)) : open;
 };
 
+const LOGGED_ITEM_CHARS = 80;
+const LOGGED_ITEMS_MAX = 5;
+
+export const openChecklistLine = (items) => {
+  const named = items.slice(0, LOGGED_ITEMS_MAX).map((item) => [...item].slice(0, LOGGED_ITEM_CHARS).join(""));
+  const more = items.length - named.length;
+  return `${items.length} open checklist item(s): ${named.join("; ")}${more ? `; +${more} more` : ""}`;
+};
+
 const NORMAL_CHECK_RUN_MS = 5 * 60_000;
 
 export const continuationFloorMs = (timeoutMs) => Math.min(NORMAL_CHECK_RUN_MS, timeoutMs / 4);

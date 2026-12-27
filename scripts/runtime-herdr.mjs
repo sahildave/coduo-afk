@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { promisify } from 'node:util';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { atomicWrite, buildHerdrAgentStartArgs, checklistContinuation, continuationFloorMs, looksLikeAuthDeath, mainCheckout, MAX_CHECKLIST_CONTINUATIONS, notify as baseNotify, readOpenChecklistItems, resolveBackend, run } from './lib.mjs';
+import { atomicWrite, buildHerdrAgentStartArgs, checklistContinuation, continuationFloorMs, looksLikeAuthDeath, mainCheckout, MAX_CHECKLIST_CONTINUATIONS, notify as baseNotify, openChecklistLine, readOpenChecklistItems, resolveBackend, run } from './lib.mjs';
 import { preflightSettings } from './roles.mjs';
 import { permissionBrokerArgs } from './permission-broker.mjs';
 
@@ -724,7 +724,7 @@ const runHerdrAgent = async ({ role, key, taskId, cwd, paneId, workspaceId, agen
         const open = worthIt ? readOpenChecklistItems(checklistPath, role.phases.at(-1)) : [];
         if (open.length) {
           continuations += 1;
-          say(`HERDR: lane ${key} idle with ${open.length} open checklist item(s); continuing (${continuations}/${MAX_CHECKLIST_CONTINUATIONS}).`);
+          say(`HERDR: lane ${key} idle with ${openChecklistLine(open)} — continuing (${continuations}/${MAX_CHECKLIST_CONTINUATIONS}).`);
           try {
             await herdr('agent', 'prompt', name, checklistContinuation(open));
             idleSince = null;

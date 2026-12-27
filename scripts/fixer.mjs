@@ -708,6 +708,7 @@ export const unpassedLanes = ({ root, dag, state }) =>
         ...(check.skipped ? { skipped: true } : {}),
       })),
       failureReason: pickString(record?.failureReason),
+      ...(record?.openChecklistItems?.length ? { openChecklistItems: record.openChecklistItems } : {}),
     };
   });
 

@@ -1104,6 +1104,12 @@ export const laneChecksProvenAt = ({ root, tasks = [], reviewedHead }) => {
   });
 };
 
+export const checklistItemsLeftOpen = ({ root, tasks = [] }) =>
+  tasks.flatMap((task) => {
+    const items = readLaneVerification(root, task.id, taskBranch(task.id))?.openChecklistItems ?? [];
+    return items.length ? [{ taskId: String(task.id), items }] : [];
+  });
+
 const collectUnwired = ({ root, branch, baseBranch, dag, config }) => {
   const command = config?.reachReport;
   if (!command) return null;
@@ -1218,6 +1224,7 @@ export const runVerifier = async ({
       tasks: dag.tasks ?? [],
       gate,
       provenChecks,
+      leftOpen: checklistItemsLeftOpen({ root, tasks: dag.tasks }),
       schema: VERIFIER_JSON_SCHEMA,
       reach,
     }).replaceAll(VERIFIER_REPORT_PATH_MARK, reportPath)),

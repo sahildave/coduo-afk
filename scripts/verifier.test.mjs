@@ -2325,6 +2325,16 @@ const promptOf = async ({ repo }) => {
   return prompt.slice(prompt.indexOf("Lane checks already proven at this head"), prompt.indexOf("Step 1d"));
 };
 
+test("the prompt names the checklist items a builder left open, and says nothing when there are none", async (t) => {
+  const fx = gitRepo(t, "afk-left-open-");
+  const id = DAG.tasks[0].id;
+  fx.git("branch", `afk/task-${id}`);
+  noteLane({ ...fx, id });
+  assert.doesNotMatch(await promptOf(fx), /left open|leftOpenBlock/);
+  noteLane({ ...fx, id, openChecklistItems: ["Capture the teeth evidence"] });
+  assert.match(await promptOf(fx), new RegExp(`Checklist items left open\\.[\\s\\S]*- #${id}:\\n  - Capture the teeth evidence`));
+});
+
 test("the prompt names the lane checks that passed at the reviewed head, and leaves out a record written at another commit", async (t) => {
   const fx = gitRepo(t, "afk-proven-");
   const { git, commit } = fx;

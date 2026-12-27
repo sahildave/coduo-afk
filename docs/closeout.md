@@ -78,6 +78,15 @@ under the outcome: `Gate waits: lock 3357s over 3 gates, quiet host 775s`. The
 total covers baseline, integration, fix and proof gates, across relaunches, and
 lives in `state.gateWaits`.
 
+## Checklist items left open
+
+A builder keeps a checklist and is sent back to it when it stops with items
+unticked. If items are still open when its lane goes to the checks, the closeout
+lists them per task under "Checklist items left open", and the verifier's prompt
+names them. They come from `openChecklistItems` in the builder's
+`verification.json`. They change no outcome: the work may be done and the box
+unticked.
+
 ## When the review comes back as prose
 
 The verifier is asked for a fenced `json` block as the last thing in its final
