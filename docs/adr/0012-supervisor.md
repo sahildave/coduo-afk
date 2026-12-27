@@ -440,6 +440,11 @@ failure header that a passing result follows, was logged by a passing test: it i
 not a failed assertion (#154). A received value in the assertion's diff is the
 failure's own error; an expected value (`-`) is what the test asked for, so it is not.
 
+Inside a failure, an indented line that carries a non-timeout environment sign also
+counts, so an error object's field (`details: '... ECONNREFUSED ...'`) is read. A
+`stderr | <file> > <test>` block counts too when that test has a failure header: it is
+the failing test's own output, not a passing test's noise (#154 review).
+
 ### `scripts/supervisor.mjs`: `export const classifyGateFailure = ({ output = "", timedOut = false, changedFiles = null } = {}) => {`
 
 The deterministic reading of one red gate command: `environment` at high

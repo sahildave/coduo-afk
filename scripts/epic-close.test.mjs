@@ -1919,3 +1919,11 @@ test("a re-entry retry whose post throws logs it and does not stop the run (#57 
   assert.equal(state.epicClose.closeout.issueCommentedAt, null, "still owed, so the next run retries it");
   assert.match(state.epicClose.closeout.issueCommentError, /ENOSPC/);
 });
+
+test("epic_ended evidence names an unwired symbol that only appears inside another word of a must-fix line (#152)", () => {
+  const review = { status: "ok", mustFix: ["the target is not saved"], unwired: [{ symbol: "get", file: "api.ts" }] };
+  assert.deepEqual(reviewItemsForOwner(review).mustFix.map((entry) => entry.text),
+    ["the target is not saved", "`get` (`api.ts`) has no non-test caller"]);
+  const named = { ...review, mustFix: ["`get` in api.ts is never called"] };
+  assert.equal(reviewItemsForOwner(named).mustFix.length, 1);
+});

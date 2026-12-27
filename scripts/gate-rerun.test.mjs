@@ -294,6 +294,8 @@ const ENVIRONMENT_IN_THE_FAILURE = {
   "a passing test named after an assertion": `✓ throws AssertionError\n${PORT_HELD}`,
   "a vitest timeout beside a failed assertion": `${ROUTE_ASSERTION}\n${VITEST_LOCATOR_TIMEOUT}`,
   "a playwright timeout beside a failed assertion": `${ROUTE_ASSERTION}\n${PLAYWRIGHT_TIMEOUT}`,
+  "the failing test's own captured log": "stderr | src/app/route.test.ts > answers 200\nfetch error: connect ECONNREFUSED 127.0.0.1:8000\n\n FAIL  src/app/route.test.ts > answers 200\nAssertionError: expected 500 to be 200",
+  "a refusal in an object field of another failure": ` FAIL  a.test.ts > lists\nAssertionError: expected 1 to be 2\n\n FAIL  db.test.ts > reads\nError: insert failed\n{\n  details: 'TypeError: fetch failed ... Error: connect ECONNREFUSED 127.0.0.1:54321',\n}`,
 };
 
 for (const [name, output] of Object.entries(ENVIRONMENT_IN_THE_FAILURE)) {

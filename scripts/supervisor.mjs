@@ -272,6 +272,10 @@ const CAPTURED_LOG = /^\s*console\.\w+\s*$|^(?:stdout|stderr) \|/;
 const ERROR_LINE = /^\s*(?:(?:→|E|Uncaught|Caused by:|\[?cause\]?:|\[errors\]:)\s*)*\[?\s*(?:\w*Error\b|(?:error|code|message|thrown):|(?:connect|listen|read|write) E[A-Z]+|socket hang up|Test time)/;
 
 const RECEIVED_LINE = /^\s*(?:\+\s|Received:)/;
+const CAPTURED_TEST = /^(?:stdout|stderr) \|\s*(.+?)\s*$/;
+const INDENTED = /^\s+\S/;
+const EXPECTED_LINE = /^\s*(?:-\s|Expected:)/;
+const OUTAGE_SIGNS = ENVIRONMENT_SIGNS.filter(([pattern]) => pattern !== TIMEOUT_SIGN).map(([pattern]) => pattern);
 
 const readFailures = (lines) => {
   const errorLines = [];
@@ -280,19 +284,24 @@ const readFailures = (lines) => {
   let inFailure = false;
   let inCapturedLog = false;
   let messageNext = false;
+  const captures = [];
+  const headers = [];
   for (const line of lines) {
     if (PASSED_RESULT.test(line) || CAPTURED_LOG.test(line)) {
       inFailure = false;
       messageNext = false;
       inCapturedLog = CAPTURED_LOG.test(line);
+      if (inCapturedLog) captures.push({ test: line.match(CAPTURED_TEST)?.[1] ?? null, lines: [] });
       if (!inCapturedLog) unownedAssertion = null;
     } else if (FAILURE_HEADER.test(line) && !STACK_FRAME.test(line)) {
       inFailure = true;
       inCapturedLog = false;
       messageNext = true;
       errorLines.push(line);
+      headers.push(line);
       if (ASSERTION_SIGN.test(line)) failedAssertion ??= line;
     } else if (inCapturedLog) {
+      captures.at(-1)?.lines.push(line);
       continue;
     } else if (ASSERTION_SIGN.test(line)) {
       if (inFailure) failedAssertion ??= line;
@@ -300,9 +309,13 @@ const readFailures = (lines) => {
       messageNext = false;
       errorLines.push(line);
     } else if ((inFailure || unownedAssertion) && line.trim()) {
-      if (messageNext || ERROR_LINE.test(line) || RECEIVED_LINE.test(line)) errorLines.push(line);
+      if (messageNext || ERROR_LINE.test(line) || RECEIVED_LINE.test(line)
+        || (inFailure && INDENTED.test(line) && !EXPECTED_LINE.test(line) && OUTAGE_SIGNS.some((pattern) => pattern.test(line)))) errorLines.push(line);
       messageNext = false;
     }
+  }
+  for (const capture of captures) {
+    if (capture.test && headers.some((header) => header.includes(capture.test))) errorLines.push(...capture.lines);
   }
   return { errorLines, failedAssertion: failedAssertion ?? unownedAssertion };
 };

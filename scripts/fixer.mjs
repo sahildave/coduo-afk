@@ -332,7 +332,10 @@ const mustFixReasons = (report) => {
     const blocker = item.sources.some((source) => source.startsWith("blocker finding"));
     if (blocker && !item.sources.includes("must-fix")) lines.push(item.title);
   }
-  const named = (name) => lines.some((line) => line.includes(name));
+  const named = (name) => {
+    const token = new RegExp(`(?<![\\w$])${String(name).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w$])`);
+    return lines.some((line) => token.test(line));
+  };
   for (const entry of report.unwired ?? []) {
     if (!named(entry.symbol)) lines.push(`\`${entry.symbol}\`${entry.file ? ` (\`${entry.file}\`)` : ""} has no non-test caller`);
   }
