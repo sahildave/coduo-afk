@@ -1305,6 +1305,10 @@ export const runAuto = async ({
       }
       continue;
     }
+    if (lifecycleOf(task, state) === "no-op") {
+      say(`AUTO: task ${id} is recorded no-op; its lane ${branch} is left on disk, neither merged nor rebuilt.`);
+      continue;
+    }
     const tip = run(`git rev-parse ${shellQuote(branch)}`, {
       cwd: root,
     }).stdout.trim();

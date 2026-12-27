@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { renderCloseout, runAuto } from "./auto.mjs";
 import { freePort } from "./free-port.mjs";
 import * as supervisor from "./supervisor.mjs";
+import { laneVerificationRef } from "./worktree.mjs";
 import { readConfig, writeConfig } from "./test-helpers.mjs";
 
 const PORT = String(await freePort());
@@ -145,6 +146,44 @@ test("a human marks the blocked task no-op with evidence, and the relaunch build
   assert.match(fx.git("log", "--format=%s"), /^afk: update task status \(.*\b166 no-op\b/m, "--take-over reads the ruling from this commit");
   assert.ok(renderCloseout(DAG, after, null, null).includes(`| no-op, evidence: <${EVIDENCE}> |`));
 });
+
+for (const [name, verified] of [["unverified", false], ["verified", true]]) {
+  test(`a no-op ruling on a failed merge survives the relaunch when its retained lane is ${name}`, { timeout: 60_000 }, async (t) => {
+    const fx = makeRepo(t);
+    await runEpic(fx, {
+      explicitTaskId: "166",
+      builder: async ({ task, worktree }) => {
+        writeFileSync(join(worktree, `${task.id}.txt`), "x\n");
+        execFileSync("git", ["add", "-A"], { cwd: worktree });
+        execFileSync("git", ["commit", "-qm", task.id], { cwd: worktree });
+        const commitSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: worktree, encoding: "utf8" }).trim();
+        return { outcome: "ready_to_integrate", commitSha, verification: { checks: [] } };
+      },
+      integrate: async ({ onPid }) => {
+        const integrationBase = fx.git("rev-parse", "HEAD").trim();
+        onPid(null, integrationBase);
+        return { outcome: "integration_failed", integrationBase, verification: { checks: [] } };
+      },
+    });
+    assert.equal(readState(fx.repo).tasks["166"].lifecycle, "integration_failed");
+    const lane = fx.git("rev-parse", "afk/task-166").trim();
+    if (verified) {
+      const note = JSON.stringify({ agentExitCode: 0, producedFiles: ["166.txt"], checks: [{ command: "true", code: 0 }] });
+      fx.git("notes", `--ref=${laneVerificationRef("166")}`, "add", "-f", "-m", note, lane);
+    }
+
+    const marked = spawnSync(process.execPath, [AFK, "reset", "--no-op", "166", `--evidence=${EVIDENCE}`], { cwd: fx.repo, encoding: "utf8" });
+    assert.equal(marked.status, 0, marked.stdout + marked.stderr);
+
+    const { built } = await runEpic(fx, {});
+    const after = readState(fx.repo);
+    assert.deepEqual(built, ["170"], "the no-op task is not built again");
+    assert.deepEqual(lifecycles(after), { 166: "no-op", 170: "passed" });
+    assert.equal(after.tasks["166"].noOp.evidence, EVIDENCE);
+    assert.equal(fx.git("rev-parse", "afk/task-166").trim(), lane, "the retained lane is kept");
+    assert.ok(!fx.git("ls-tree", "--name-only", "HEAD").split("\n").includes("166.txt"), "the retained lane is not merged");
+  });
+}
 
 const resetIn = (t, tasks, args, { dag = DAG, locked = false } = {}) => {
   const dir = mkdtempSync(join(tmpdir(), "afk-no-op-reset-"));

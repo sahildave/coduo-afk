@@ -444,6 +444,13 @@ before state.json was updated. Never delete or reset an ahead branch blindly.
 Passed lanes this sweep already looked at, so `retryPassedCleanup` below
 does not run the same cleanup (and `finish` hook) a second time.
 
+### `scripts/auto.mjs`: `if (lifecycleOf(task, state) === "no-op") {`
+
+A no-op ruling outranks the lane left behind (#40): a failed merge keeps its
+branch, and requeuing or rebuilding it would undo `afk reset --no-op`. The lane
+is kept, not removed, because its commits are not on the base branch and a plain
+`afk reset <id>` takes the ruling back.
+
 ### `scripts/auto.mjs`: `{ const { retried, refused } = retryPassedCleanup({`
 
 A passed task whose cleanup failed after its merge (#144). Never fatal, and
