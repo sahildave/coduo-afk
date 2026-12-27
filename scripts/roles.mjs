@@ -101,6 +101,7 @@ const renderReachBlock = (reach) => {
   }
   const seams = reach.seams ?? [];
   const undeclared = reach.undeclaredWrites ?? [];
+  const unreadable = reach.unreadableNotes ?? [];
   const untouched = reach.untouchedAllowed ?? [];
   const unwired = reach.unwired;
   return [
@@ -118,6 +119,10 @@ const renderReachBlock = (reach) => {
       : 'Out-of-scope writes: none recorded. An empty list means nothing was reverted, which is'
         + ' not the same as a lane having stayed in scope — check the shared files above anyway.',
     '',
+    ...(unreadable.length
+      ? [`Lanes whose verification note could not be read, so their out-of-scope writes are unknown (${unreadable.length}):\n${unreadable
+        .map((entry) => `- #${entry.taskId}: ${entry.reason}`).join('\n')}`, '']
+      : []),
     untouched.length
       ? `Declared scope nothing touched (${untouched.length}):\n${untouched
         .map((entry) => `- #${entry.taskId}: ${entry.paths.map((p) => `\`${p}\``).join(', ')}`).join('\n')}`

@@ -2,6 +2,9 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **A verification note over 1 MiB no longer loses a verified lane (2026-12-27).**
+  A note holding a long check log could not be read back, so a restart rebuilt the lane and `afk salvage` refused with "does not parse". Notes of that size now read back, including ones already written. A new note, like runtime state, keeps the last 4000 characters of each check's `output` and marks a cut one `outputTrimmed: true` (`firstOutputTrimmed` on a rerun record). The full output stays in the run folder: `.afk/runs/<id>/builder-<n>/verification.json`, or `.afk/runs/<id>/salvage-verification.json`. The closeout verifier is now told which lanes' notes could not be read. No config change.
+
 - **A file with a non-ASCII name no longer fails an integration (2026-12-27).**
   Git quotes such a name in its plain output, and the runner compared or used the quoted text as if it were the path. An untracked `café.txt` from before the merge failed the integration as "merger left the tree dirty", and an edited one stopped a wave at its boundary. The runner now reads these lists NUL-separated, so verification records, blockers and messages show the real name. A rollback now also removes a non-ASCII file that the integration itself wrote, which it used to leave behind. No config change.
 

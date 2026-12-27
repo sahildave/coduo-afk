@@ -650,9 +650,26 @@ the new tip too: a verified lane whose note sits on an ancestor is rebuilt.
 A human's fix on top is the case `afk salvage` (scripts/salvage.mjs) covers:
 it re-runs the checks at the new tip and attaches a fresh note there.
 
-### `scripts/worktree.mjs`: `export const attachLaneVerification = ({ worktree, id, file }) => {`
+### `scripts/worktree.mjs`: `const NOTE_MAX_BYTES = 256 * 1024 * 1024;`
 
-Attach `file` (the lane's verification.json) to HEAD in `worktree`. Null on success, else the reason.
+Node stops a `spawnSync` at 1 MiB of output unless told otherwise. A note holding
+a full `xcodebuild test` log is larger, so it read back as no note: the restart
+rebuilt a verified lane and salvage refused its own record. New notes are cut on
+write; this bound is for the notes written before that.
+
+### `scripts/worktree.mjs`: `export const attachLaneVerification = ({ worktree, id, verification }) => {`
+
+Attach the lane's record to HEAD in `worktree`. Null on success, else the reason.
+The note keeps the last 4000 characters of each check's output, with
+`outputTrimmed: true` on a check that was cut (`compactVerification`, the same cut
+state gets). The run folder's JSON file keeps the output whole.
+
+### `scripts/worktree.mjs`: `export const readLaneNote = (root, id, rev) => {`
+
+The one reader of these notes. `unreadable` is null when there is simply no note,
+and names the reason when git holds one that could not be read or parsed. Every
+caller fails closed on it: the restart rebuilds, salvage refuses with the reason,
+and `collectReach` lists the lane as unknown instead of as having nothing to report.
 
 ### `scripts/worktree.mjs`: `export const readLaneVerification = (root, id, branch) => {`
 

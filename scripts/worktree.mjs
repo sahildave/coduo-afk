@@ -2,23 +2,30 @@ import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdtempSync, readF
 import { createHash } from 'node:crypto';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { basename, dirname, isAbsolute, relative, resolve } from 'node:path';
-import { configPath, ensureDir, loadConfig, normalizeId, parseStatusPaths, run, shellQuote } from './lib.mjs';
+import { compactVerification, configPath, ensureDir, loadConfig, normalizeId, parseStatusPaths, run, shellQuote } from './lib.mjs';
 import { pidAlive } from './dashboard-data.mjs';
 
 export const taskBranch = (id) => `afk/task-${id}`;
 
 export const laneVerificationRef = (id) => `refs/notes/afk-verification/${id}`;
 
-export const attachLaneVerification = ({ worktree, id, file }) => {
-  const result = run(`git notes --ref=${shellQuote(laneVerificationRef(id))} add -f -F ${shellQuote(file)} HEAD`, { cwd: worktree });
+const NOTE_MAX_BYTES = 256 * 1024 * 1024;
+
+export const attachLaneVerification = ({ worktree, id, verification }) => {
+  const result = run(`git notes --ref=${shellQuote(laneVerificationRef(id))} add -f -F - HEAD`, {
+    cwd: worktree, input: `${JSON.stringify(compactVerification(verification), null, 2)}\n`,
+  });
   return result.status === 0 ? null : String(result.stderr || result.stdout).trim() || `git notes exited ${result.status}`;
 };
 
-export const readLaneVerification = (root, id, branch) => {
-  const result = run(`git notes --ref=${shellQuote(laneVerificationRef(id))} show ${shellQuote(branch)}`, { cwd: root });
-  if (result.status !== 0) return null;
-  try { return JSON.parse(result.stdout); } catch { return null; }
+export const readLaneNote = (root, id, rev) => {
+  const result = run(`git notes --ref=${shellQuote(laneVerificationRef(id))} show ${shellQuote(rev)}`, { cwd: root, maxBuffer: NOTE_MAX_BYTES });
+  if (result.error) return { note: null, unreadable: `cannot be read (${result.error.code ?? result.error.message})` };
+  if (result.status !== 0) return { note: null, unreadable: null };
+  try { return { note: JSON.parse(result.stdout), unreadable: null }; } catch { return { note: null, unreadable: 'does not parse' }; }
 };
+
+export const readLaneVerification = (root, id, branch) => readLaneNote(root, id, branch).note;
 
 export const dropLaneVerification = (root, id) => {
   run(`git update-ref -d ${shellQuote(laneVerificationRef(id))}`, { cwd: root });

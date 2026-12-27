@@ -1,14 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
-  atomicWrite, checkFailed, checkFailureReason, checkResult, checkTimeoutMs, die, ensureDir, existsSync,
-  isMainModule, isRustCheck, loadConfig, normalizeId, parseArgv, root as cwdRoot, run, runAsync,
+  atomicWrite, checkFailed, checkFailureReason, checkResult, checkTimeoutMs, compactVerification, die, ensureDir,
+  existsSync, isMainModule, isRustCheck, loadConfig, normalizeId, parseArgv, root as cwdRoot, run, runAsync,
   shellQuote, shouldSkipRustChecks,
 } from './lib.mjs';
 import { AWAITING_ACCEPTANCE, TASK_SUCCESS, clearTaskRuntime, laneVerified, lifecycleOf } from './scheduler.mjs';
 import {
-  attachLaneVerification, changedPaths, createTaskWorktree, laneVerificationRef, readLaneVerification, taskBranch,
-  taskWorktree,
+  attachLaneVerification, changedPaths, createTaskWorktree, laneVerificationRef, readLaneNote, readLaneVerification,
+  taskBranch, taskWorktree,
 } from './worktree.mjs';
 import { coerceLesson as coerceLessonObject, lessonFlagUsage, parseLessonFlag } from './fixer.mjs';
 import { recordSalvageLesson } from './defects.mjs';
@@ -26,11 +26,7 @@ const priorNote = (root, id, tip) => {
   if (!noted.size) return null;
   for (const commit of git(root, `rev-list --first-parent --max-count=1000 ${shellQuote(tip)}`).stdout.split('\n')) {
     if (!noted.has(commit)) continue;
-    try {
-      return { commit, note: JSON.parse(git(root, `notes --ref=${ref} show ${shellQuote(commit)}`).stdout) };
-    } catch {
-      return { commit, note: null };
-    }
+    return { commit, ...readLaneNote(root, id, commit) };
   }
   return null;
 };
@@ -71,7 +67,7 @@ export const salvageLane = async ({ root = cwdRoot, id: rawId, commit = null, co
     clearTaskRuntime(state, id);
     Object.assign(runtime, {
       branch, commitSha: tip, ...fields,
-      taskVerification: { ...verification, checks: (verification.checks ?? []).map((check) => ({ ...check, ...(typeof check.output === 'string' ? { output: check.output.slice(-4000) } : {}) })) },
+      taskVerification: compactVerification(verification),
     });
     delete runtime.blockedBy;
     delete runtime.diskFull;
@@ -100,7 +96,7 @@ export const salvageLane = async ({ root = cwdRoot, id: rawId, commit = null, co
   config ??= loadConfig(root);
   const prior = priorNote(root, id, tip);
   if (prior && !prior.note)
-    return refuse(`the verification note on ${prior.commit.slice(0, 8)} (${laneVerificationRef(id)}) does not parse, so the task's own checks are unknown. Repair or remove that note, then salvage.`);
+    return refuse(`the verification note on ${prior.commit.slice(0, 8)} (${laneVerificationRef(id)}) ${prior.unreadable ?? 'holds no record'}, so the task's own checks are unknown. Repair or remove that note, then salvage.`);
   const priorChecks = [...new Set((prior?.note?.checks ?? []).map((check) => check.command).filter(Boolean))];
   const commands = priorChecks.length ? priorChecks : [...(config.defaultChecks ?? [])];
   if (!commands.length)
@@ -156,7 +152,7 @@ export const salvageLane = async ({ root = cwdRoot, id: rawId, commit = null, co
   const file = resolve(root, '.afk', 'runs', id, 'salvage-verification.json');
   ensureDir(resolve(file, '..'));
   atomicWrite(file, `${JSON.stringify(verification, null, 2)}\n`);
-  const noteError = attachLaneVerification({ worktree, id, file });
+  const noteError = attachLaneVerification({ worktree, id, verification });
   if (noteError) return refuse(`checks passed but the note could not be attached to ${tip.slice(0, 8)}: ${noteError}. State is unchanged.`);
 
   markReady({ worktree, baseSha }, verification);
