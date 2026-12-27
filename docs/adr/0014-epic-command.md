@@ -358,6 +358,18 @@ A stable fingerprint of the graph's shape, recorded in `.afk/state.json` at
 run start and recomputed from the re-fetched epic on every restart.
 @returns {string} sha256 hex
 
+### `scripts/epic.mjs`: `export const addedTasksOnly = ({ recorded, recordedHash, current }) => {`
+
+The ids a changed graph adds, or null when it changes anything else. The recorded
+tasks, read out of the new graph, must still hash to what the run recorded, so a
+lost task, a changed edge or a changed gate on any of them gives null. A new task
+may depend on anything; a recorded task may not start to depend on a new one.
+
+Fails closed. A wrong refusal costs a human one look; a wrong acceptance builds on
+a passed task whose inputs changed. So a recorded graph that is missing, or that
+does not match its own hash, is null too: against no graph at all, every task
+would read as added.
+
 ### `scripts/epic.mjs`: `export const describeShapeChange = (before, after) => {`
 
 Say what changed, in the terms a human debugs in. "task 207 is no longer in
