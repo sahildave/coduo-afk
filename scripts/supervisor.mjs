@@ -626,7 +626,7 @@ export const supervisorNotification = (decision) => {
   const title = {
     lane_failed: `${who} failed — ${decision.classification}`,
     integration_failed: `${who} did not integrate — ${decision.classification}`,
-    lane_blocked: `${who} is blocked`,
+    lane_blocked: isNoOpDecision(decision) ? `${who} needed no change — recorded as no-op` : `${who} is blocked`,
     gate_reached: `${who} is waiting on you`,
     epic_ended: decision.evidence?.delivery ? "epic NOT delivered" : "epic finished",
     question: "supervisor",

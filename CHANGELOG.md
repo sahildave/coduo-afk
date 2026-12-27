@@ -5,6 +5,9 @@
 - **A task added to a running epic is picked up at the next launch (2026-12-27).**
   `afk epic <n>` refused every graph change, so adding one task meant `afk reset all` and `afk archive`, which rebuilt the passed ones. A graph that only adds tasks is now accepted: the new tasks are seeded and scheduled, and every other task keeps its state. A removed task, or a changed edge or gate on a task the run already knew, is still refused, and so is a state file whose recorded graph is missing or does not match its hash. The refusal now also names a changed `gate: after`. No config change.
 
+- **A ticket whose work is already done no longer blocks its dependants (2026-12-27, #40).**
+  The supervisor's high-confidence `no-op-ticket` on a blocked lane now marks the task `no-op` whatever it recommends; it used to count only with `leave`, so a `wake-human` left the whole subtree blocked. The notification then says the task needed no change, not that it is blocked. New: `afk reset --no-op <id> --evidence=<url>` marks one task no-op by hand while no run is going. The link is required, is kept in `.afk/state.json` (`tasks.<id>.noOp`) and shows in the closeout's task table; the next launch builds the dependants. It refuses a finished task, one with verified work waiting to be merged, and a `gate: after` task. No config change. If your project overrides `prompts/supervisor.md`, add its two sentences on `no-op-ticket`.
+
 - **A run records its base as `epicBase` in `.afk/state.json` (2026-12-27).**
   `afk review plan`, `afk close --redo` and `afk finish --push` already read that key, but nothing wrote it, so an epic on a base other than `main` was checked, re-reviewed and given a PR against `main`. Every start now writes the base it was given. A run started before this has no key until it is started again; until then pass `--base=` to `review plan` and `close`. No config change.
 

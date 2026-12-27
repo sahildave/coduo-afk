@@ -587,9 +587,13 @@ name the fix, halt nothing here. This module owns no loop to halt.
 
 The runner-owned lifecycle interpretation of a blocked-lane verdict.
 
-A supervisor may only make this one narrow recommendation actionable: a
-high-confidence `no-op-ticket` with `leave` means the blocked lane is already
-satisfied. The function is pure; `auto.mjs` owns the state mutation after it
+A supervisor may only make this one narrow verdict actionable: a
+high-confidence `no-op-ticket` means the blocked lane is already satisfied.
+`recommendation` is not read (#40): the verdict and its confidence carry the
+decision, and requiring `leave` left eight tasks blocked for a night behind a
+correct verdict that said `wake-human`. The worse error is a false no-op, which
+builds dependants on work that is not there, so anything below "high" stays
+blocked and a human decides with `afk reset --no-op`. The function is pure; `auto.mjs` owns the state mutation after it
 has waited for the verdict.
 
 ### `scripts/supervisor.mjs`: `export const supervisorNotification = (decision) => {`
