@@ -195,9 +195,17 @@ produce the review it is acting on.
 
 Two consequences worth knowing before you read a closeout:
 
-- **The fixer cannot change the epic's outcome.** Nothing re-judges the branch
-  after it, so an epic with findings closes `completed_with_findings` whether or
+- **The fixer's word does not change the epic's outcome.** Nothing re-judges the
+  branch after an ordinary fix, so an epic with findings closes `completed_with_findings` whether or
   not they were fixed. A green fix report is a claim, not a second review.
+- **A failed integration the fixer landed is the one exception, and the runner
+  decides it.** A fixed item may name a task's builder commit and the commit that
+  carries it (`fixed[].landed`). `fixerLandings` in `scripts/fixer.mjs` checks
+  that claim in Git: the fix gate passed, the fix pass made the commit, and it
+  covers every file the builder changed. The task is then `passed` with
+  `landedBy: "fixer"` and `landedSha`, tasks that waited on it run, and the
+  branch gets a new review before the epic closes. A fix for only the failing
+  check does not land the task.
 - **A red fix gate does not sink the close.** It is recorded in `close.fixGate`,
   in the runner log and in the wave digest, and the epic closes exactly as
   it would have. A gate that could change the outcome would hand the fixer the

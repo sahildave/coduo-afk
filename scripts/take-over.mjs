@@ -6,6 +6,7 @@ const FETCH_TIMEOUT_MS = 300_000;
 const REF_NOT_FOUND = 2;
 const MERGE_SUBJECT = /^Merge task (\S+?)(?::|$)/;
 const LANE_SUBJECT = /^task (\S+): /;
+export const LANDED_STATUS = "landed";
 const STATUS_SUBJECT = /^afk: update task status \((.+)\)$/;
 
 const gitLines = (root, command, exec) => {
@@ -27,7 +28,8 @@ export const lastRecordedLifecycles = ({ root, base, head, exec = run }) => {
     }
     for (const entry of subject.match(STATUS_SUBJECT)?.[1].split(", ") ?? []) {
       const [id, lifecycle] = entry.split(" ");
-      if (lifecycle !== "passed") recorded[id] = lifecycle;
+      if (lifecycle === LANDED_STATUS) recorded[id] = "passed";
+      else if (lifecycle !== "passed") recorded[id] = lifecycle;
     }
   }
   return recorded;

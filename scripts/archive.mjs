@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync, renameSync } from "node:fs";
 import { resolve } from "node:path";
-import { die, ensureDir, isMainModule, normalizeId } from "./lib.mjs";
+import { die, ensureDir, isMainModule, normalizeId, run, shellQuote } from "./lib.mjs";
 import { appendCloseRow } from "./measure.mjs";
 
 export const ARCHIVED = [
@@ -58,6 +58,21 @@ export const readEpicState = (root) => {
   } catch {
     return null;
   }
+};
+
+export const archivedLandings = ({ root, epicId, dag }) => {
+  let archived = null;
+  try {
+    archived = JSON.parse(readFileSync(resolve(archiveDir(root, epicId), "state.json"), "utf8"));
+  } catch {
+    return {};
+  }
+  const onBranch = (sha) => typeof sha === "string"
+    && run(`git merge-base --is-ancestor ${shellQuote(sha)} HEAD`, { cwd: root }).status === 0;
+  return Object.fromEntries((dag.tasks ?? [])
+    .map((task) => [task.id, archived?.tasks?.[task.id]])
+    .filter(([, task]) => task?.lifecycle === "passed" && task.landedBy && onBranch(task.landedSha))
+    .map(([id, task]) => [id, { lifecycle: "passed", landedBy: task.landedBy, landedSha: task.landedSha }]));
 };
 
 const cli = async () => {

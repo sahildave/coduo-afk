@@ -1647,3 +1647,12 @@ runner's log should not mention herdr at all.
 
 A herdr that refuses (server gone, workspace already closed by hand) must not
 fail the close, and must not be reported as reaped.
+
+### `scripts/auto.mjs`: `return REENTER_SCHEDULER;`
+
+A landing by the fix pass makes the close it happened in out of date (#20): the
+review listed the task as not passed, its criteria were not handed to the fixer,
+and tasks blocked on it can now run. So `closeEpic` returns to the scheduler,
+and the epic closes on a review of the branch with the work on it. It cannot
+loop: each return moves at least one task out of `integration_failed`. A
+`--redo` of a closed epic only recomputes the outcome.

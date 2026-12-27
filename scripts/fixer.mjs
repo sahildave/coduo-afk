@@ -21,6 +21,8 @@ export const FIXER_JSON_SCHEMA = `{
               "files": ["path/one.ts"],
               "proof": "the command that failed before this fix and exits 0 now",
               "duplicateOf": "F0 — optional, only if this IS another item restated",
+              "landed": [{ "task": "<task id> — optional, only if this fix applied a failed task's whole builder commit",
+                           "builderCommit": "<its builder commit>", "sha": "<your commit that carries it>" }],
               "lesson": { "class": "rule", "id": "<rule id>", "file": "<rule file>", "redOn": "<fixture path>" }
                      | { "class": "standard", "line": "<the line appended to the coding-standards doc>" }
                      | { "class": "none", "reason": "<one line>" } }],
@@ -242,6 +244,16 @@ const pickString = (value, fallback = null) =>
 const isNoLessonsHome = (value) =>
   value === true || (typeof value === "string" && value.trim().toLowerCase() === "true");
 
+const FULL_OR_SHORT_SHA = /^[0-9a-f]{7,64}$/;
+
+const coerceLandings = (value) => (Array.isArray(value) ? value : [])
+  .map((entry) => ({
+    task: String(entry?.task ?? "").trim().replace(/^#/, ""),
+    builderCommit: String(entry?.builderCommit ?? "").trim().toLowerCase(),
+    sha: String(entry?.sha ?? "").trim().toLowerCase(),
+  }))
+  .filter((entry) => entry.task && FULL_OR_SHORT_SHA.test(entry.builderCommit) && FULL_OR_SHORT_SHA.test(entry.sha));
+
 const NO_OP_REASONS = [
   /\balready\s+(met|fixed|done|satisfied|addressed|handled|resolved|correct|present|implemented|in place|true|the case)\b/,
   /\bno[-\s]?op\b/,
@@ -423,6 +435,7 @@ export const normalizeFixerReport = (value, items = []) => {
         files: (Array.isArray(hit.files) ? hit.files : []).map((f) => pickString(f)).filter(Boolean),
         ...(pickString(hit.proof) ? { proof: pickString(hit.proof) } : {}),
         ...(pickString(hit.duplicateOf) ? { duplicateOf: pickString(hit.duplicateOf) } : {}),
+        ...(coerceLandings(hit.landed).length ? { landed: coerceLandings(hit.landed) } : {}),
         ...(coerceLesson(hit.lesson) ? { lesson: coerceLesson(hit.lesson) } : {}),
       });
       continue;
@@ -969,6 +982,62 @@ const changedSince = (root, from, to) => {
   return String(diff.stdout).split("\n").map((line) => line.trim()).filter(Boolean);
 };
 
+const isAncestor = (root, older, newer) =>
+  run(`git merge-base --is-ancestor ${shellQuote(older)} ${shellQuote(newer)}`, { cwd: root }).status === 0;
+
+const commitOf = (root, sha) => {
+  const found = run(`git rev-parse --verify -q ${shellQuote(`${sha}^{commit}`)}`, { cwd: root });
+  return found.status === 0 ? found.stdout.trim() : null;
+};
+
+const landingProblem = ({ root, config, runtime, claim, passBase, gatedHead }) => {
+  if (!runtime.commitSha || !runtime.commitSha.startsWith(claim.builderCommit))
+    return { problem: `${claim.builderCommit} is not its builder commit (${runtime.commitSha ?? "none recorded"})` };
+  const sha = commitOf(root, claim.sha);
+  if (!sha || !isAncestor(root, sha, gatedHead)) return { problem: `${claim.sha} is not on the branch the fix gate passed` };
+  if (isAncestor(root, sha, passBase)) return { problem: `${claim.sha} was on the branch before the fix pass` };
+  const laneBase = runtime.baseSha && isAncestor(root, runtime.baseSha, runtime.commitSha)
+    ? runtime.baseSha
+    : `${runtime.commitSha}^`;
+  const built = changedSince(root, laneBase, runtime.commitSha).filter((file) => !isBookkeeping(file, config));
+  if (!built.length) return { problem: "its builder commit changes no file to look for" };
+  const differs = new Set(changedSince(root, runtime.commitSha, sha));
+  const appliedByPass = new Set(changedSince(root, passBase, sha));
+  const missing = built.filter((file) => differs.has(file) && !appliedByPass.has(file));
+  if (missing.length)
+    return { problem: `${claim.sha} leaves out ${missing.length} of the ${built.length} file(s) its builder changed: ${missing.slice(0, 5).join(", ")}${missing.length > 5 ? ", …" : ""}` };
+  return { sha };
+};
+
+export const fixerLandings = ({ root, config = {}, dag, state, report, gate, passBase }) => {
+  const landed = [];
+  const refused = [];
+  const gatePassed = gate?.status === "passed" && Boolean(gate.fixSha);
+  for (const claim of (report?.fixed ?? []).flatMap((entry) => entry.landed ?? [])) {
+    if (landed.some((entry) => entry.taskId === claim.task)) continue;
+    const task = (dag?.tasks ?? []).find((candidate) => String(candidate.id) === claim.task);
+    if (!task || lifecycleOf(task, state) !== "integration_failed") continue;
+    const refuse = (problem) => refused.push({ taskId: claim.task, problem });
+    if (!gatePassed || !passBase) {
+      refuse("the fix gate did not pass");
+      continue;
+    }
+    try {
+      const { sha, problem } = landingProblem({ root, config, runtime: state.tasks[claim.task], claim, passBase, gatedHead: gate.fixSha });
+      if (sha) landed.push({ taskId: claim.task, sha });
+      else refuse(problem);
+    } catch (error) {
+      refuse(error.message);
+    }
+  }
+  return { landed, refused };
+};
+
+export const renderUnlandedTasks = (dag, state) => (dag?.tasks ?? [])
+  .filter((task) => lifecycleOf(task, state) === "integration_failed" && state.tasks[task.id].commitSha)
+  .map((task) => `- task ${task.id}: builder commit \`${state.tasks[task.id].commitSha}\``)
+  .join("\n");
+
 export const BROKEN_PROOF_EXITS = new Set([2, 126, 127]);
 
 export const proofIsBroken = (result) => !result?.timedOut
@@ -1139,6 +1208,7 @@ export const runFixer = async ({
   baseBranch = "main",
   verifierReport = undefined,
   skipTasks = [],
+  unlanded = "",
   reuse = false,
   ranAt = null,
   runAgent = spawnFixer,
@@ -1192,6 +1262,7 @@ export const runFixer = async ({
       scope: closeoutFixScope({ dag, items }).join("\n") || "(none)",
       checks: (config?.defaultChecks ?? []).join("\n") || "(this project declares no default checks)",
       schema: FIXER_JSON_SCHEMA,
+      unlanded,
     }),
   );
   rmSync(streamPath, { force: true });

@@ -205,6 +205,8 @@ export const clearTaskRuntime = (state, id) => {
   delete state.activeWorkers?.[id];
   delete state.tasks[id].laneDefect;
   delete state.tasks[id].retryFrom;
+  delete state.tasks[id].landedBy;
+  delete state.tasks[id].landedSha;
   delete state.epicClose?.acceptances?.[id];
 };
 
