@@ -2482,7 +2482,7 @@ const runAutoUntilStop = async ({
         say(`AUTO: builder ${taskId} on Codex failed: ${codexLaneFallback}.`);
     } else if (result.outcome === "rate_limited" && !codexLaneFallback && quotaExhaustedUntil(result.rateLimit, taskRuntime.rateLimitWaitedMs ?? 0, LIMIT_TOTAL_MAX_MS)) {
       taskRuntime.lifecycle = "infra_failed";
-      taskRuntime.retryAt = result.rateLimit.resetsAt * 1000 + LIMIT_RESET_MARGIN_MS;
+      if (taskRuntime.resumeSessionId) taskRuntime.retryAt = result.rateLimit.resetsAt * 1000 + LIMIT_RESET_MARGIN_MS;
       say(`AUTO: builder ${taskId}: quota exhausted until ${quotaResetLabel(result.rateLimit.resetsAt)}; not retrying. Left unmarked (infra_failed); \`afk reset ${taskId}\` after the reset${taskRuntime.resumeSessionId ? ` resumes session ${taskRuntime.resumeSessionId} on its kept worktree` : ""}.`);
     } else if (result.outcome === "rate_limited" && !codexLaneFallback) {
       const delay = retryDelay(result.rateLimit, taskRuntime);

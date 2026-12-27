@@ -289,3 +289,11 @@ test("the resume prompt points at commits that are on the branch", () => {
   assert.match(resumePrompt({ checklistPath: "/c", commits: 2, baseSha: "abc" }), /already holds 2 commits.*git log -p abc\.\.HEAD/);
   assert.doesNotMatch(resumePrompt({ checklistPath: "/c", baseSha: "abc" }), /commit/);
 });
+
+test("a far limit on a lane with no stored session is dispatched again by the next relaunch, as before", async (t) => {
+  const fx = fixture(t, { backend: "codex", plan: [limited({ mode: "codex-limit", resetsIn: DAYS_AWAY })] });
+  await fx.run();
+  await fx.run({ explicitTaskId: null });
+  assert.equal(fx.builds().length, 2, fx.log());
+  assert.equal(fx.task().lifecycle, "passed", fx.log());
+});

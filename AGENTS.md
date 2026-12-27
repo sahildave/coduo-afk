@@ -66,7 +66,8 @@ branch exists). A guard that cannot say which way it fails is not finished.
   check by widening the sandbox.
 - A lane's verification lives as a git note on the task commit
   (`refs/notes/afk-verification/<id>`, `readLaneVerification`), never as a file on the branch.
-  `auto.mjs` reads it on restart. A commit added on top has no note, so the lane is rebuilt or
+  `auto.mjs` reads it on restart. A commit added on top has no note, so a restart continues the
+  next builder from it (its patch saved under `.afk/recovery/`) or
   `afk salvage <id>` re-runs its checks and notes the new tip; never copy a note onto a commit
   it did not verify. Only `.afk-runs/<id>/ACTION-REQUIRED.md` reaches a branch, and
   `closeEpic` sweeps `.afk-runs/<id>/` and `.agents/evidence/<id>/` from the run branch after

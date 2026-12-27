@@ -246,11 +246,13 @@ wrongly tried runs an agent on a tree it does not know. Setup is run again becau
 teardown hook ran when the lane stopped. It can fail on half-done work (an `npm ci` on a
 half-edited manifest), and that must not end the run.
 
-### `scripts/auto.mjs`: `taskRuntime.retryAt = result.rateLimit.resetsAt * 1000 + LIMIT_RESET_MARGIN_MS;`
+### `scripts/auto.mjs`: `if (taskRuntime.resumeSessionId) taskRuntime.retryAt = result.rateLimit.resetsAt * 1000 + LIMIT_RESET_MARGIN_MS;`
 
 `infra_failed` is runnable, so without a time the scheduler sent the lane straight back into
 the same limit, and each try would now add a turn to the kept session. The scheduler
-does not wait for an `infra_failed` task, so the run still ends.
+does not wait for an `infra_failed` task, so the run still ends. Only a lane with a stored
+session gets the time: #113 keeps Codex lanes and the herdr runtime as they were, and those
+were dispatched again by the next relaunch.
 
 ### `scripts/auto.mjs`: `} else if (result.resumeFailed) {`
 

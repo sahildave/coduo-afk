@@ -59,7 +59,8 @@ afk epic <n>            # or: afk auto --dag=<path>
 ```
 
 The reset returns the task to `pending` and the restart rebuilds it in a clean
-worktree. The lane's work is first saved under `refs/afk/attempts/` (section 2), so look there or at
+worktree, unless the task branch holds a commit past its base or the lane kept a stored
+Claude session: section 2 covers both. The lane's work is first saved under `refs/afk/attempts/` (section 2), so look there or at
 `~/.afk-claude/worktrees/<sanitised-project-path>/<id>/<repo>` first if you think there
 is work worth keeping.
 
