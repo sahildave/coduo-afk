@@ -728,7 +728,7 @@ human-gated task makes `epicOutcome` `in_progress`, never
 A lane parked for a disk-full restart means this run is NOT done, and a
 wrapper reading exit 0 would say it was.
 
-### `scripts/auto.mjs`: `const message = String(error?.message ?? error).split("\n")[0];`
+### `scripts/auto.mjs`: `const message = firstLineOf(error);`
 
 `agent-auto.log` exists because the runner is designed to be started and
 walked away from, so every message that ENDS a run belongs in it. Until

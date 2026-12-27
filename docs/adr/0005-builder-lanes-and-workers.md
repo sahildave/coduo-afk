@@ -2,7 +2,7 @@
 
 Each entry is headed by the file and the line of code the comment sat on, followed by the comment's own words, moved here when the code comments were removed.
 
-### `scripts/auto.mjs`: `const launchBuilder = (task, startGate = null, dispatchFallback = null, resolved = null) => {`
+### `scripts/auto.mjs`: `const launchBuilder = (task, startGate = null, dispatchFallback = null, resolved = null, resuming = false) => {`
 
 `dispatchFallback` is why THIS dispatch may not use Codex (a failed quota
 read). It decides this one lane only: the stored assignment is untouched,
@@ -1086,7 +1086,7 @@ bash, not sh: `exec -a` in the launch prefix is not POSIX, and dash rejects it.
 ### `scripts/lane-forensics.test.mjs`: `git(fixture.repo, 'update-ref', '-d', 'refs/notes/afk-verification/204');`
 
 > Remove the read-back source and the same lane is no longer trusted: this
-> is what a restart does with it — recovery patch and rebuild, not a merge.
+> is what a restart does with it — recovery patch and a builder that continues from it, not a merge.
 
 ### `scripts/lane-forensics.test.mjs`: `const fixture = laneWith("fs.mkdirSync('.claude', { recursive: true }); fs.writeFileSync('.claude/settings.json', '{}');");`
 
@@ -1752,7 +1752,7 @@ lane writes no stream.jsonl, so this line is the only place its quota shows.
 > THIS dir's record before it is rewritten — `priorAttemptsFor` reads only
 > attempts below this one, and it ran at launch.
 
-### `scripts/worker.mjs`: `const bootstrapped = new Set(statusPaths(worktree));`
+### `scripts/worker.mjs`: `const bootstrapped = new Set(resume ? resume.bootstrapped : statusPaths(worktree));`
 
 > What the worktree looked like BEFORE the agent ran — which is after
 > `bootstrapWorktree`, because every path into here bootstraps first: a fresh
@@ -1772,8 +1772,6 @@ lane writes no stream.jsonl, so this line is the only place its quota shows.
 > hashing every bootstrapped path on every lane, which costs more than the
 > case is worth.
 
-### `scripts/worker.mjs`: `const bootstrapped = new Set(resume ? resume.bootstrapped : statusPaths(worktree));`
-
 A kept worktree is dirty with the builder's own work, so the exemption for what worktree
 setup changed is the list from the first run. Reading it again would exempt a protected
 edit made by a resumed run that a restart cut short. Fail direction: closed.
@@ -1783,10 +1781,9 @@ edit made by a resumed run that a restart cut short. Fail direction: closed.
 A protected edit reverted before the limit is reported at the end too. The resumed agent may
 not repeat it, and a green lane would then hide it.
 
-### `scripts/worker.mjs`: `const resumeFailed = Boolean(resume) && !rateLimited && !authFailure && !agentResult.timedOut`
+### `scripts/worker.mjs`: `const resumeFailed = Boolean(resume) && !rateLimited && !agentResult.timedOut`
 
-An expired login is not a lost session: it halts the run, and the session resumes after the
-login. Counted as a failed resume, it would reset the kept worktree first. Not `neverReachedApi`: that is false once files are produced, and a kept worktree always has some.
+Not `neverReachedApi`: that is false once files are produced, and a kept worktree always has some.
 It reads the tokens in the stream instead. A stream with no usage counts as not reached; the
 worst case is a rebuild, with the work saved under `refs/afk/attempts/`.
 
@@ -2016,7 +2013,7 @@ file still changed there came from the setup, not from the builder.
 > The record the crash sweep and the restart path read back off this branch.
 > A note that could not be written is said out loud and recorded, not
 > thrown: the work is committed and the outcome below still stands, but a
-> restart will find no verification on the branch and rebuild the lane.
+> restart will find no verification on the branch and send it through the lane checks again.
 
 ### `scripts/worker.mjs`: `if (checksInvalidated.length) return { outcome: 'blocked', verification, commitSha };`
 
