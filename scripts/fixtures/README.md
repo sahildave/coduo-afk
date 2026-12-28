@@ -40,50 +40,6 @@ object, so the two `salvage` verdicts pointing at finished work on disk were
 overwritten by the `epic_ended` verdict before anyone read them, and nothing
 anywhere said so. Read by `scripts/epic-close.test.mjs`.
 
-## wave/ — hand-authored, and the one exception to the rule above
-
-Everything else here is a real artifact copied out of a real run. `wave/` cannot
-be: no wave has ever run, and the artifact in question is the INPUT to a pure
-function rather than the output of an agent. What keeps it from being an
-invented fixture is that it is not invented from a description — the table in
-`docs/wave-mode.md` §1 is the specification, and there is exactly one directory
-per row of it.
-
-`wave/accepted/` is the directory that must load: `GOAL.md` plus three task
-files, covering both gates, `checks` on the task and `checks` falling through to
-the project's `defaultChecks`, and a legitimate shared path (`task-02-picker`
-owns a file inside `task-01-model`'s directory and depends on it).
-
-Every other directory is a copy of `accepted/` broken in exactly ONE way, and
-named for the refusal code that break must produce. `scripts/wave-loader.test.mjs`
-asserts the full set of codes each one yields, so a fixture that is broken in two
-ways fails rather than passing quietly — which is how three of them were caught
-while this landed.
-
-| directory | the one break |
-| --- | --- |
-| `unknown_key` | `model: opus` in `task-01-model.md`'s frontmatter |
-| `missing_key` | `status:` removed from `task-03-docs.md` |
-| `id_mismatch` | `task-02-picker.md` claims `id: task-02-repo-picker` |
-| `duplicate_id` | a fourth file claiming `task-03-docs`'s id |
-| `dangling_edge` | `task-03-docs.md` is blocked by `task-00-nothing` |
-| `cycle` | `task-01-model` is blocked by `task-02-picker`, which is blocked by it |
-| `owns_empty` | `owns: []` on `task-03-docs.md` |
-| `owns_glob` | `docs/*.md` in `task-03-docs.md`'s `owns` |
-| `owns_escape` | `../elsewhere/docs/picker.md` in `task-03-docs.md`'s `owns` |
-| `owns_root` | `.` in `task-03-docs.md`'s `owns` — the whole repository |
-| `owns_collision` | `task-03-docs.md` owns inside `task-01-model`'s directory with no edge |
-| `ungateable` | `checks: []` on `task-01-model.md` |
-| `no_title` | `task-02-picker.md`'s `# ` heading demoted |
-| `no_criteria` | `task-02-picker.md`'s `## Acceptance criteria` renamed |
-| `bad_shape` | `status: draft` on `task-01-model.md` |
-| `missing_goal` | `GOAL.md` deleted |
-
-`duplicate_id` is the only row that cannot be a single break: `id_mismatch` pins
-`id` to the filename stem, so two files claiming one id on the filesystem always
-carry a mismatch too. The isolated case is driven straight at `loadWaveDag` in
-the test file instead.
-
 ## xcodebuild/ — real tool output, not an AFK artifact
 
 `failing-test.log` is 73,264 bytes of `xcodebuild test` output, captured
@@ -95,9 +51,9 @@ one deliberately failing `XCTAssertEqual`:
 xcodebuild test -scheme ClipDemo-Package -destination 'platform=macOS'   # exit 65
 ```
 
-It is the second exception to the "produced by a real AFK run" rule above, for
-the same reason `wave/` is the first: the artifact needed is the INPUT to a pure
-function, and no AFK run has ever driven Xcode. What keeps it honest is that
+It is the one exception to the "produced by a real AFK run" rule above: the
+artifact needed is the INPUT to a pure function, and no AFK run has ever driven
+Xcode. What keeps it honest is that
 nothing about it is authored — it is a real tool's real output, and the property
 it pins is a fact about that output rather than about the runner. The transcript
 was NOT run inside this repo's checkout; the throwaway package lived in

@@ -3179,8 +3179,7 @@ const runAutoUntilStop = async ({
   const gateCloseoutFix = async (headBefore, { force = false } = {}) => {
     let gate = null;
     try {
-      const { runCloseoutGate } = await import("./fixer.mjs");
-      const { renderCloseoutGateLine } = await import("./wave-driver.mjs");
+      const { runCloseoutGate, renderCloseoutGateLine } = await import("./fixer.mjs");
       gate = await runCloseoutGate({
         root,
         config,

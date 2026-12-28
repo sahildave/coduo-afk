@@ -1165,3 +1165,58 @@ work and its merge. It is compared with its own parent, not the pass's base.
 
 Fail direction: CLOSED. A landing an earlier pass split over several commits can
 be refused; a person then looks.
+
+### `scripts/fixer.mjs`: `const allPassed = (gate) => (gate.rerun?.passed`
+
+scripts/wave-driver.mjs — the wave driver's DECISIONS, with no effects.
+
+`docs/wave-mode.md` §4 is a loop of five judgments wrapped in git commands:
+which tasks are runnable, how many of them fit in one wave, whether the wave
+may be fast-forwarded onto the base branch, whether the remaining graph is
+still worth the night, and what the morning reads. Every one of them is a
+function of data here, and `scripts/wave.mjs` is the thin edge that fetches
+the data and applies the result. `scripts/scheduler.mjs` is the house pattern
+and the reason: the runner's hardest bugs were all in judgment, and a
+judgment that needs a repo, a git history and an overnight agent run to
+exercise gets exercised once, at 3am, by nobody.
+
+The wave log (`tasks/.wave-log.json`, §3) is the only input that crosses a
+wave boundary, because `.afk/` is archived wholesale at each one. Everything
+below reads it and nothing below writes it.
+
+### `scripts/fixer.mjs`: `const allPassed = (gate) => (gate.rerun?.passed`
+
+(#77) A green that took one rerun is not "all exited 0" on the first try.
+
+### `scripts/fixer.mjs`: `export const renderCloseoutGateLine = (gate) => {`
+
+One sentence, rendered by both the orchestrator log (auto.mjs imports it from
+here) and the digest below. `fixerStateRecord`'s comment is the reason it is
+one function: every surface that phrased the fixer's numbers locally has
+drifted from the others at least once.
+
+It lives HERE and not in fixer.mjs so the arrow points the right way. This
+module is the judgment layer and imports nothing on purpose (see the head of
+this file); an import of fixer.mjs would drag lib, roles, verifier and
+worktree behind it, and the reason these judgments are testable at all is
+that exercising one needs no repo, no git history and no overnight run.
+
+### `scripts/fixer.mjs`: `` return `closeout fix gated: **n/a** — the fix pass committed nothing, so it added nothing after the gates; the tip is ${at}.`; ``
+
+Only what is known: the pass added nothing. NOT "the tip is the commit the
+gates ran over" — true of a wave, and a claim about a commit this pass
+never saw the moment anything else has touched the branch since.
+
+### `scripts/fixer.mjs`: `const tipOnly = Boolean(gate.fixSha && gate.fixSha === gate.headBefore);`
+
+Run over a tip the fix pass never moved: `integrationChecks` is lighter
+than the full chain, so this was the epic's only full gate after the baseline.
+
+### `scripts/fixer.mjs`: `if (gate.timedOut) {`
+
+A BOUND FIRING IS NOT A RED CHECK, and saying so is the whole of ccae24b:
+"it FAILED — exited non-zero" over a `baselineTimeoutMs` kill sends a
+human looking for a broken assertion that does not exist. What a timeout
+proves is that the tip is UNVERIFIED, not that it is broken — so the
+sentence says which, and the status stays `failed` because a check that
+did not pass is not a pass.

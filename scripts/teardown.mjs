@@ -3,7 +3,6 @@ import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { pidAlive } from "./dashboard-data.mjs";
-import { shellQuote } from "./lib.mjs";
 
 export const recordedLanePids = (state) => {
   const rows = Object.values(state?.activeWorkers ?? {})
@@ -107,41 +106,7 @@ export const stopProcessesUnder = (dirs, { selfPid = process.pid, settleMs = 3_0
   return pids;
 };
 
-const listWorktrees = (git, root) => {
-  const rows = [];
-  for (const line of String(git(root, "worktree list --porcelain").stdout ?? "").split("\n")) {
-    if (line.startsWith("worktree ")) rows.push({ path: line.slice("worktree ".length).trim(), branch: null });
-    else if (line.startsWith("branch ") && rows.length) rows[rows.length - 1].branch = line.slice("branch ".length).trim();
-  }
-  return rows;
-};
-
 const samePath = (a, b) => {
   const real = (path) => { try { return realpathSync(path); } catch { return resolve(path); } };
   return real(a) === real(b);
-};
-
-export const removeWaveRefs = ({ git, root, branch = null, worktree = null, removeWorktree }) => {
-  const ref = branch ? `refs/heads/${branch}` : null;
-  const targets = new Set(worktree ? [worktree] : []);
-  if (ref) for (const row of listWorktrees(git, root)) if (row.branch === ref) targets.add(row.path);
-
-  const notes = [];
-  for (const path of targets) {
-    try { removeWorktree({ root, worktree: path, id: branch }); }
-    catch (error) { notes.push(`could not remove worktree ${path}: ${error.message}`); }
-  }
-  git(root, "worktree prune");
-  const registered = listWorktrees(git, root);
-  const held = [...targets].filter((path) => registered.some((row) => samePath(row.path, path)));
-  if (held.length) notes.push(`still registered as a worktree: ${held.join(", ")}`);
-
-  let branchGone = true;
-  if (branch) {
-    const removal = git(root, `branch -D ${shellQuote(branch)}`);
-    branchGone = git(root, `show-ref --verify --quiet ${shellQuote(ref)}`).status !== 0;
-    if (!branchGone)
-      notes.push(`\`git branch -D ${branch}\` did not remove it: ${(removal.stderr || removal.stdout || "").trim() || "it reported no error"}`);
-  }
-  return { worktreeGone: held.length === 0, branchGone, notes };
 };

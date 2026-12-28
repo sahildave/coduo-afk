@@ -389,7 +389,7 @@ two that drift.
 **`AFK_BACKEND` is the one thing that chooses the backend**, and the executable is how you set it.
 Not a flag, not a config key: `afk` sets it to Claude, `afk-codex` to Codex. The value then rides
 into every subcommand this spawns, where `resolveBackend` reads it back and `agentConfig` builds
-the command line — including a nested dispatcher a subcommand starts itself (a wave's `auto`), which
+the command line — including a nested dispatcher a subcommand starts itself, which
 inherits the parent's choice rather than resetting to Claude. There is deliberately no way to write
 "run this epic on Codex" into a committed file: the operator's choice of executable is the record.
 

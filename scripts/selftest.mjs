@@ -235,7 +235,7 @@ test("every module that parses status paths asks git for the NUL-separated form"
   const reads = callers.flatMap(({ name, text }) => text.split("\n")
     .filter((line) => line.includes("status --porcelain"))
     .map((line) => `${name}: ${line.trim()}`));
-  for (const name of ["auto.mjs", "finish.mjs", "integrate.mjs", "wave.mjs"])
+  for (const name of ["auto.mjs", "finish.mjs", "integrate.mjs"])
     assert.ok(reads.some((line) => line.startsWith(`${name}: `)), `${name} reads git status`);
   assert.deepEqual(reads.filter((line) => !line.includes("status --porcelain -z")), []);
 });

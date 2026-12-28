@@ -8,7 +8,7 @@ import { holdGateLock, writeConfig } from "./test-helpers.mjs";
 import { runIntegration } from "./integrate.mjs";
 import { runBaselineChecks } from "./auto.mjs";
 import { runCloseoutGate } from "./fixer.mjs";
-import { renderCloseoutGateLine } from "./wave-driver.mjs";
+import { renderCloseoutGateLine } from "./fixer.mjs";
 import {
   CHECK_TIMEOUT_EXIT_CODE,
   checkFailed,

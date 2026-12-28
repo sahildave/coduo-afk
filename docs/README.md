@@ -59,8 +59,7 @@ two branches appending to the same file collide textually even when they have
 nothing to disagree about. Inside its file each epic still owns the section
 between its `<!-- afk:progress:<id> -->` and `<!-- /afk:progress:<id> -->`
 markers and rewrites only that, so anything you write outside them survives
-every flush. A wave is not an exception: it carries an id like `wave-01` and
-writes `docs/progress/wave-01.md`. Only a DAG with no epic id at all — `afk auto
+every flush. Only a DAG with no epic id at all — `afk auto
 --dag=<file>` over a hand-written one — falls back to the shared
 [`progress.md`](progress.md), and an existing shared file is left exactly where
 it is.
@@ -109,9 +108,8 @@ need to know what the runner is *supposed* to do with a spec. The runtime
 that launches and watches a lane is in
 [`adr/0020-herdr-runtime.md`](adr/0020-herdr-runtime.md).
 
-**[`headless-core.md`](headless-core.md)**, **[`validate-lints.md`](validate-lints.md)**
-and **[`wave-mode.md`](wave-mode.md)** — the feature-map contract, the ticket lints
-`afk validate` runs, and runs from a folder of markdown task files instead of an epic.
+**[`headless-core.md`](headless-core.md)** and **[`validate-lints.md`](validate-lints.md)**
+— the feature-map contract and the ticket lints `afk validate` runs.
 
 **[`permissions.md`](permissions.md)** — what actually caps each of the five
 roles, and why the three mechanisms that look like one are not: tool deny

@@ -1,14 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 import { PROGRESS_DIR, PROGRESS_FILE, progressPath, writeProgress } from "./lib.mjs";
-import { skipAsRoot } from "./test-helpers.mjs";
-import { archiveWaveEvidence } from "./wave.mjs";
 
 const epicDag = (id) => ({
   epic: { id, title: `epic ${id}` },
@@ -59,7 +57,7 @@ test("an id that is not a plain filename keeps the shared file", () => {
   assert.equal(
     progressPath({ epic: { id: "wave-01" } }),
     "docs/progress/wave-01.md",
-    "and so is a wave id — `wave-loader.mjs` stamps one, so a wave is not epic-less",
+    "and so is an id that is a name, not a number",
   );
 });
 
@@ -81,46 +79,6 @@ test("every agent-facing list of protected paths names both progress paths", () 
     assert.ok(body.includes(PROGRESS_FILE), `${file} does not name ${PROGRESS_FILE}`);
     assert.ok(body.includes(PROGRESS_DIR), `${file} does not name ${PROGRESS_DIR}`);
   }
-});
-
-test("the wave's evidence archive takes the per-epic directory too", (t) => {
-  const dir = temporary(t, "afk-wave-evidence-");
-  const worktree = join(dir, "worktree");
-  const target = join(dir, "archive");
-  mkdirSync(join(worktree, "docs", "progress"), { recursive: true });
-  writeFileSync(join(worktree, "docs", "progress.md"), "# Progress\n");
-  writeFileSync(join(worktree, "docs", "progress", "673.md"), "epic 673's table\n");
-
-  const { moved } = archiveWaveEvidence({ worktree, target });
-
-  assert.ok(moved.includes(PROGRESS_DIR), `archived: ${moved.join(", ")}`);
-  assert.equal(readFileSync(join(target, "docs", "progress", "673.md"), "utf8"), "epic 673's table\n");
-  assert.ok(existsSync(join(target, "docs", "progress.md")), "and the shared file, which a wave's own run writes");
-
-  archiveWaveEvidence({ worktree, target });
-  assert.deepEqual(readdirSync(join(target, "docs", "progress")), ["673.md"]);
-});
-
-test("a failed archive leaves the previous one where it was", { skip: skipAsRoot("root reads a directory with mode 000, so the copy does not fail") }, (t) => {
-  const dir = temporary(t, "afk-wave-evidence-fail-");
-  const worktree = join(dir, "worktree");
-  const target = join(dir, "archive");
-  mkdirSync(join(worktree, "docs", "progress"), { recursive: true });
-  writeFileSync(join(worktree, "docs", "progress", "673.md"), "the only copy\n");
-  archiveWaveEvidence({ worktree, target });
-  assert.equal(readFileSync(join(target, "docs", "progress", "673.md"), "utf8"), "the only copy\n");
-
-  chmodSync(join(worktree, "docs", "progress"), 0o000);
-  const { moved } = archiveWaveEvidence({ worktree, target });
-  chmodSync(join(worktree, "docs", "progress"), 0o755);
-
-  assert.ok(!moved.includes(PROGRESS_DIR), `reported as moved when it was not: ${moved.join(", ")}`);
-  assert.equal(
-    readFileSync(join(target, "docs", "progress", "673.md"), "utf8"),
-    "the only copy\n",
-    "the previous archive survived the failed copy",
-  );
-  assert.equal(existsSync(join(target, "docs", "progress.incoming")), false, "and no staging path is left behind");
 });
 
 test("two epics that each flushed merge with zero conflicted paths", (t) => {

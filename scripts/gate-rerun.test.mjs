@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runAuto, runBaselineChecks } from "./auto.mjs";
 import { runCloseoutGate } from "./fixer.mjs";
-import { renderCloseoutGateLine } from "./wave-driver.mjs";
+import { renderCloseoutGateLine } from "./fixer.mjs";
 import { applyPrDelivery, persistPrDelivery } from "./pr.mjs";
 import { freePort } from "./free-port.mjs";
 import { GH_NO_PULLS_ROUTE, ghRepoRoute, readConfig, writeConfig } from "./test-helpers.mjs";

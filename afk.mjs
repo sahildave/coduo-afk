@@ -12,7 +12,6 @@ export const commands = {
   preflight: ["preflight.mjs"],
   epic: ["epic.mjs", null, ["epic"]],
   review: ["review.mjs"],
-  wave: ["wave.mjs"],
   start: ["start.mjs"],
   auto: ["auto.mjs"],
   run: ["run.mjs"],
@@ -52,7 +51,6 @@ export const COMMAND_FLAGS = {
   preflight: ["runtime", "epic", "repo", "cos", "baseline", "base"],
   epic: ["repo", "base", "runtime", "worktree", "instructions", "task", "accept", "force", "delegate", "delegate-condition", "delegate-evidence", "delegated", "waive-user-facing", "epic-body", "unattended", "take-over"],
   review: ["repo", "base"],
-  wave: ["json", "base", "cap"],
   start: ["repo", "base", "runtime", "worktree", "instructions", "task", "accept", "force", "delegate", "delegate-condition", "delegate-evidence", "delegated", "waive-user-facing", "epic-body", "unattended", "take-over"],
   auto: ["dag", "base", "task", "runtime", "instructions", "accept", "force", "epic-base", "refresh-auth"],
   run: ["task", "dag", "base", "runtime", "dry-run"],
@@ -260,41 +258,6 @@ export const HELP_SECTIONS = {
                                        stop forecast has an answer in the afk:
                                        block's \`stops:\`. Nothing is created
                                        on a refusal.`,
-  wave: `  wave validate <dir>          Check a markdown task directory — GOAL.md plus
-                               tasks-todo/*.md and tasks-done/*.md, which are
-                               one graph — and print the graph it loads, marking
-                               the tasks already filed as done.
-                               Creates NOTHING: no branch, no worktree, no
-                               .afk/. Refuses the WHOLE directory, naming every
-                               problem and the file and key it is in; a warning
-                               at 3am is a warning nobody reads.
-                                 --json               the DAG JSON, ready for
-                                       \`afk auto --dag=\`, or the refusal list
-  wave run <dir> --base=       Run the whole directory unattended, one wave at a
-                               time. Each wave is cut from the base branch, run
-                               in its own worktree, and fast-forwarded back onto
-                               the base only when every task reached a terminal
-                               outcome and the base is still an ancestor of the
-                               wave branch — never \`--force\`. Writes a digest
-                               per wave to docs/afk-runs/wave-NN.md and its only
-                               state to <dir>/.wave-log.json, and files each
-                               passed task's file under <dir>/tasks-done/ — all
-                               three committed to the base branch as one
-                               bookkeeping commit, and only when the wave
-                               merged. Re-running resumes: merged waves
-                               are skipped, anything else re-runs from its
-                               recorded sha.
-                                 --base=<branch>      required; the branch waves
-                                       land on, and the branch this checkout
-                                       must be on. No default, because a
-                                       hardcoded \`main\` is how a wave lands on
-                                       a stale base without saying so.
-                                 --cap=<n>            tasks per wave; default 12
-  wave accept <dir> <task-id>   Accept a blocked ledger record as a terminal
-                               no-op. The task stays satisfied across resume.
-  wave stop                     Signal every lane pid in this checkout's run
-                               state and print each verified fate.
-                               See docs/wave-mode.md.`,
   start: `  start <issue>                One terminal, one epic. Starts the epic's
                                orchestrator DETACHED — it outlives this terminal
                                and the Claude session in it — then prints the
