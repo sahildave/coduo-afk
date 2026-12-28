@@ -1645,7 +1645,13 @@ const runAutoUntilStop = async ({
     if (exiting) return;
     exiting = true;
     runStop.stopped(STOP_KINDS.signal, signal);
+    const building = [...activeBuilders.keys()];
     killLanes();
+    for (const taskId of building) {
+      try {
+        returnBranchToKeptTip(taskId);
+      } catch {}
+    }
     if (state.activeIntegrator?.integrationBase)
       try {
         restoreMain(root, state.activeIntegrator.integrationBase);
