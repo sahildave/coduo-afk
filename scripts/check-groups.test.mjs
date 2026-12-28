@@ -223,6 +223,8 @@ test("the closeout diffs only from a tree that is proven green for the same chec
   assert.equal(baseFor({ gate: red }), null, "a gate that went red after the green baseline outweighs it, so every check runs");
   const newerGreen = { lastGreenBaseline: { ...state.lastGreenBaseline, at: "2026-12-27T13:00:00.000Z" } };
   assert.equal(baseFor({ gate: red, state: newerGreen }), green, "a red tip is no base, so its broken Package.swift stays in the diff");
+  const newerButSkipped = { lastGreenBaseline: { ...newerGreen.lastGreenBaseline, skipped: [{ command: ALL[0], skipped: true, code: null }] } };
+  assert.equal(baseFor({ gate: red, state: newerButSkipped }), null, "a newer baseline that skipped a check proves nothing against the red");
   assert.equal(baseFor({ gate: null }), green);
   assert.equal(baseFor({ gate: { ...passed, toolchain: { node: "v0" } } }), green);
   assert.equal(baseFor({ headBefore: head }), green, "a tip with no fix commit is measured from the baseline");

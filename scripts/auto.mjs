@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, renameSync, rmSync, statfsSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
-import { checkGroupSkip, gateRan, gateSkipNote } from "./check-groups.mjs";
+import { checkGroupSkip, gateRan, gateSkipNote, redOutweighsBaseline } from "./check-groups.mjs";
 import { createLaneAdmission, registerLane } from "./lane-admission.mjs";
 import { fileURLToPath } from "node:url";
 import {
@@ -1738,7 +1738,7 @@ const runAutoUntilStop = async ({
       say(`AUTO: baseline check skipped — ${greenRecord.source === "fix gate" ? "the closeout fix gate" : "it"} went green at ${green.slice(0, 12)} with these ${baselineChecks.length} command(s) on ${greenRecord.at ?? "an earlier start"}, and neither has changed${green === baselineKey.headSha ? "" : ` (${since}, up to ${baselineKey.headSha.slice(0, 12)})`}.`);
     }
     const skipUnaffected = checkGroupSkip({
-      root, config, gate: "baseline", base: baselineSkipped ? null : greens[0]?.headSha, head: baselineKey.headSha, since: "the green baseline", say,
+      root, config, gate: "baseline", base: baselineSkipped || redOutweighsBaseline(fixGate, greens[0]) ? null : greens[0]?.headSha, head: baselineKey.headSha, since: "the green baseline", say,
     });
     const quietBaselineHost = () => quietHost({ threshold: quietHostLoad(config), kind: "baseline", say });
     let baselineAttempts = 0;

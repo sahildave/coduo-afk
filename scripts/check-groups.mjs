@@ -76,7 +76,8 @@ export const checkGroupSkip = ({ root, config, gate, base, head, since, say = ()
 };
 
 export const redOutweighsBaseline = (gate, baseline) =>
-  gate?.status === "failed" && !(Date.parse(baseline?.at) > Date.parse(gate.ranAt));
+  gate?.status === "failed"
+  && (!(Date.parse(baseline?.at) > Date.parse(gate.ranAt)) || Boolean(baseline?.skipped?.length));
 
 export const closeoutDiffBase = ({ root, state, gate, headBefore, head, commands, toolchain }) => {
   const sameTree = (from, to) => onlyStatusFlushSince(root, from, to, isBaselineInertPath);
