@@ -23,12 +23,6 @@ needs it.
 The plan reviewer and the ticket reviewer on their own; `plan`/`ticket`
 ride in as the first positional, as `wave`'s verbs do.
 
-### `afk.mjs`: `wave: ["wave.mjs"],`
-
-`wave` is a verb group, not a command: the sub-verb rides in as the first
-positional, so `wave.mjs` owns the `validate`/`run` split and the flag
-table below stays one entry.
-
 ### `afk.mjs`: `cos: ["cos.mjs"],`
 
 The chief of staff's CLI (#226), with the closeout's `fate` and `land`

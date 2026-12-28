@@ -14,7 +14,7 @@ import { loadConfig } from "./lib.mjs";
 import { gateEventsPath } from "./measure.mjs";
 import { verifierPrompt } from "./roles.mjs";
 import { configFile, isolateEnv } from "./test-helpers.mjs";
-import { renderCloseoutGateLine } from "./wave-driver.mjs";
+import { renderCloseoutGateLine } from "./fixer.mjs";
 
 process.setMaxListeners(60);
 

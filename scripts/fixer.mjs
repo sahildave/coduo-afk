@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { atomicWrite, baselineCommands, isBookkeeping, isProtectedPath, pathAllowed, run, shellQuote, buildAgentCommand, CHECK_TIMEOUT_EXIT_CODE, DEFAULT_BASELINE_TIMEOUT_MS, withTimeBudget, checkFailed, details, ensureDir, headSha, isReviewInertChange, isStatusFlushPath, lifecycleOf, normalizeId, onlyStatusFlushSince, runAsync, sameGreenBaseline } from "./lib.mjs";
 import { reportText } from "./agent-stats.mjs";
 import { modelCheck } from "./model-check.mjs";
-import { checkGroupSkip, closeoutDiffBase, redOutweighsBaseline } from "./check-groups.mjs";
+import { checkGroupSkip, closeoutDiffBase, gateRan, gateSkipNote, redOutweighsBaseline } from "./check-groups.mjs";
 import { recordGate } from "./measure.mjs";
 import { quietHostLoad, recordGateWait, waitForQuietHost, withGateLock } from "./gate-lock.mjs";
 import { classifyGateFailure, earnsGateRerun, recordGateRerun } from "./supervisor.mjs";
@@ -784,6 +784,52 @@ export const closeoutGatePath = (root, epicId) => resolve(fixerDir(root, epicId)
 
 export const writeCloseoutGate = (root, epicId, record) =>
   atomicWrite(closeoutGatePath(root, normalizeId(epicId ?? null)), `${JSON.stringify(record, null, 2)}\n`);
+
+const allPassed = (gate) => (gate.rerun?.passed
+  ? `all exited 0, \`${gate.rerun.command}\` on one rerun after a red read as the environment (${(gate.rerun.evidence ?? []).join("; ")})`
+  : "all exited 0");
+
+export const renderCloseoutGateLine = (gate) => {
+  const line = closeoutGateLine(gate);
+  return gate?.reusedAt && gate.reusedAt !== gate.fixSha && gate.status === "passed" && !gate.setAside
+    ? `${line} Reused at \`${gate.reusedAt}\`: only runner status commits since, so the chain was not re-run.`
+    : line;
+};
+
+const closeoutGateLine = (gate) => {
+  if (!gate) {
+    return "closeout fix gated: **n/a** — no fix pass ran, so nothing landed after the gates.";
+  }
+  const at = gate.fixSha ? `\`${gate.fixSha}\`` : gate.head ? `\`${gate.head}\`` : "(unknown commit)";
+  if (gate.setAside) {
+    return `closeout fix \`${gate.setAside.sha}\` set aside on \`${gate.setAside.ref}\` — ${gate.setAside.why}. The branch stays at \`${gate.setAside.tip}\` (gate ${gate.status}); the fix pass's findings are open again.`;
+  }
+  const count = gateRan(gate).length;
+  const skipNote = gateSkipNote(gate);
+  if (gate.status === "no_commit") {
+    return `closeout fix gated: **n/a** — the fix pass committed nothing, so it added nothing after the gates; the tip is ${at}.`;
+  }
+  if (gate.source === "baseline" && gate.status === "passed") {
+    return `closeout tip ${at} gated: **yes** — ${gate.head === gate.headBefore ? "no fix commit; " : ""}the baseline ran the same ${count} check(s) over it and ${allPassed(gate)}.`;
+  }
+  const tipOnly = Boolean(gate.fixSha && gate.fixSha === gate.headBefore);
+  if (tipOnly && gate.status === "passed") {
+    return `closeout tip ${at} gated: **yes** — no fix commit; ${skipNote ? "the chain" : "the full chain"} (${count} check(s)${skipNote}) ran over the tip before the closeout review; ${allPassed(gate)}.`;
+  }
+  if (tipOnly && gate.status === "failed") {
+    return `closeout tip ${at} gated: **yes**, and it ${gate.timedOut ? "TIMED OUT" : "FAILED"} — \`${gate.failingCommand}\` ${gate.timedOut ? "was killed at the bound" : `exited ${gate.failingCode ?? "non-zero"}`}. The epic's outcome is unchanged.`;
+  }
+  if (gate.status === "passed") {
+    return `closeout fix ${at} gated: **yes** — ${count} check(s) re-run${skipNote} over it after the gates had passed below it; ${allPassed(gate)}.`;
+  }
+  if (gate.status === "failed") {
+    if (gate.timedOut) {
+      return `closeout fix ${at} gated: **yes**, and it TIMED OUT — \`${gate.failingCommand}\` was killed at the bound, so the tip is unverified rather than known broken. The epic's outcome is unchanged because this pass never owns it.`;
+    }
+    return `closeout fix ${at} gated: **yes**, and it FAILED — \`${gate.failingCommand}\` exited ${gate.failingCode ?? "non-zero"}. The tip is broken; the epic's outcome is unchanged because this pass never owns it.`;
+  }
+  return `closeout fix ${at} gated: **no** — ${gate.problem ?? "the chain could not be run"}.`;
+};
 
 export const readCloseoutGate = (root, epicId) => {
   const path = closeoutGatePath(root, epicId);

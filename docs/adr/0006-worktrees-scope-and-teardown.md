@@ -484,25 +484,9 @@ The recorded-pid teardown above only reaches lanes still in `state.activeWorkers
 
 SIGTERM, a settle of up to `settleMs`, then SIGKILL for survivors — an interactive pane shell ignores SIGTERM. Never throws: `lsof` or `ps` missing reads as "nothing found". Returns the pids signalled.
 
-### `scripts/teardown.mjs`: `const listWorktrees = (git, root) => {`
-
-Every worktree this repository has registered, with the branch each holds.
-
-`git worktree list --porcelain` is the only reliable answer: a path can be registered while its directory is gone, which is exactly the state that makes a branch undeletable for no visible reason.
-
 ### `scripts/teardown.mjs`: `const samePath = (a, b) => {`
 
 git prints resolved paths; a caller holds the path it was handed. On macOS those differ by /var vs /private/var for anything under the temp directory, and comparing them raw reports a removed worktree as still present.
-
-### `scripts/teardown.mjs`: `export const removeWaveRefs = ({ git, root, branch = null, worktree = null, removeWorktree }) => {`
-
-Remove a wave's worktree and then its branch, and VERIFY each removal.
-
-The order — worktree, prune, branch — is not cosmetic. `git branch -D wave-NN` fails while any worktree still holds the branch, and its stderr goes to a log nobody reads, so a teardown that reported success left the branch behind at the base it was cut from. The next cut then adopted it, and a wave whose tasks all passed could not be fast-forwarded onto a base that had moved past it (quillnote wave-31, issue #74). Each step is re-read afterwards rather than trusted: `git worktree list` for the worktree, `show-ref` for the branch.
-
-FAIL DIRECTION: reports, never throws, and never claims a removal it did not make. Throwing is worse — this runs at the end of a wave that already failed, where taking the night down costs more than a stale ref. Claiming falsely is worse still: the caller reads `branchGone` to decide whether it may cut, and a false "gone" is precisely how the stale branch got adopted.
-
-@param {(cwd: string, command: string) => {status: number, stdout: string, stderr: string}} git @param {string|null} branch the branch to delete, or null to remove the worktree only
 
 ### `scripts/teardown.test.mjs`: `const pgrep = (tag) => String(spawnSync("pgrep", ["-f", tag], { encoding: "utf8" }).stdout ?? "");`
 

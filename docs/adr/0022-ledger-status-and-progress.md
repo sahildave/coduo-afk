@@ -297,36 +297,6 @@ prompt that names only the old shared file tells a builder the per-epic
 table is fair game — which `restoreProtected` would then revert under it,
 silently, exactly as #122's couplings failed.
 
-### `scripts/progress-path.test.mjs`: `const dir = temporary(t, "afk-wave-evidence-");`
-
-An all-failed wave never fast-forwards, so its branch is the only copy of
-its progress tables — and the teardown that runs BECAUSE it failed deletes
-the branch (#96). Naming only the shared file would erase every epic table
-a wave produced.
-
-### `scripts/progress-path.test.mjs`: `archiveWaveEvidence({ worktree, target });`
-
-Archiving twice to the same target — a retried teardown — replaces rather
-than nests. `cp -R dir dest` with dest present would leave
-`docs/progress/progress`, which is evidence of nothing.
-
-### `scripts/progress-path.test.mjs`: `const dir = temporary(t, "afk-wave-evidence-fail-");`
-
-The fix for the nesting above cleared the destination BEFORE copying, which
-is destructive on exactly the path this function exists for: an all-failed
-wave whose branch is the only copy of its tables. A `cp` that then fails had
-deleted the archive and put nothing back. Copy-to-staging-then-swap instead.
-
-### `scripts/progress-path.test.mjs`: `chmodSync(join(worktree, "docs", "progress"), 0o000);`
-
-Now make the copy fail: an unreadable source is the cheapest way, and it is
-a real failure mode on a worktree being torn down under the archive.
-
-### `scripts/progress-path.test.mjs`: `chmodSync(join(worktree, "docs", "progress"), 0o755);`
-
-Restored here, not in an `after` hook: the temp-dir cleanup is registered
-first and would run first, and rimraf cannot descend an unreadable dir.
-
 ### `scripts/progress-path.test.mjs`: `const repo = temporary(t, "afk-progress-merge-");`
 
 THE BUG. Both branches flush from the same base, exactly as two concurrent

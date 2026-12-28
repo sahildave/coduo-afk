@@ -466,12 +466,6 @@ Never throws, and deliberately does not change `close.outcome`: see the
 stated fail direction on `runCloseoutGate`. The gate reports; the DAG and
 the verifier still decide.
 
-### `scripts/auto.mjs`: `const { renderCloseoutGateLine } = await import("./wave-driver.mjs");`
-
-From the judgment layer directly. fixer.mjs re-exported this purely so
-this line could hop through it, which made a Middle Man of the module
-that runs the checks.
-
 ### `scripts/auto.mjs`: `runChecks: ({ commands, cwd }) => runBaselineChecks({`
 
 The same chain `integrate.mjs` re-runs after a merge, and the same one
@@ -1045,84 +1039,6 @@ a test the epic touched is the ticket, not the environment, on a redo too.
 
 > A post-commit hook records, at each commit, whether the close row is on
 > disk yet. The sweep is the close's last commit, so its line must say yes.
-
-### `scripts/closeout-gate.test.mjs`: `const digestFor = (closeoutGate) =>`
-
-> 3. The digest, and the last wave of a run
-> ---------------------------------------------------------------------------
-
-### `scripts/closeout-gate.test.mjs`: `const gated = digestFor({`
-
-> Before this section the digest could not distinguish a wave whose tip was
-> gated from one whose tip was not — the sentence the issue asks for.
-
-### `scripts/closeout-gate.test.mjs`: `assert.match(digestFor(null), /gated: \*\*n\/a\*\* — no fix pass ran/);`
-
-> No fix pass ran at all — a verifier that could not produce a usable report.
-
-### `scripts/closeout-gate.test.mjs`: `const dir = mkdtempSync(join(tmpdir(), "afk-gate-wave-"));`
-
-> THE TWO-WAVE FIXTURE. `tasks/` here is wave-01 = {task-01-model,
-> task-03-docs}, wave-02 = {task-02-picker}, so wave-02 is the last wave of
-> the run and there is no later baseline to cover it. Its closeout commits a
-> repair — quillnote wave-34's shape exactly — and the run must end with the
-> base branch sitting on a commit a check chain has actually seen.
-
-### `scripts/closeout-gate.test.mjs`: `const chainLog = join(dir, "chain-saw.txt");`
-
-> `io.runWave` is SYNCHRONOUS — the real one is a `spawnSync` of `afk auto`,
-> and the driver does not await it. A promise-returning fake is therefore
-> still running when the digest is written, which is a fake bug, not a
-> finding. So the closeout stand-in runs where the real one does: in a child
-> process, which is also the only way it can be async and still be finished
-> when the driver looks.
->
-> AND IT CALLS `runAuto`, not `runCloseoutGate`. This is #78's flagship
-> property, and while the stand-in invoked the gate itself the whole of
-> `auto.mjs`'s wiring could be deleted and this test stayed green — it
-> asserted everything about the gate except that anything reaches it.
-> `verify` and the fixer's agent are injected so no agent is spawned; the
-> path from the close to the gate is the production one.
-
-### `scripts/closeout-gate.test.mjs`: `'const bin = mkdtempSync(join(tmpdir(), "afk-gate-wave-bin-"));',`
-
-> The auth preflight is the only agent that would reach PATH.
-
-### `scripts/closeout-gate.test.mjs`: `` `process.env.PORT = ${JSON.stringify(String(await freePort()))};`, ``
-
-> Picked in the parent. Left to itself the child derives a port from its
-> own pid, which is the collision the rest of this file just stopped doing.
-
-### `scripts/closeout-gate.test.mjs`: `` '  config: { maxParallel: 1, defaultChecks: ["true"], baselineChecks: [`git rev-parse HEAD >> \'${log}\'`] },', ``
-
-> `baselineChecks` APPENDS THE HEAD IT SAW, which is the only way to prove
-> a check really executed over the fix commit rather than being recorded as
-> having. The lanes are pre-seeded passed, so this chain runs twice at most:
-> the run's own baseline, and the gate.
-
-### `scripts/closeout-gate.test.mjs`: `const runWave = ({ runRoot, branch, taskIds }) => {`
-
-> Stands in for `afk auto`: it does what a real wave does to the branch, then
-> what its closeout does after the gates have passed. Only the LAST wave's
-> fix pass commits, which is quillnote wave-34's shape exactly.
-
-### `scripts/closeout-gate.test.mjs`: `const closed = spawnSync(`
-
-> `.afk/state.json` is written by the child, which is where `runAuto` reads
-> it: the lanes are pre-seeded passed so the close is all that runs.
-
-### `scripts/closeout-gate.test.mjs`: `assert.match(digest("wave-01"), /gated: \*\*yes\*\* — no fix commit/);`
-
-> Wave 1's closeout commits nothing, which the digest says rather than
-> leaving the reader to assume.
-
-### `scripts/closeout-gate.test.mjs`: `const tip = wgit(repo, ["rev-parse", "wave-02"]);`
-
-> THE PROPERTY: the run ended with every code commit on the base branch
-> having been seen by a check chain. quillnote wave-34 ended one code commit
-> past its last check. The driver's own bookkeeping commit sits above the fix
-> commit — it carries the log, the digest and the filed task files and no
-> code, which is why it is named here rather than gated.
 
 ### `scripts/epic-close.test.mjs`: `import { test } from "node:test";`
 

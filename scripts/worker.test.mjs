@@ -12,7 +12,6 @@ import { foreignWrites, landedWrites, laneGrant, renderPriorAttempts, runBuilder
 import { roleAgent, roleFor } from "./roles.mjs";
 import { builderRoute } from "./builder-routing.mjs";
 import { laneAgentStartArgs } from "./runtime-herdr.mjs";
-import { collectBrokerDenials } from "./wave.mjs";
 
 const WORKTREE = "/wt/lane-204";
 const grant = laneGrant(WORKTREE, ["<cwd>", "/tmp", "/private/tmp", "/var/tmp"]);
@@ -740,11 +739,9 @@ test("a reused run dir whose agent run throws leaves no stale verification.json 
       }),
       /agent launch blew up/,
     );
-    assert.deepEqual(
-      collectBrokerDenials(repo, { "204": { outcome: "failed", attempts: 1 } }),
-      {},
-      "a dead attempt's denials were counted after the retry threw",
-    );
+    let leftover = null;
+    try { leftover = JSON.parse(readFileSync(join(runDir, "verification.json"), "utf8")).brokerDecisions ?? null; } catch {}
+    assert.equal(leftover?.denied ?? 0, 0, "a dead attempt's denials were counted after the retry threw");
   } finally {
     if (pid) try { process.kill(pid, "SIGKILL"); } catch {}
     restore();

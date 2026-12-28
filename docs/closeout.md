@@ -65,11 +65,9 @@ path because it reads the fixer's report as evidence.
 
 The fix gate exists because step 2 commits AFTER every check in the run has
 already passed, so its output is the newest and least-verified code on the
-branch. In an epic that is a one-time cost at the end; in wave mode the next
-wave's baseline normally covers it within minutes, but the LAST wave of a run
-has no next wave. quillnote wave-34 (2026-09-04) shipped `18cdd44` as the tip
-with the wave's five gates recorded two commits below it. After the fixer, the
-chain only re-runs when HEAD actually moved.
+branch. quillnote wave-34 (2026-09-04) shipped `18cdd44` as the tip with its
+five gates recorded two commits below it. After the fixer, the chain only
+re-runs when HEAD actually moved.
 
 ## Gate waits
 
@@ -225,7 +223,7 @@ Two consequences worth knowing before you read a closeout:
   branch gets a new review before the epic closes. A fix for only the failing
   check does not land the task.
 - **A red fix gate does not sink the close.** It is recorded in `close.fixGate`,
-  in the runner log and in the wave digest, and the epic closes exactly as
+  in the runner log, and the epic closes exactly as
   it would have. A gate that could change the outcome would hand the fixer the
   lifecycle authority the split above refuses it — and the worse error is an
   ungated tip nobody can see, not a gated-and-red one they can.

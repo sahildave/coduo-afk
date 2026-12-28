@@ -2,6 +2,9 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **BREAKING: wave mode is removed (2026-12-28).**
+  `afk wave validate`, `afk wave run`, `afk wave accept` and `afk wave stop` are gone, with `docs/wave-mode.md`. `afk wave` now answers as an unknown command. Run a set of tickets as an epic with `afk epic <issue>`, or a hand-written DAG with `afk auto --dag=<file>`. A task directory's `.wave-log.json` and `docs/afk-runs/wave-NN.md` digests are no longer read or written; nothing deletes the ones you have. `afk usage` still attributes old wave transcripts. No config change.
+
 - **A stop no longer loses its reason, a kept hand commit or a retry's saved work (2026-12-28, #168).**
   A Ctrl-C or SIGTERM during preflight or the login prompt killed the run with no stop record, so the next launch recorded it as `unknown`; it is now a `signal` stop. A stop during a lane's checks left the task branch at its base, so after `afk reset` the next builder started from a clean tree without the hand commit; the branch is now put back on its kept commit when the run stops. A restart while a retry was pending replaced that retry's saved work with the older kept branch; the saved work is now kept. No config change.
 

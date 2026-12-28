@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
-  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -14,11 +13,11 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import {
   closeoutGatePath,
   readCloseoutGate,
+  renderCloseoutGateLine,
   renderFixerMarkdown,
   reopenSetAsideReport,
   writeProofLedger,
@@ -31,8 +30,6 @@ import { findingId } from "./fate.mjs";
 import { runAuto } from "./auto.mjs";
 import { epicToDag } from "./epic.mjs";
 import { measurePath } from "./measure.mjs";
-import { renderCloseoutGateLine, renderDigest } from "./wave-driver.mjs";
-import { cliWaveRun } from "./wave.mjs";
 import { holdGateLock, isolateEnv, readConfig, writeConfig } from "./test-helpers.mjs";
 import { freePort } from "./free-port.mjs";
 
@@ -641,31 +638,19 @@ test("`sweepRunArtefacts: false` keeps every artefact where it was", async (t) =
   assert.equal(subject, "lanes: run artefacts");
 });
 
-const digestFor = (closeoutGate) =>
-  renderDigest({
-    id: "wave-34",
-    base: "main",
-    baseSha: "f2e2fa1",
-    headSha: "18cdd44",
-    tasks: [],
-    fastForward: { verdict: "merged", reason: "1 of 1 task(s) passed" },
-    closeoutGate,
-  });
-
-test("the digest says which way the tip went, and can say it three ways", () => {
-  const gated = digestFor({
+test("the closeout gate line says which way the tip went, and can say it three ways", () => {
+  const gated = renderCloseoutGateLine({
     status: "passed",
     head: "18cdd44",
     fixSha: "18cdd44",
     checks: ["swift build", "swift test"],
   });
-  assert.match(gated, /## Closeout fix gate/);
   assert.match(gated, /closeout fix `18cdd44` gated: \*\*yes\*\*/);
 
-  const untouched = digestFor({ status: "no_commit", head: "f2e2fa1", fixSha: null, checks: [] });
+  const untouched = renderCloseoutGateLine({ status: "no_commit", head: "f2e2fa1", fixSha: null, checks: [] });
   assert.match(untouched, /gated: \*\*n\/a\*\* — the fix pass committed nothing/);
 
-  const red = digestFor({
+  const red = renderCloseoutGateLine({
     status: "failed",
     head: "18cdd44",
     fixSha: "18cdd44",
@@ -675,141 +660,8 @@ test("the digest says which way the tip went, and can say it three ways", () => 
     output: "AppearanceContrastTests failed",
   });
   assert.match(red, /gated: \*\*yes\*\*, and it FAILED/);
-  assert.match(red, /AppearanceContrastTests failed/);
 
-  assert.match(digestFor(null), /gated: \*\*n\/a\*\* — no fix pass ran/);
-});
-
-const repoRoot = fileURLToPath(new URL("..", import.meta.url));
-const waveFixture = fileURLToPath(new URL("./fixtures/wave/accepted", import.meta.url));
-
-const wgit = (cwd, args) => {
-  const result = spawnSync("git", args, { cwd, encoding: "utf8" });
-  assert.equal(result.status, 0, `git ${args.join(" ")}: ${result.stderr}`);
-  return result.stdout.trim();
-};
-
-test("the last wave of a run does not end on an ungated tip", async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "afk-gate-wave-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const repo = join(dir, "repo");
-  mkdirSync(repo);
-  wgit(repo, ["init", "-q", "-b", "main"]);
-  wgit(repo, ["config", "user.email", "t@t"]);
-  wgit(repo, ["config", "user.name", "t"]);
-  mkdirSync(join(repo, ".afk-setup"), { recursive: true });
-  writeFileSync(join(repo, ".afk-setup", "config.yaml"), "defaultChecks:\n  - true\nmaxParallel: 3\n");
-  cpSync(waveFixture, join(repo, "tasks"), { recursive: true });
-  writeFileSync(join(repo, "README.md"), "scaffold\n");
-  writeFileSync(join(repo, ".gitignore"), ".afk/\n");
-  wgit(repo, ["add", "-A"]);
-  wgit(repo, ["commit", "-qm", "init"]);
-
-  const chainLog = join(dir, "chain-saw.txt");
-  const closeout = join(dir, "closeout.mjs");
-  writeFileSync(closeout, [
-    'import { execFileSync } from "node:child_process";',
-    'import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";',
-    'import { tmpdir } from "node:os";',
-    'import { join } from "node:path";',
-    `import { runAuto } from ${JSON.stringify(join(repoRoot, "scripts", "auto.mjs"))};`,
-    "const [runRoot, branch, commit, log] = process.argv.slice(2);",
-    'const git = (...a) => execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...a],',
-    '  { cwd: runRoot, encoding: "utf8" }).trim();',
-    'const bin = mkdtempSync(join(tmpdir(), "afk-gate-wave-bin-"));',
-    'writeFileSync(join(bin, "claude"), "#!/bin/sh\\nexit 0\\n");',
-    'chmodSync(join(bin, "claude"), 0o755);',
-    "process.env.PATH = `${bin}:${process.env.PATH}`;",
-    `process.env.PORT = ${JSON.stringify(String(await freePort()))};`,
-    'mkdirSync(join(runRoot, ".afk"), { recursive: true });',
-    "const tasks = JSON.parse(process.argv[6]);",
-    'writeFileSync(join(runRoot, ".afk", "state.json"), JSON.stringify({',
-    "  version: 1, orchestratorPid: null, startedAt: new Date().toISOString(),",
-    "  activeWorkers: {}, integrationQueue: [], activeIntegrator: null,",
-    "  epic: { id: branch, title: branch },",
-    '  tasks: Object.fromEntries(tasks.map((id) => [id, { lifecycle: "passed", builderAttempt: 1, integrationAttempt: 1 }])),',
-    "}));",
-    "await runAuto({",
-    '  config: { maxParallel: 1, defaultChecks: ["true"], baselineChecks: [`git rev-parse HEAD >> \'${log}\'`] },',
-    "  dag: { epic: { id: branch, title: branch }, branch,",
-    '    tasks: tasks.map((id) => ({ id, title: id, dependsOn: [], checks: ["true"], allowedPaths: ["**"] })) },',
-    "  root: runRoot, interactive: false, baseBranch: branch, epicBase: branch,",
-    '  verify: async () => ({ version: 1, status: "ok", summary: "shipped", criteria: [], findings: [],',
-    '    mustFix: commit === "yes" ? ["repair the appearance test"] : [], problems: [],',
-    '    ranAt: new Date().toISOString(), head: git("rev-parse", "HEAD"), branch,',
-    '    baseBranch: "main", artifacts: { report: "/tmp/report.json" } }),',
-    "  commentOnEpic: () => ({ status: 0 }),",
-    "  fixAgent: async ({ streamPath }) => {",
-    '    writeFileSync(streamPath, "```json\\n" + JSON.stringify({ summary: "repaired",',
-    '      fixed: [{ id: "M1", title: "repair the appearance test", detail: "rerouted it", files: ["repair.txt"] }],',
-    '      deferred: [] }) + "\\n```\\n");',
-    '    if (commit === "yes") {',
-    '      writeFileSync(join(runRoot, "repair.txt"), "the closeout\'s repair\\n");',
-    '      git("add", "-A");',
-    '      git("commit", "-qm", `fix: closeout findings for #${branch}`);',
-    "    }",
-    "    return { status: 0 };",
-    "  },",
-    "}).then((status) => { if (status) { console.log(`runAuto exited ${status}`); process.exit(1); } });",
-  ].join("\n"));
-
-  const runWave = ({ runRoot, branch, taskIds }) => {
-    for (const id of taskIds) {
-      writeFileSync(join(runRoot, `${id}.txt`), "work\n");
-      wgit(runRoot, ["add", "-A"]);
-      wgit(runRoot, ["commit", "-qm", `${id} done`]);
-    }
-    const closed = spawnSync(
-      process.execPath,
-      [closeout, runRoot, branch, branch === "wave-02" ? "yes" : "no", chainLog, JSON.stringify(taskIds)],
-      { encoding: "utf8" },
-    );
-    assert.equal(closed.status, 0, `${closed.stdout}${closed.stderr}`);
-    return { status: 0 };
-  };
-
-  const said = [];
-  const status = await cliWaveRun({
-    root: repo,
-    dir: "tasks",
-    base: "main",
-    io: {
-      runWave,
-      planReview: () => ({ ok: true, status: "clean", message: "no contradiction" }),
-      makeWorktree: ({ root, branch, epicId }) => {
-        const worktree = join(dir, "worktrees", epicId);
-        wgit(root, ["worktree", "add", "-q", worktree, branch]);
-        return { worktree, reused: false };
-      },
-      removeWorktree: ({ root, worktree }) => {
-        wgit(root, ["worktree", "remove", "--force", worktree]);
-      },
-    },
-    say: (line) => said.push(line),
-  });
-  assert.equal(status, 0, said.join("\n"));
-
-  const digest = (id) => readFileSync(join(repo, "docs", "afk-runs", `${id}.md`), "utf8");
-  assert.match(digest("wave-01"), /gated: \*\*yes\*\* — no fix commit/);
-  const gate = JSON.parse(
-    readFileSync(join(repo, ".afk", "archive", "wave-02", "fixer", "wave-02", "gate.json"), "utf8"),
-  );
-  assert.equal(gate.status, "passed");
-  assert.match(digest("wave-02"), new RegExp(`closeout fix \`${gate.fixSha}\` gated: \\*\\*yes\\*\\*`));
-
-  const tip = wgit(repo, ["rev-parse", "wave-02"]);
-  assert.equal(gate.fixSha, tip, "the last wave's gate must be about its branch tip");
-  assert.deepEqual(
-    wgit(repo, ["log", "--format=%s", `${tip}..main`]).split("\n").filter(Boolean),
-    ["afk wave: wave-02 merged"],
-    "something other than the driver's bookkeeping landed above the gated commit",
-  );
-  const chainHeads = readFileSync(chainLog, "utf8").trim().split("\n").filter(Boolean);
-  assert.equal(
-    chainHeads[chainHeads.length - 1],
-    tip,
-    `the chain never executed against the final tip; it saw ${JSON.stringify(chainHeads)}`,
-  );
+  assert.match(renderCloseoutGateLine(null), /gated: \*\*n\/a\*\* — no fix pass ran/);
 });
 
 test("force runs the chain over a tip no fix commit moved, and a second call reuses the record", async (t) => {
