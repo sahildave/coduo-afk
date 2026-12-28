@@ -124,7 +124,8 @@ afk epic <n>
 ```
 
 The runner saves the work of an attempt that failed, was rate limited or hit its deadline when
-the attempt ends, before any reset of the worktree, and `afk reset` does not delete it. With `pr: each` it is on origin too. `afk finish`
+the attempt ends, before any reset of the worktree, and `afk reset` does not delete it. With `pr: each` it is on origin too,
+unless it failed the project's secret scan; the log then says it was not pushed. `afk finish`
 deletes it once the ticket has passed. Find it and look at it:
 
 ```bash
@@ -800,13 +801,14 @@ open, so an unreadable sysctl or an unwritable lanes directory admits lanes.
 the machine rather than the code: a held port (`EADDRINUSE`), a refused local
 connection (`ECONNREFUSED`), a schema cache not ready, a GitHub 5xx, or a test
 that timed out waiting in a file the epic's diff does not touch (#179, #223; a
-timeout in a test the epic changed halts with no rerun). The rerun waits for a
-quiet host first. The runner ran the whole baseline once more, through the gate
+timeout in a test the epic changed halts with no rerun). Every red check has to
+read that way. The rerun waits for a quiet host first, and again before each
+check that was red. The runner ran the whole baseline once more, through the gate
 lock like any gate, on the same tree. `passed on rerun` means the run went on;
 `red again` means it halted as before. A post-merge check that failed and was
 re-run (#176) is listed the same way, as `post-merge #<task>`, with the reading
 of its first red. A closeout gate's red is read the same way (#77) and listed
-as `closeout`: only the red command reruns, still holding the gate lock, and
+as `closeout`: only the red command reruns, on a quiet host and still holding the gate lock, and
 the commands after it then run for the first time. A green rerun does not
 excuse a later command that fails, and the gate record (`gate.json`) carries
 the rerun as `rerun`. `.afk/state.json` holds the entries under `gateReruns`.

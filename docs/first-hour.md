@@ -158,8 +158,10 @@ parser the epic's `afk:` block uses, so the runner stays dependency-free.
   to switch it off: "no bound" is how a `swift test` sat behind a macOS consent
   dialog for six hours with nobody awake to click it. It does not reach the
   baseline: each `baselineChecks` command is bounded by `baselineTimeoutMs`
-  instead, default `600000` (10 minutes), and one that hits it halts the start
-  with `baseline check timed out after Ns (baselineTimeoutMs): <command>`.
+  instead, default `600000` (10 minutes), and one that hits it halts the start,
+  once the other checks have run, with `baseline check timed out after Ns
+  (baselineTimeoutMs): <command>`. The value committed on the epic branch wins
+  over the one in the checkout you launch from.
 - **`requiredEnv`** (optional) names secrets the preflight verifies are present
   before the first builder is spawned, so a missing token fails with a message
   instead of looking like a run of bad tickets.
@@ -167,8 +169,9 @@ parser the epic's `afk:` block uses, so the runner stays dependency-free.
   (`scripts/merge-guards.mjs`) before a delegate accepts a gate or a merge
   goes ahead unattended. Four optional keys; any other key under `merge:` is a
   validation error:
-  - `userFacing`: globs of paths a user sees. A project with `launchStatus:
-    launched` must declare it, or the `launch-status` guardrail fails.
+  - `userFacing`: globs of paths a user sees. A launched project (one with a full
+    GitHub Release, see `docs/epic-schema.md`) must declare it, or the
+    `launch-status` guardrail fails.
   - `screenshotBaselines`: globs of the PNG baselines that cover those paths. A
     user-facing change passes when every changed user-facing path is a baseline
     whose pixels moved by 1% or less (8-bit RGB or RGBA, not interlaced; a new,

@@ -1,4 +1,5 @@
 import { agentConfig, agentProcessName, codexOverrides, mergerProcessName, resolveBackend, root, shellQuote } from './lib.mjs';
+import { gateRan } from './check-groups.mjs';
 import { describeLaneInstructions, hostInventory, laneContextSettings, laneInstructionPlan, laneInstructions } from './lane-context.mjs';
 import { criticalModel } from './builder-routing.mjs';
 import { readFileSync } from 'node:fs';
@@ -196,8 +197,11 @@ const renderGateBlock = (gate) => {
     return `Step 1b — The runner could not run the project's checks over \`${gate.head ?? 'this tip'}\` (${gate.problem ?? gate.status}). Do not run them yourself: a criterion only a check settles is \`unknown\`, and say in \`summary\` that the checks did not run.`;
   }
   const intro = "Step 1b — The runner already ran the project's checks over this tip, outside your sandbox. Do not run them yourself: cite this record as the evidence for any criterion a check settles, and treat a failed command as a finding.\n\n";
-  const commands = (gate.checks ?? []).map((command) => `- \`${command}\``).join('\n');
-  if (gate.status === 'passed') return `${intro}Gate over \`${gate.head}\`: **passed**, every command exited 0.\n${commands}`;
+  const commands = [
+    ...gateRan(gate).map((command) => `- \`${command}\``),
+    ...(gate.skipped ?? []).map((check) => `- NOT RUN: \`${check.command}\` — ${check.reason}`),
+  ].join('\n');
+  if (gate.status === 'passed') return `${intro}Gate over \`${gate.head}\`: **passed**, every command that ran exited 0.\n${commands}`;
   return `${intro}Gate over \`${gate.head}\`: **failed** — \`${gate.failingCommand}\` ${gate.timedOut ? 'timed out' : `exited ${gate.failingCode ?? 'non-zero'}`}.\n${commands}\n\n\`\`\`\n${gate.output ?? ''}\n\`\`\``;
 };
 

@@ -2,9 +2,10 @@ import { appendFileSync, existsSync, readFileSync, readdirSync, statSync } from 
 import { loadavg } from "node:os";
 import { dirname, resolve } from "node:path";
 import {
-  ensureDir, isMainModule, normalizeId, parseArgv, run, runnerRoot,
+  checkFailed, ensureDir, failingTests, isMainModule, normalizeId, parseArgv, run, runnerRoot,
 } from "./lib.mjs";
 import { isBaselineInertPath } from "./sweep.mjs";
+import { toolchainVersions } from "./toolchain.mjs";
 import { depthsOf } from "./dashboard-data.mjs";
 import { buildForecast, declaredGates } from "./forecast.mjs";
 
@@ -127,9 +128,15 @@ const commandRecord = (check) => ({
   code: check.code ?? null,
 });
 
+const gateCommandRecord = (check) => {
+  const tests = checkFailed(check) ? failingTests(check.output) : [];
+  return { ...commandRecord(check), ...(tests.length ? { failingTests: tests } : {}) };
+};
+
 export const recordGate = async (meta, runner = null) => {
   const startLoad = loadavg()[0];
   const cleanBefore = runner ? isCleanCheckout(meta.root) : null;
+  const toolchain = runner ? meta.toolchain ?? toolchainVersions({ cwd: meta.root }) : null;
   const outcome = runner ? await runner() : null;
   try {
     const { root, kind, taskId = null, say = say0 } = meta;
@@ -143,10 +150,10 @@ export const recordGate = async (meta, runner = null) => {
     const base = { schema: MEASURE_SCHEMA, taskId: taskId == null ? null : String(taskId), attempt, at, ...shas(root) };
     const events = [];
     if (runner) {
-      const ran = Array.isArray(outcome?.ran) ? outcome.ran.map(commandRecord) : null;
+      const ran = Array.isArray(outcome?.ran) ? outcome.ran.map(gateCommandRecord) : null;
       const skipped = Array.isArray(outcome?.skipped) ? outcome.skipped.map((check) => check.command) : [];
       events.push({
-        ...base, kind, load1: startLoad, lockWaitS, quietWaitS, clean: cleanBefore && isCleanCheckout(root),
+        ...base, kind, load1: startLoad, lockWaitS, quietWaitS, clean: cleanBefore && isCleanCheckout(root), toolchain,
         declared: meta.commands ?? ran?.map((check) => check.command) ?? null,
         commands: ran,
         ...(skipped.length ? { skipped } : {}),
@@ -159,7 +166,8 @@ export const recordGate = async (meta, runner = null) => {
           ? { command: check.command, startedAt: rerun.firstStartedAt ?? null, durationMs: rerun.firstDurationMs ?? null, code: rerun.firstCode ?? null }
           : commandRecord(check);
       };
-      const checks = meta.checks ?? [];
+      const checks = (meta.checks ?? []).filter((check) => !check.skipped);
+      const skipped = (meta.checks ?? []).filter((check) => check.skipped).map((check) => check.command);
       const firstLoad = checks[0] && reruns.has(checks[0].command)
         ? reruns.get(checks[0].command).firstLoad1 ?? null
         : checks[0]?.load1 ?? null;
@@ -167,6 +175,7 @@ export const recordGate = async (meta, runner = null) => {
         ...base, kind, load1: firstLoad, lockWaitS,
         declared: meta.commands ?? checks.map((check) => check.command),
         commands: checks.map(firstRun),
+        ...(skipped.length ? { skipped } : {}),
       });
       for (const check of checks.filter((entry) => reruns.has(entry.command))) {
         events.push({
@@ -217,7 +226,7 @@ export const buildLaunchRow = ({ project, dag, config = {}, baseSha = null, at =
     release: release && (release.task || release.accept?.length)
       ? { task: release.task ?? null, accept: release.accept ?? [] }
       : null,
-    forecast: forecast ?? buildForecast({ spec: { tasks }, config }),
+    forecast: forecast ?? buildForecast({ spec: { tasks } }),
     ...builderMeasures(state),
   };
 };

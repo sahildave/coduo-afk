@@ -3,8 +3,9 @@ import { resolve } from "node:path";
 import { atomicWrite, baselineCommands, isBookkeeping, isProtectedPath, pathAllowed, run, shellQuote, buildAgentCommand, CHECK_TIMEOUT_EXIT_CODE, DEFAULT_BASELINE_TIMEOUT_MS, withTimeBudget, checkFailed, details, ensureDir, headSha, isReviewInertChange, isStatusFlushPath, lifecycleOf, normalizeId, onlyStatusFlushSince, runAsync, sameGreenBaseline } from "./lib.mjs";
 import { reportText } from "./agent-stats.mjs";
 import { modelCheck } from "./model-check.mjs";
+import { checkGroupSkip, closeoutDiffBase, redOutweighsBaseline } from "./check-groups.mjs";
 import { recordGate } from "./measure.mjs";
-import { recordGateWait, withGateLock } from "./gate-lock.mjs";
+import { quietHostLoad, recordGateWait, waitForQuietHost, withGateLock } from "./gate-lock.mjs";
 import { classifyGateFailure, earnsGateRerun, recordGateRerun } from "./supervisor.mjs";
 import { roleAgent, roleFor, rolePrompt, settingsArg } from "./roles.mjs";
 import { findingId, readFates } from "./fate.mjs";
@@ -12,6 +13,7 @@ import { lastJsonBlock, readVerifierReport, verifierReportCounts } from "./verif
 import { gitMetadataDirs, taskBranch } from "./worktree.mjs";
 import { changedPaths } from "./lane-context.mjs";
 import { isBaselineInertPath } from "./sweep.mjs";
+import { toolchainVersions } from "./toolchain.mjs";
 import { commitsLandedSince, passFileName, renderLandedSince, startPass } from "./pass-reports.mjs";
 
 export const FIXER_REPORT_VERSION = 1;
@@ -799,12 +801,11 @@ const readGateFailure = (outcome, changedFiles) => classifyGateFailure({
   changedFiles: changedFiles(),
 });
 
-const greenBaselineFor = ({ root, state, gate, head, commands }) => {
+const greenBaselineFor = ({ root, state, gate, head, commands, toolchain }) => {
   const baseline = state?.lastGreenBaseline;
   const sameTree = (from, to) => onlyStatusFlushSince(root, from, to, isBaselineInertPath);
-  if (baseline?.skipped?.length || !sameGreenBaseline(baseline, { headSha: head, commands }, sameTree)) return null;
-  const redSinceBaseline = gate?.status === "failed" && sameTree(gate.fixSha, head)
-    && !(Date.parse(baseline.at) > Date.parse(gate.ranAt));
+  if (baseline?.skipped?.length || !sameGreenBaseline(baseline, { headSha: head, commands, toolchain }, sameTree)) return null;
+  const redSinceBaseline = redOutweighsBaseline(gate, baseline) && sameTree(gate.fixSha, head);
   return redSinceBaseline ? null : baseline;
 };
 
@@ -821,6 +822,7 @@ export const runCloseoutGate = async ({
   state = null,
   saveState = () => {},
   changedFiles = () => null,
+  quietHost = waitForQuietHost,
 }) => {
   const id = normalizeId(epicId ?? null);
   const head = headSha(root);
@@ -855,7 +857,9 @@ export const runCloseoutGate = async ({
     problem: null,
   };
   if (headBefore && head && (force || head !== headBefore || tipUngated)) {
-    const baseline = reuse ? greenBaselineFor({ root, state, gate: existing, head, commands }) : null;
+    const toolchain = toolchainVersions({ cwd: root });
+    record.toolchain = toolchain;
+    const baseline = reuse ? greenBaselineFor({ root, state, gate: existing, head, commands, toolchain }) : null;
     if (commands.length && baseline) {
       record.ranAt = baseline.at ?? record.ranAt;
       record.fixSha = baseline.headSha;
@@ -871,13 +875,23 @@ export const runCloseoutGate = async ({
       record.problem = "this project declares no checks to re-run";
     } else {
       record.fixSha = head;
+      const skipped = new Map();
+      const skip = checkGroupSkip({
+        root, config, gate: "fix", head, say,
+        ...closeoutDiffBase({ root, state, gate: readCloseoutGate(root, id), headBefore, head, commands, toolchain }),
+      });
+      const runGate = async (list) => {
+        const outcome = await runChecks({ commands: list, cwd: root, skip });
+        for (const check of outcome.skipped ?? []) skipped.set(check.command, check);
+        return outcome;
+      };
       try {
         const outcome = await withGateLock({ root, config, epic: id, kind: "fix", say }, async ({ lockWaitS }) => {
           if (state) {
             recordGateWait(state, { lockWaitS });
             saveState(state);
           }
-          const first = await recordGate({ root, kind: "fix", commands, lockWaitS }, () => runChecks({ commands, cwd: root }));
+          const first = await recordGate({ root, kind: "fix", commands, toolchain, lockWaitS }, () => runGate(commands));
           if (first.ok) return first;
           record.failureReading = readGateFailure(first, changedFiles);
           if (!earnsGateRerun(record.failureReading) || !commands.includes(first.command)) return first;
@@ -891,8 +905,13 @@ export const runCloseoutGate = async ({
             saveState(state);
           }
           say(`AUTO: closeout fix gate check failed on the environment, not the code — ${record.failureReading.evidence.join("; ")}. Rerunning \`${first.command}\` once on the same tree.`);
-          let again = await recordGate({ root, kind: "fix", commands: [first.command, ...after] },
-            () => runChecks({ commands: [first.command, ...after], cwd: root }));
+          const quietWaitS = await quietHost({ threshold: quietHostLoad(config), kind: "fix rerun", say });
+          if (state) {
+            recordGateWait(state, { quietWaitS, newGate: !lockWaitS });
+            saveState(state);
+          }
+          let again = await recordGate({ root, kind: "fix", commands: [first.command, ...after], toolchain, quietWaitS },
+            () => runGate([first.command, ...after]));
           record.rerun.passed = again.ok || (again.command != null && again.command !== first.command);
           if (again.ok && headSha(root) !== head) {
             record.rerun.passed = false;
@@ -912,6 +931,7 @@ export const runCloseoutGate = async ({
           return again;
         });
         record.checks = [...commands];
+        if (skipped.size) record.skipped = [...skipped.values()];
         record.status = outcome.ok ? "passed" : "failed";
         if (!outcome.ok) {
           record.failingCommand = outcome.command ?? null;
@@ -1084,6 +1104,7 @@ export const settleCloseoutFix = async ({
   say = () => {},
   runProof = (command, timeout) => runAsync(command, { cwd: root, timeout }),
   onGateWait = () => {},
+  quietHost = waitForQuietHost,
   claimsEarlierLanding = false,
 }) => {
   const id = normalizeId(epicId ?? null);
@@ -1125,6 +1146,7 @@ export const settleCloseoutFix = async ({
   const exitOf = (result) => (result?.timedOut ? CHECK_TIMEOUT_EXIT_CODE : result?.status ?? null);
   const proofs = await withGateLock({ root, config, epic: id, kind: "proof", say }, async ({ lockWaitS }) => {
     onGateWait({ lockWaitS });
+    let waited = lockWaitS > 0;
     const ran = [];
     for (const entry of toRun) {
       let result = await runProof(entry.command, timeout);
@@ -1134,6 +1156,9 @@ export const settleCloseoutFix = async ({
       });
       if (earnsGateRerun(reading)) {
         say(`AUTO: proof \`${entry.command}\` failed on the environment, not the code — ${reading.evidence.join("; ")}. Rerunning it once.`);
+        const quietWaitS = await quietHost({ threshold: quietHostLoad(config), kind: "proof rerun", say });
+        if (quietWaitS) onGateWait({ quietWaitS, newGate: !waited });
+        waited ||= quietWaitS > 0;
         result = await runProof(entry.command, timeout);
       }
       const exit = exitOf(result);

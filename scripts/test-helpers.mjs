@@ -76,6 +76,12 @@ export const ghIssueRoutes = (dir, { children = [], ...issue }) => {
 };
 
 export const ghRepoRoute = (name) => `  "api repos/{owner}/{repo}") echo "${name}" ;;`;
+export const restRelease = (tag, publishedAt, extra = {}) => ({ tag_name: tag, published_at: `${publishedAt}T09:00:00Z`, prerelease: false, draft: false, ...extra });
+export const ghReleasesRoute = (dir, releases) => {
+  const path = join(dir, "releases.json");
+  writeFileSync(path, JSON.stringify(releases));
+  return `  "api repos/"*"/releases?"*) cat ${JSON.stringify(path)} ;;`;
+};
 export const GH_NO_PULLS_ROUTE = '  "api repos/"*"/pulls?"*) echo "[]" ;;';
 
 export const isPrCreate = (call) => /^api -X POST repos\/[^/]+\/[^/]+\/pulls /.test(call);

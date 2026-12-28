@@ -28,6 +28,12 @@ export const restList = ({ path, what, exec = run, cwd }) => {
   }
 };
 
+export const readReleases = ({ repo, exec = run, cwd }) =>
+  restList({ path: `repos/${repo}/releases`, what: `read ${repo}'s releases`, exec, cwd }).map((row) => {
+    if (typeof row?.tag_name !== "string") throw new Error(`gh could not read ${repo}'s releases: one has no tag`);
+    return { tag: row.tag_name, publishedAt: row.published_at ?? null, prerelease: row.prerelease === true, draft: row.draft === true };
+  });
+
 export const readPrComments = ({ repo, number, exec = run, cwd }) => {
   const pull = restGet({ path: `repos/${repo}/pulls/${number}`, what: `read PR #${number}`, exec, cwd });
   const comments = restList({ path: `repos/${repo}/issues/${number}/comments`, what: `read the comments on PR #${number}`, exec, cwd });

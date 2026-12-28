@@ -1,3 +1,5 @@
+import { gateRan, gateSkipNote } from "./check-groups.mjs";
+
 const allPassed = (gate) => (gate.rerun?.passed
   ? `all exited 0, \`${gate.rerun.command}\` on one rerun after a red read as the environment (${(gate.rerun.evidence ?? []).join("; ")})`
   : "all exited 0");
@@ -17,7 +19,8 @@ const closeoutGateLine = (gate) => {
   if (gate.setAside) {
     return `closeout fix \`${gate.setAside.sha}\` set aside on \`${gate.setAside.ref}\` — ${gate.setAside.why}. The branch stays at \`${gate.setAside.tip}\` (gate ${gate.status}); the fix pass's findings are open again.`;
   }
-  const count = gate.checks?.length ?? 0;
+  const count = gateRan(gate).length;
+  const skipNote = gateSkipNote(gate);
   if (gate.status === "no_commit") {
     return `closeout fix gated: **n/a** — the fix pass committed nothing, so it added nothing after the gates; the tip is ${at}.`;
   }
@@ -26,13 +29,13 @@ const closeoutGateLine = (gate) => {
   }
   const tipOnly = Boolean(gate.fixSha && gate.fixSha === gate.headBefore);
   if (tipOnly && gate.status === "passed") {
-    return `closeout tip ${at} gated: **yes** — no fix commit; the full chain (${count} check(s)) ran over the tip before the closeout review; ${allPassed(gate)}.`;
+    return `closeout tip ${at} gated: **yes** — no fix commit; ${skipNote ? "the chain" : "the full chain"} (${count} check(s)${skipNote}) ran over the tip before the closeout review; ${allPassed(gate)}.`;
   }
   if (tipOnly && gate.status === "failed") {
     return `closeout tip ${at} gated: **yes**, and it ${gate.timedOut ? "TIMED OUT" : "FAILED"} — \`${gate.failingCommand}\` ${gate.timedOut ? "was killed at the bound" : `exited ${gate.failingCode ?? "non-zero"}`}. The epic's outcome is unchanged.`;
   }
   if (gate.status === "passed") {
-    return `closeout fix ${at} gated: **yes** — ${count} check(s) re-run over it after the gates had passed below it; ${allPassed(gate)}.`;
+    return `closeout fix ${at} gated: **yes** — ${count} check(s) re-run${skipNote} over it after the gates had passed below it; ${allPassed(gate)}.`;
   }
   if (gate.status === "failed") {
     if (gate.timedOut) {

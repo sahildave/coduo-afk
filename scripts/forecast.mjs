@@ -1,4 +1,5 @@
-export const LAUNCH_STATUSES = ["pre-launch", "launched"];
+import { renderLaunchStatus } from "./launch-status.mjs";
+
 export const STOP_ANSWERS = ["park", "last", "delegate: <condition>"];
 export const MIN_DELEGATE_CONDITION = 10;
 
@@ -50,13 +51,6 @@ export const parseStopAnswer = (value) => {
     return { kind: "delegate", condition: delegate[1].trim() };
   }
   return null;
-};
-
-export const launchStatusOf = (config) => {
-  const value = config?.launchStatus;
-  return value === undefined || value === null
-    ? { value: "launched", declared: false }
-    : { value: String(value), declared: true };
 };
 
 export const validateStops = (spec) => {
@@ -123,7 +117,7 @@ const NOTE = {
   needs_human: (id, evidence) => `needs a human: "${evidence}"`,
 };
 
-export const buildForecast = ({ spec, config = null }) => {
+export const buildForecast = ({ spec, launch = null }) => {
   const total = tasksOf(spec).length;
   const answers = spec?.stops && typeof spec.stops === "object" ? spec.stops : {};
   const stops = declaredGates(spec).map((gate) => {
@@ -139,7 +133,7 @@ export const buildForecast = ({ spec, config = null }) => {
   });
   const parked = new Set(stops.flatMap((stop) => stop.blocks)).size;
   return {
-    launchStatus: launchStatusOf(config),
+    launchStatus: launch,
     stops,
     parked: { tasks: parked, total, share: total ? parked / total : 0 },
     unanswered: stops.filter((stop) => !stop.answer).length,
@@ -218,11 +212,11 @@ export const renderParked = (forecast) => {
 export const renderForecast = (forecast, { epicId, unattended = false } = {}) => {
   const lines = [];
   const { launchStatus, stops, parked } = forecast;
+  const heading = `Stop forecast (${renderLaunchStatus(launchStatus)}):`;
   if (!stops.length) {
-    lines.push("Stop forecast: no declared stop.");
+    lines.push(`${heading} no declared stop.`);
   } else {
-    const status = launchStatus.declared ? launchStatus.value : "not declared, treated as launched";
-    lines.push(`Stop forecast (launch status: ${status}):`);
+    lines.push(heading);
     for (const stop of stops) lines.push(renderStop(stop, parked.total));
     lines.push(renderParked(forecast));
     lines.push("  Answer each stop in the afk: block's stops: key (park, last, delegate: <condition>). Deciding now is a plan edit: drop the gate or write the decision into the ticket, and the stop leaves the forecast.");

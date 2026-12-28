@@ -16,6 +16,7 @@ import * as lib from "./lib.mjs";
 import * as auto from "./auto.mjs";
 import { isBaselineInertPath, sweepRunArtefacts } from "./sweep.mjs";
 import { freePort } from "./free-port.mjs";
+import { toolchainVersions } from "./toolchain.mjs";
 
 test("a baseline command is killed at its configured timeout and named", async () => {
   const lines = [];
@@ -297,15 +298,21 @@ test("a moved head or a changed check list still runs the baseline (#145)", asyn
   }
 });
 
-test("sameGreenBaseline matches only a recorded sha and an identical command list", () => {
-  const record = { headSha: "abc", commands: ["npm test", "npm run lint"], at: "t" };
-  assert.equal(sameGreenBaseline(record, { headSha: "abc", commands: ["npm test", "npm run lint"] }), true);
-  assert.equal(sameGreenBaseline(undefined, { headSha: "abc", commands: ["npm test"] }), false, "cold start");
-  assert.equal(sameGreenBaseline(record, { headSha: "def", commands: record.commands }), false, "moved head");
-  assert.equal(sameGreenBaseline(record, { headSha: "abc", commands: ["npm test"] }), false, "changed commands");
-  assert.equal(sameGreenBaseline({ ...record, headSha: null }, { headSha: null, commands: record.commands }), false, "no git");
+test("sameGreenBaseline matches only a recorded sha, an identical command list and the same toolchain", () => {
+  const toolchain = { node: "v22.1.0" };
+  const record = { headSha: "abc", commands: ["npm test", "npm run lint"], toolchain, at: "t" };
+  const key = { headSha: "abc", commands: record.commands, toolchain };
+  assert.equal(sameGreenBaseline(record, key), true);
+  assert.equal(sameGreenBaseline(undefined, key), false, "cold start");
+  assert.equal(sameGreenBaseline(record, { ...key, headSha: "def" }), false, "moved head");
+  assert.equal(sameGreenBaseline(record, { ...key, commands: ["npm test"] }), false, "changed commands");
+  assert.equal(sameGreenBaseline({ ...record, headSha: null }, { ...key, headSha: null }), false, "no git");
+  assert.equal(sameGreenBaseline(record, { ...key, toolchain: { node: "v22.2.0" } }), false, "changed node");
+  assert.equal(sameGreenBaseline(record, { ...key, toolchain: { ...toolchain, xcodebuild: "Xcode 27.1" } }), false, "Xcode installed");
+  assert.equal(sameGreenBaseline({ ...record, toolchain: undefined }, key), false, "a record from before toolchains were kept");
+  assert.equal(sameGreenBaseline({ ...record, toolchain: null }, { ...key, toolchain: null }), false, "versions that could not be read");
   const flushOnly = (from, to) => from === "abc" && to === "def";
-  assert.equal(sameGreenBaseline(record, { headSha: "def", commands: record.commands }, flushOnly), true, "status commits only");
+  assert.equal(sameGreenBaseline(record, { ...key, headSha: "def" }, flushOnly), true, "status commits only");
 });
 
 test("onlyStatusFlushSince passes status commits only, and fails closed on anything else", () => {
@@ -658,4 +665,52 @@ test("a merge no passed task integrated, or a commit after an integrated merge, 
   } finally {
     fx.cleanup();
   }
+});
+
+const fakeTool = (t, name, version) => {
+  const bin = mkdtempSync(join(tmpdir(), "afk-baseline-tool-"));
+  const upgrade = (to) => writeFileSync(join(bin, name), `#!/bin/sh\nprintf '%b\\n' '${to}'\n`, { mode: 0o755 });
+  upgrade(version);
+  const previous = process.env.PATH;
+  process.env.PATH = `${bin}:${previous}`;
+  t.after(() => { process.env.PATH = previous; rmSync(bin, { recursive: true, force: true }); });
+  return upgrade;
+};
+
+for (const [name, before, after] of [
+  ["node", "v22.1.0", "v22.2.0"],
+  ["swift", "Apple Swift version 6.3", "Apple Swift version 6.3.1"],
+  ["xcodebuild", "Xcode 27.0\\nBuild version 27A1", "Xcode 27.1\\nBuild version 27B1"],
+]) {
+  test(`a changed ${name} version runs the baseline again over an unchanged head (#75)`, async (t) => {
+    const fx = baselineRepo();
+    t.after(fx.cleanup);
+    const upgrade = fakeTool(t, name, before);
+    assert.equal(await start(fx.repo), 0);
+    assert.equal(await start(fx.repo), 0);
+    assert.equal(fx.runs(), 1, "fixture precondition: the same toolchain skips");
+    upgrade(after);
+    assert.equal(await start(fx.repo), 0);
+    assert.equal(fx.runs(), 2, "the upgrade forced a fresh baseline");
+    assert.match(fx.log(), new RegExp(`not reusing the green baseline at [0-9a-f]{12}: the toolchain changed since \\(${name}: `));
+    assert.equal(await start(fx.repo), 0);
+    assert.equal(fx.runs(), 2, "and the new versions are the key from then on");
+  });
+}
+
+test("a green closeout fix gate from before an upgrade does not skip the baseline (#75)", async (t) => {
+  const fx = baselineRepo();
+  t.after(fx.cleanup);
+  const upgrade = fakeTool(t, "swift", "Apple Swift version 6.3");
+  await passFixGate(fx);
+  upgrade("Apple Swift version 6.3.1");
+  assert.equal(await start(fx.repo), 0);
+  assert.equal(fx.runs(), 1);
+});
+
+test("a tool that is not installed is left out of the key, and one that hangs leaves no key at all (#75)", () => {
+  const answers = (probe) => toolchainVersions({ cwd: "/", exec: (command) => (command.startsWith("node") ? { status: 0, stdout: "v22.1.0\n" } : probe) });
+  assert.deepEqual(answers({ status: 127, stdout: "" }), { node: "v22.1.0" });
+  assert.deepEqual(answers({ status: 1, stdout: "" }), { node: "v22.1.0", swift: "exit 1", xcodebuild: "exit 1" });
+  assert.equal(answers({ status: null, stdout: "", error: new Error("ETIMEDOUT") }), null);
 });

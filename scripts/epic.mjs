@@ -11,12 +11,11 @@ import {
   parseEpicBlock,
   validateEpicSpec,
 } from "./epic-spec.mjs";
-import { configPath, currentRepo, DEFAULT_PROTECTED_EDITS, dirtyTreeLines, isMainModule, isProtectedPath, loadConfig, normalizeId, parseStatusPaths, run, shellQuote } from "./lib.mjs";
+import { configPath, currentRepo, DEFAULT_PROTECTED_EDITS, dirtyTreeLines, headSha, isMainModule, isProtectedPath, loadConfig, loadConfigAt, normalizeId, parseStatusPaths, run, shellQuote } from "./lib.mjs";
 import { createEpicWorktree, epicWorktree, liveEpics, sharedBuildPaths } from "./worktree.mjs";
 import { preflightConfigErrors, supabaseJourneyBlockers } from "./scheduler.mjs";
 import {
   buildForecast,
-  LAUNCH_STATUSES,
   renderForecast,
   renderParked,
   renderStop,
@@ -25,7 +24,8 @@ import {
 } from "./forecast.mjs";
 import { childLints, epicLints, sectionNamed } from "./criteria-lints.mjs";
 import { mergeDelegations } from "./merge-guards.mjs";
-import { restGet, restList } from "./gh-rest.mjs";
+import { readReleases, restGet, restList } from "./gh-rest.mjs";
+import { configuredLaunchStatus, deriveLaunchStatus, renderLaunchStatus } from "./launch-status.mjs";
 import { renderTakeOver, takeOverEpic } from "./take-over.mjs";
 
 export class EpicBridgeError extends Error {
@@ -447,12 +447,19 @@ export const unrelatedChecks = (dag, modifiedPaths) => {
   return [...byCommand.values()];
 };
 
+const declaredPaths = (spec, children) =>
+  [...new Set(Object.keys(spec.tasks ?? {}).flatMap((id) => ticketPaths(children.get(id)?.body ?? "")))];
+
+const noReleaseReader = () => {
+  throw new Error("validate was given no way to read them");
+};
+
 const baselineNotInLanes = (dag, config) => {
   const inLanes = new Set((dag?.tasks ?? []).flatMap((task) => task.checks));
   return (config?.baselineChecks ?? []).filter((command) => !inLanes.has(command));
 };
 
-export const validateEpic = ({ epic, config, branchStatus, liveEpics = [], hasFeatureMap = true, root = null }) => {
+export const validateEpic = ({ epic, config, branchStatus, liveEpics = [], hasFeatureMap = true, root = null, releases = noReleaseReader }) => {
   const errors = [];
   const warnings = [];
   const report = {
@@ -618,19 +625,14 @@ export const validateEpic = ({ epic, config, branchStatus, liveEpics = [], hasFe
     return report;
   }
 
-  report.forecast = buildForecast({ spec, config });
-  const launch = report.forecast.launchStatus;
-  if (!launch.declared) {
+  const launch = deriveLaunchStatus({ releases, paths: declaredPaths(spec, children) });
+  report.forecast = buildForecast({ spec, launch });
+  const staleStatus = configuredLaunchStatus(config, launch);
+  if (staleStatus) {
     warnings.push({
-      code: "no_launch_status",
+      code: "launch_status_disagrees",
       taskId: null,
-      message: `launch status: not declared, treated as launched. Set \`launchStatus:\` to ${LAUNCH_STATUSES.join(" or ")} in .afk-setup/config.yaml.`,
-    });
-  } else if (!LAUNCH_STATUSES.includes(launch.value)) {
-    errors.push({
-      code: "launch_status",
-      taskId: null,
-      message: `.afk-setup/config.yaml's \`launchStatus\` must be ${LAUNCH_STATUSES.join(" or ")}, got ${JSON.stringify(launch.value)}`,
+      message: `.afk-setup/config.yaml says \`launchStatus: ${staleStatus}\`, but the derived launch status is ${renderLaunchStatus(launch)}. The derived status is used. \`launchStatus\` is deprecated: delete the key.`,
     });
   }
 
@@ -789,6 +791,19 @@ const readConfig = (root) => {
   return loadConfig(root);
 };
 
+export const withCommittedBaselineTimeout = ({ config, runRoot, branch, say = console.log }) => {
+  let committed;
+  try {
+    committed = loadConfigAt(runRoot, headSha(runRoot))?.baselineTimeoutMs;
+  } catch (error) {
+    say(`EPIC: could not read .afk-setup/config.yaml on ${branch} (${error.message}); keeping this checkout's baselineTimeoutMs.`);
+    return config;
+  }
+  if (committed == null || committed === config.baselineTimeoutMs) return config;
+  say(`EPIC: baselineTimeoutMs is ${committed}, as committed on ${branch}.`);
+  return { ...config, baselineTimeoutMs: committed };
+};
+
 const tookOverHere = (root, epicId) => [root, epicWorktree(root, epicId)].some((checkout) => {
   try {
     const state = JSON.parse(readFileSync(resolve(checkout, ".afk", "state.json"), "utf8"));
@@ -818,6 +833,7 @@ export const loadReport = ({ root, repo, number, baseBranch, bodyPath, takeOver 
       liveEpics: liveEpics({ root, exclude: number }),
       hasFeatureMap: featureMapExists(root),
       root,
+      releases: () => readReleases({ repo, cwd: root }),
     }),
   };
 };
@@ -1111,7 +1127,7 @@ const cliEpic = async ({
 
   try {
     return await runAuto({
-      config: { ...config, worktreeSetup, maxParallel: report.effectiveMaxParallel },
+      config: { ...withCommittedBaselineTimeout({ config, runRoot, branch }), worktreeSetup, maxParallel: report.effectiveMaxParallel },
       dag: report.dag,
       root: runRoot,
       baseBranch: branch,

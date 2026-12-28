@@ -44,7 +44,10 @@ You merge the pull request on github.com.
    With `pr: each`, work since the last finished ticket exists only on the cloud machine, so a reclaimed
    machine costs the tickets being built then and the ones built but still waiting to be integrated.
    The work of an attempt that already failed is pushed to `refs/afk/attempts/` when it is saved; if that
-   push is refused, the log says so and the work stays on the machine. The push after a ticket skips the project's
+   push is refused, the log says so and the work stays on the machine. Work that failed the project's secret
+   scan is never pushed, and the log says so. The runner knows the scan by a scanner in the check's command
+   (`gitleaks`, `trufflehog`, …), by a name such as `secrets:scan` or `check-secrets`, or by the finding a
+   scanner prints, so give the scan its own entry in `defaultChecks` under such a name. The push after a ticket skips the project's
    pre-push hook, so a Mac-only hook cannot stop it. The closeout push runs the hook: if the hook refuses,
    the epic shows `not_delivered` and closeout commits stay on the machine (`docs/runbook.md`, section 12).
 

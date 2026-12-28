@@ -382,7 +382,86 @@ test("a baseline timeout in a test outside the epic's diff reruns once (#223)", 
   }
 });
 
-const closeoutWith = ({ failRuns, failOutput, laterFailOutput = null, beforeRun = null }) => {
+const checkScripts = (fx, bodies) => {
+  const dir = join(fx.repo, ".afk", "checks");
+  mkdirSync(dir, { recursive: true });
+  const commands = Object.entries(bodies).map(([name, body]) => {
+    const path = join(dir, `${name}.sh`);
+    writeFileSync(path, `#!/bin/sh\necho ${name} >> ${join(dir, "ran")}\n${body}\n`, { mode: 0o755 });
+    return path;
+  });
+  return { commands, dir, ran: () => (existsSync(join(dir, "ran")) ? readFileSync(join(dir, "ran"), "utf8").trim().split("\n") : []) };
+};
+
+test("a red baseline runs every check, then stops with one report naming each red one (#75)", async (t) => {
+  const fx = repoWith({ failRuns: 0, failOutput: "" });
+  t.after(fx.cleanup);
+  const buildWarnings = "i=0; while [ $i -lt 40 ]; do echo \"warning: unused $i\"; i=$((i+1)); done";
+  const checks = checkScripts(fx, {
+    format: "echo '[warn] src/a.ts'; exit 2",
+    clean: "exit 0",
+    swift: `echo '✘ Test "adds two numbers" failed after 0.001 seconds with 1 issue.'; ${buildWarnings}; exit 1`,
+    slow: "exec sleep 30",
+    last: "exit 0",
+  });
+  const code = await start(fx.repo, { config: { ...readConfig(fx.repo), baselineChecks: checks.commands, baselineTimeoutMs: 1500 } });
+  assert.equal(code, 1, fx.log());
+  assert.deepEqual(checks.ran(), ["format", "clean", "swift", "slow", "last"]);
+  const [format, clean, swift, slow] = checks.commands;
+  const head = fx.head().slice(0, 12);
+  const report = fx.log().slice(fx.log().indexOf("AUTO: baseline red —"));
+  assert.match(fx.log(), new RegExp(`baseline attempt 1 at ${head}: 5 check\\(s\\), each stopped after 1\\.5s \\(baselineTimeoutMs\\)`));
+  assert.deepEqual(report.split("\n").slice(0, 4), [
+    `AUTO: baseline red — 3 of 5 check(s) failed at ${head}; no builders were spawned.`,
+    `AUTO: baseline check failed before scheduling: ${format} — exit 2`,
+    `AUTO: baseline check failed before scheduling: ${swift} — exit 1`,
+    `AUTO: baseline check timed out after 1.5s (baselineTimeoutMs): ${slow}`,
+  ]);
+  assert.match(report, /✘ Test "adds two numbers" failed/, "the failing test sits above the 25-line tail");
+  assert.ok(!report.includes(`--- ${clean}`), "a green check is not in the report");
+  const [event] = fx.gateEvents().filter((entry) => entry.kind === "baseline");
+  assert.deepEqual(event.commands.map((command) => command.code), [2, 0, 1, 124, 0]);
+  assert.deepEqual(event.commands[2].failingTests, ['✘ Test "adds two numbers" failed after 0.001 seconds with 1 issue.']);
+});
+
+test("one red that is not the environment's keeps the whole baseline from rerunning (#75)", async (t) => {
+  const fx = repoWith({ failRuns: 0, failOutput: "" });
+  t.after(fx.cleanup);
+  const checks = checkScripts(fx, { port: `echo '${PORT_HELD}'; exit 1`, code: "echo 'AssertionError: 1 !== 2'; exit 1" });
+  assert.equal(await start(fx.repo, { config: { ...readConfig(fx.repo), baselineChecks: checks.commands } }), 1);
+  assert.equal(fx.runs(), 1);
+  assert.equal(fx.state().gateReruns, undefined);
+});
+
+test("a baseline rerun rechecks load just before each check that was red, not only at the gate's start (#75)", async (t) => {
+  const fx = repoWith({ failRuns: 0, failOutput: "" });
+  t.after(fx.cleanup);
+  const dir = join(fx.repo, ".afk", "checks");
+  const checks = checkScripts(fx, {
+    heavy: "exit 0",
+    port: `[ $(grep -c port ${join(dir, "ran")}) -gt 1 ] || { echo '${PORT_HELD}'; exit 1; }`,
+  });
+  let busyReads = 0;
+  let portRunsWhileBusy = null;
+  const hostLoad = () => {
+    const ran = checks.ran();
+    if (ran.filter((name) => name === "heavy").length < 2 || busyReads >= 3) return 2;
+    busyReads += 1;
+    portRunsWhileBusy = ran.filter((name) => name === "port").length;
+    return 35;
+  };
+  const code = await withQuietThreshold("20", () => start(fx.repo, {
+    config: { ...readConfig(fx.repo), baselineChecks: checks.commands }, hostLoad, quietPollMs: 20,
+  }));
+  assert.equal(code, 0, fx.log());
+  assert.equal(busyReads, 3, "the load the heavy check left behind was read before the red check's rerun");
+  assert.equal(portRunsWhileBusy, 1, "the red check waited for the host to go quiet");
+  assert.deepEqual(checks.ran().slice(0, 4), ["heavy", "port", "heavy", "port"]);
+  assert.match(fx.log(), /baseline attempt 2 at /);
+  assert.equal(fx.state().gateReruns[0].passed, true);
+});
+
+const closeoutWith = ({ failRuns, failOutput, laterFailOutput = null, beforeRun = null, quietHost = async () => 0 }) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "afk-closeout-rerun-")));
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), "afk-closeout-rerun-count-")));
   const ran = join(scratch, "ran");
@@ -414,7 +493,7 @@ const closeoutWith = ({ failRuns, failOutput, laterFailOutput = null, beforeRun 
     process.env.AFK_GATE_LOCK_DIR = lockDir;
     try {
       return await runCloseoutGate({
-        root, config: { baselineChecks: [first, second, third] }, epicId: "77", headBefore, state, say: () => {},
+        root, config: { baselineChecks: [first, second, third] }, epicId: "77", headBefore, state, say: () => {}, quietHost,
         runChecks: (args) => {
           lockHeld.push(existsSync(join(lockDir, "gate.lock")));
           beforeRun?.(lockHeld.length, { git });
@@ -459,6 +538,19 @@ test("an environment-classed red closeout gate reruns that command once under th
   } finally {
     fx.cleanup();
   }
+});
+
+test("a closeout rerun waits for a quiet host just before it starts, and counts the wait (#75)", async (t) => {
+  const ranAtEachWait = [];
+  const fx = closeoutWith({
+    failRuns: 1, failOutput: PORT_HELD,
+    quietHost: async ({ threshold }) => { ranAtEachWait.push([threshold, fx.ran()]); return 7; },
+  });
+  t.after(fx.cleanup);
+  const record = await withQuietThreshold("20", () => fx.gate());
+  assert.equal(record.status, "passed");
+  assert.deepEqual(ranAtEachWait, [[20, ["first"]]]);
+  assert.deepEqual(fx.state.gateWaits, { lockWaitS: 0, quietWaitS: 7, gates: 1 });
 });
 
 test("a red closeout gate whose failure earns no rerun is recorded failed as today (#77)", async () => {

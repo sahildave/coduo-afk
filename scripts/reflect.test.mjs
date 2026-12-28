@@ -115,7 +115,7 @@ test('past the cap, the reflector is told what it is NOT seeing', (t) => {
   assert.match(rendered, /of 30 lanes/);
 });
 
-test('the cap drops passing lanes, not the end of the run', (t) => {
+test('the cap drops passing lanes, not the end of the run, and a skipped check is not a failure', (t) => {
   const base = withRoots(t);
   const root = join(base, 'project');
   for (let lane = 0; lane < 30; lane += 1) {
@@ -124,7 +124,7 @@ test('the cap drops passing lanes, not the end of the run', (t) => {
     mkdirSync(dir, { recursive: true });
     const failed = lane >= 28;
     writeFileSync(join(dir, 'verification.json'), JSON.stringify({
-      tokens: { output: 12 }, checks: [{ command: 'npm test', code: failed ? 1 : 0 }],
+      tokens: { output: 12 }, checks: [{ command: 'npm test', code: failed ? 1 : 0 }, { command: 'swift build', code: null, skipped: true }],
     }));
   }
   const names = reflectionEvidence(root, '42').map((e) => e.name);

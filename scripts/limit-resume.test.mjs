@@ -207,6 +207,18 @@ test("a limit past the wait budget stops the lane once, and a reset resumes it o
   assert.equal(fx.task().lifecycle, "passed", fx.log());
 });
 
+test("a resumed dispatch keeps the hold of work that failed the secret scan", async (t) => {
+  const fx = fixture(t, { plan: [limited({ resetsIn: DAYS_AWAY }), limited({ resetsIn: DAYS_AWAY })] });
+  await fx.run();
+  fx.edit((state) => {
+    state.tasks[ID].builderRuns.at(-1).unpassedSecretScan = "gitleaks detect";
+    resetTask(state);
+  });
+  await fx.run();
+  assert.deepEqual(fx.builds().map((build) => build.resume), [null, SESSION], fx.log());
+  assert.equal(fx.task().builderRuns.at(-1).unpassedSecretScan, "gitleaks detect", fx.log());
+});
+
 test("a relaunch waits for a far reset to pass, then resumes the lane without an afk reset", async (t) => {
   const fx = fixture(t, { plan: [limited({ resetsIn: DAYS_AWAY })] });
   await fx.run();

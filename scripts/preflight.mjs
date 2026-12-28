@@ -20,6 +20,7 @@ import { quietHostLoad, waitForQuietHost, withGateLock } from "./gate-lock.mjs";
 import { infisicalBlocker } from "./infisical.mjs";
 import { mainCheckout } from "./runtime-herdr.mjs";
 import { missingSkillWarnings } from "./stack.mjs";
+import { toolchainVersions } from "./toolchain.mjs";
 import { baselineCwd, createRoleCwd, pruneBaselineCwds, removeRoleCwd } from "./worktree.mjs";
 
 
@@ -75,9 +76,9 @@ const fetchOriginBase = ({ root, base }) => {
   return { tip, config };
 };
 
-const recordedSince = ({ root, sha, commands, since, exec }) => {
+const recordedSince = ({ root, sha, commands, toolchain, since, exec }) => {
   try {
-    const record = readBaselineRecord({ root, sha, commands, exec });
+    const record = readBaselineRecord({ root, sha, commands, toolchain, exec });
     return record && Date.parse(record.at) >= since ? record : null;
   } catch {
     return null;
@@ -122,8 +123,9 @@ export const runBaselinePreflight = async ({
     const { report, config, tip, runnable } = remoteBranch ? prepare() : queued;
     if (!runnable) return report;
     const { commands } = report;
+    const toolchain = toolchainVersions({ cwd: root });
     if (remoteBranch) {
-      const record = recordedSince({ root, sha: tip, commands, since: requestedAt, exec });
+      const record = recordedSince({ root, sha: tip, commands, toolchain, since: requestedAt, exec });
       if (record) return { ...report, ok: record.state === "success", recorded: record };
     }
     await quietHost({ threshold: quietHostLoad(config, env), kind: "preflight baseline", say });
@@ -137,11 +139,13 @@ export const runBaselinePreflight = async ({
       }
       const sha = headSha(cwd);
       report.sha = sha?.slice(0, 12) ?? null;
+      const timeoutMs = config?.baselineTimeoutMs ?? DEFAULT_BASELINE_TIMEOUT_MS;
+      say(`PREFLIGHT: baseline at ${report.sha}: ${commands.length} check(s), each stopped after ${timeoutMs / 1000}s (baselineTimeoutMs).`);
       for (const command of commands) {
         const outcome = await runChecks({
           commands: [command],
           cwd,
-          timeoutMs: config?.baselineTimeoutMs ?? DEFAULT_BASELINE_TIMEOUT_MS,
+          timeoutMs,
           say,
           label: "preflight baseline",
         });
@@ -155,7 +159,7 @@ export const runBaselinePreflight = async ({
         });
       }
       report.ok = report.results.every((entry) => entry.ok);
-      recordBaseline({ root, sha, commands, results: report.results, exec, say: (line) => say(`PREFLIGHT: ${line}`) });
+      recordBaseline({ root, sha, commands, toolchain, results: report.results, exec, say: (line) => say(`PREFLIGHT: ${line}`) });
       if (remoteBranch && baselineState(report) === "failure") {
         const failed = report.results.filter((entry) => !entry.ok).map((entry) => entry.command);
         notifyRed({ title: "AFK runner", subtitle: `${basename(mainCheckout(root))}: ${remoteBranch} is red`, message: `${report.sha}: ${failed.join(", ")}`, level: "error" });

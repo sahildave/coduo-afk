@@ -2,7 +2,7 @@
 
 Each entry is headed by the file and the line of code the comment sat on, followed by the comment's own words, moved here when the code comments were removed.
 
-### `scripts/forecast.mjs`: `export const LAUNCH_STATUSES = ["pre-launch", "launched"];`
+### `scripts/forecast.mjs`: `import { renderLaunchStatus } from "./launch-status.mjs";`
 
 scripts/forecast.mjs — the stop forecast (epic #190, #191).
 
@@ -48,12 +48,30 @@ One `stops:` value, parsed. Null for anything that is not a valid answer;
 `validateStops` says why.
 @returns {{kind: "park"}|{kind: "last"}|{kind: "delegate", condition: string}|null}
 
-### `scripts/forecast.mjs`: `export const launchStatusOf = (config) => {`
+### `scripts/launch-status.mjs`: `export const deriveLaunchStatus = ({ releases, paths = [] }) => {`
 
-The project's launch status, read off the loaded config object. A missing
-key is treated as `launched`, and says so: the safe reading of an unknown
-audience is that there is one.
-@returns {{value: string, declared: boolean}}
+The launch status, derived from GitHub Releases (#105). It used to be a config
+key set by hand, and it went stale in both directions.
+
+Fails CLOSED: releases that cannot be read mean `launched`. The worse error is
+merging to an app with users without a health probe; the cheaper one is asking a
+pre-launch project for a probe while GitHub is down.
+
+### `scripts/launch-status.mjs`: `const isInApp = (path, app) => {`
+
+Anchored at the root or `apps/`, never matched anywhere in the path:
+`packages/ui/calendar/` is shared code that a launched app may ship.
+
+### `scripts/launch-status.mjs`: `if (!everyPathHasAnApp) return decide(published);`
+
+A path outside every tagged app may reach any of them, so every release counts.
+An app with no release yet cannot be told from a shared folder, so it lands here
+too and reads as launched when a sibling is.
+
+### `scripts/launch-status.mjs`: `const changed = paths.filter((path) => !isStatusFlushPath(path));`
+
+Every epic's diff holds the runner's progress files. Counted as shared code, they
+would make no epic a one-app epic.
 
 ### `scripts/forecast.mjs`: `export const validateStops = (spec) => {`
 
@@ -61,10 +79,10 @@ The `stops:` rules that need the graph. Errors refuse the epic; the one
 warning does not, because the plan reviewer may raise a stop later.
 @returns {{errors: object[], warnings: object[]}} entries shaped like validateEpicSpec's
 
-### `scripts/forecast.mjs`: `export const buildForecast = ({ spec, config = null }) => {`
+### `scripts/forecast.mjs`: `export const buildForecast = ({ spec, launch = null }) => {`
 
 The stop forecast.
-@param {{spec: object, config: object|null}} input `spec` is the parsed
+@param {{spec: object, launch: {value: string, evidence: string}|null}} input `spec` is the parsed
   `afk:` block or a DAG; answers come from its `stops:` key when it has one
 
 ### `scripts/forecast.mjs`: `export const withReviewStops = (forecast, { spec, findings = [] }) => {`

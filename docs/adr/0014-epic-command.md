@@ -719,11 +719,12 @@ A person asked for inside a lane, a whole suite named as a lane gate
 
 User stories no child carries, and one-way doors crossed without a gate.
 
-### `scripts/epic.mjs`: `report.forecast = buildForecast({ spec, config });`
+### `scripts/epic.mjs`: `report.forecast = buildForecast({ spec, launch });`
 
-The stop forecast (scripts/forecast.mjs): pure, offline, from the spec and
-the config. `launchStatus` is read off the loaded config here, so the config
-loader stays as it is.
+The stop forecast (scripts/forecast.mjs): pure, from the spec and the launch
+status. The releases are read here, after the spec has parsed, so an epic refused
+earlier costs no call. The deprecated `launchStatus` key is only compared, so
+the config loader stays as it is.
 
 ### `scripts/epic.mjs`: `for (const entry of error.errors) {`
 

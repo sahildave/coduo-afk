@@ -1,21 +1,21 @@
 import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, renameSync, rmSync, statfsSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
+import { checkGroupSkip, gateRan, gateSkipNote, redOutweighsBaseline } from "./check-groups.mjs";
 import { createLaneAdmission, registerLane } from "./lane-admission.mjs";
 import { fileURLToPath } from "node:url";
 import {
   agentConfig,
   atomicWrite,
-  baselineRustRelevant,
   buildAgentCommand,
   checkResult,
-  isRustCheck,
   dirtyTreeLines,
   ensureDir,
   isBookkeeping,
   isMainModule,
   onlyStatusFlushSince,
   sameGreenBaseline,
+  sameToolchain,
   reviewIsCurrentAt,
   headSha,
   loadConfig,
@@ -30,7 +30,6 @@ import {
   details,
   renderTaskGraphSection,
   resolveBackend,
-  baselineExcerpt,
   compactVerification,
   builderFailureReason,
   baselineCommands,
@@ -75,6 +74,7 @@ import {
   timedOutWithWork,
   TASK_SUCCESS,
 } from "./scheduler.mjs";
+import { unpassedSecretScan } from "./secret-scan.mjs";
 import {
   branchExists,
   changedPaths,
@@ -114,6 +114,8 @@ import { isBaselineInertPath } from "./sweep.mjs";
 import { LANDED_STATUS } from "./take-over.mjs";
 import { passFileName, startPass } from "./pass-reports.mjs";
 import { recordBaseline, sharedGreenBaseline } from "./baseline-record.mjs";
+import { baselineFailures, exitWords, renderRedBaseline } from "./baseline-report.mjs";
+import { describeToolchainChange, toolchainVersions } from "./toolchain.mjs";
 import { appendCloseRow, appendLaunchRow, recordGate, runStopRecorder, STOP_KINDS } from "./measure.mjs";
 import { GATE_HEARTBEAT_MS, gateWaitPath, quietHostLoad, readGateHolder, recordGateWait, renderGateWaits, waitForQuietHost, withGateLock } from "./gate-lock.mjs";
 import { restoreMain, runIntegration } from "./integrate.mjs";
@@ -248,16 +250,20 @@ export const runBaselineChecks = async ({
   say = console.log,
   label = "baseline check",
   skip = () => null,
+  runAll = false,
+  beforeCheck = () => {},
 }) => {
   const skipped = [];
   const ran = [];
-  for (const command of commands) {
+  const failures = [];
+  for (const [index, command] of commands.entries()) {
     const reason = skip(command);
     if (reason) {
       skipped.push({ command, skipped: true, code: null, reason });
       say(`AUTO: ${label} skipped: ${command} — ${reason}.`);
       continue;
     }
+    await beforeCheck(command);
     const started = Date.now();
     const heartbeat = setInterval(() => {
       say(`AUTO: ${label} still running after ${Math.ceil((Date.now() - started) / 1000)}s: ${command}`);
@@ -269,32 +275,15 @@ export const runBaselineChecks = async ({
     } finally {
       clearInterval(heartbeat);
     }
-    ran.push(checkResult(command, result));
-    if (result.status !== 0 || result.timedOut) return { ok: false, command, result, skipped, ran };
+    ran.push(checkResult(command, result, timeoutMs));
+    if (result.status === 0 && !result.timedOut) continue;
+    failures.push({ command, result });
+    if (!runAll) break;
+    const left = commands.length - index - 1;
+    if (left) say(`AUTO: ${label} red (${exitWords(result, timeoutMs) ?? "no exit code"}); still running the other ${left}: ${command}`);
   }
+  if (failures.length) return { ok: false, ...failures[0], failures, skipped, ran };
   return { ok: true, skipped, ran };
-};
-
-export const baselineRustSkipReason = (root, greenHead, head) => {
-  if (!greenHead || !head) return null;
-  const diff = run(`git diff --no-renames --name-only ${shellQuote(greenHead)} ${shellQuote(head)}`, { cwd: root });
-  if (diff.status !== 0) return null;
-  const changed = diff.stdout.split("\n").map((line) => line.trim()).filter(Boolean);
-  if (!changed.length) return null;
-  const scriptsAt = (sha) => {
-    const shown = run(`git show ${shellQuote(`${sha}:package.json`)}`, { cwd: root });
-    if (shown.status !== 0) return null;
-    try {
-      return JSON.parse(shown.stdout).scripts ?? {};
-    } catch {
-      return null;
-    }
-  };
-  const scriptsAfter = scriptsAt(head) ?? (changed.includes("package.json") ? null : {});
-  const scriptsBefore = changed.includes("package.json") ? scriptsAt(greenHead) : scriptsAfter;
-  return baselineRustRelevant({ changed, scriptsBefore, scriptsAfter })
-    ? null
-    : `no Rust-relevant change since the green baseline at ${greenHead.slice(0, 12)}`;
 };
 
 export const onlyIntegratedMergesSince = (root, recorded, head, merges, inert = isBaselineInertPath, exec = run) => {
@@ -556,7 +545,7 @@ export const renderStageHeader = (close = {}, report = null, fixReport = null) =
       "passed",
       gate.source === "baseline"
         ? `${gate.checks?.length ?? 0} check(s) already passed as the baseline at \`${gate.fixSha.slice(0, 8)}\`, not re-run`
-        : `${gate.checks?.length ?? 0} check(s) re-run over ${over} \`${(gate.fixSha ?? "").slice(0, 8)}\``,
+        : `${gateRan(gate).length} check(s) re-run over ${over} \`${(gate.fixSha ?? "").slice(0, 8)}\`${gateSkipNote(gate)}`,
     ));
   } else {
     rows.push(row(
@@ -1696,6 +1685,9 @@ const runAutoUntilStop = async ({
       say(`AUTO: tier router: reusing the stored routing decision for ${routed.reused} task(s).`);
     saveState(state);
   }
+  const quietHost = (options) => waitForQuietHost({
+    ...options, ...(hostLoad ? { load: hostLoad } : {}), ...(quietPollMs ? { pollMs: quietPollMs } : {}),
+  });
   const totalGateWait = (wait) => {
     recordGateWait(state, wait);
     saveState(state);
@@ -1704,15 +1696,21 @@ const runAutoUntilStop = async ({
     appendLaunchRow({ root, dag, config, release: { task: explicitTaskId, accept }, forecast, state, say });
     const baselineChecks = baselineCommands(config);
     const baselineTimeoutMs = config.baselineTimeoutMs ?? DEFAULT_BASELINE_TIMEOUT_MS;
-    const baselineKey = { headSha: headSha(root), commands: baselineChecks };
+    const toolchain = toolchainVersions({ cwd: root });
+    const baselineKey = { headSha: headSha(root), commands: baselineChecks, toolchain };
     const fixGate = readCloseoutGate(root, normalizeId(dag.epic?.id ?? null));
-    const greens = [
+    const greensForTheseChecks = [
       state.lastGreenBaseline && { ...state.lastGreenBaseline, source: "baseline" },
       fixGate?.status === "passed" && fixGate.fixSha
-        && { headSha: fixGate.fixSha, commands: fixGate.checks, at: fixGate.ranAt ?? null, source: "fix gate" },
+        && { headSha: fixGate.fixSha, commands: fixGate.checks, toolchain: fixGate.toolchain, at: fixGate.ranAt ?? null, source: "fix gate" },
     ].filter(Boolean)
       .filter((record) => JSON.stringify(record.commands ?? null) === JSON.stringify(baselineChecks))
       .sort((a, b) => String(b.at ?? "").localeCompare(String(a.at ?? "")));
+    const greens = greensForTheseChecks.filter((record) => sameToolchain(record.toolchain, toolchain));
+    if (!greens.length && greensForTheseChecks.length) {
+      const [stale] = greensForTheseChecks;
+      say(`AUTO: not reusing the green baseline at ${String(stale.headSha).slice(0, 12)}: ${describeToolchainChange(stale.toolchain, toolchain)}.`);
+    }
     const integratedMerges = new Map(Object.entries(state.tasks ?? {})
       .filter(([, task]) => task?.lifecycle === "passed" && task.integratedHead)
       .map(([id, task]) => [task.integratedHead, id]));
@@ -1725,7 +1723,7 @@ const runAutoUntilStop = async ({
     })) ?? null;
     const findSharedGreen = () => {
       const green = sharedGreenBaseline({
-        root, sha: baselineKey.headSha, commands: baselineChecks, say: (line) => say(`AUTO: ${line}`),
+        root, sha: baselineKey.headSha, commands: baselineChecks, toolchain, say: (line) => say(`AUTO: ${line}`),
       });
       if (green) say(`AUTO: baseline check skipped — these ${baselineChecks.length} command(s) passed at ${baselineKey.headSha.slice(0, 12)} on ${green.at} on a ${green.machine} machine.`);
       return green;
@@ -1739,8 +1737,12 @@ const runAutoUntilStop = async ({
         : "only the runner's status commits have landed since";
       say(`AUTO: baseline check skipped — ${greenRecord.source === "fix gate" ? "the closeout fix gate" : "it"} went green at ${green.slice(0, 12)} with these ${baselineChecks.length} command(s) on ${greenRecord.at ?? "an earlier start"}, and neither has changed${green === baselineKey.headSha ? "" : ` (${since}, up to ${baselineKey.headSha.slice(0, 12)})`}.`);
     }
-    const rustSkip = baselineSkipped ? null : baselineRustSkipReason(root, greens[0]?.headSha, baselineKey.headSha);
-    const runBaselineGate = baselineGate ?? (() => withGateLock(
+    const skipUnaffected = checkGroupSkip({
+      root, config, gate: "baseline", base: baselineSkipped || redOutweighsBaseline(fixGate, greens[0]) ? null : greens[0]?.headSha, head: baselineKey.headSha, since: "the green baseline", say,
+    });
+    const quietBaselineHost = () => quietHost({ threshold: quietHostLoad(config), kind: "baseline", say });
+    let baselineAttempts = 0;
+    const runBaselineGate = baselineGate ?? ((redBefore = []) => withGateLock(
       { root, config, epic: normalizeId(dag.epic?.id ?? null), kind: "baseline", say },
       async ({ lockWaitS }) => {
         const greenWhileWaiting = lockWaitS ? findSharedGreen() : null;
@@ -1748,17 +1750,25 @@ const runAutoUntilStop = async ({
           totalGateWait({ lockWaitS });
           return { ok: true, greenWhileWaiting };
         }
-        const quietWaitS = await waitForQuietHost({
-          threshold: quietHostLoad(config), kind: "baseline", say,
-          ...(hostLoad ? { load: hostLoad } : {}), ...(quietPollMs ? { pollMs: quietPollMs } : {}),
-        });
+        const quietWaitS = await quietBaselineHost();
         totalGateWait({ lockWaitS, quietWaitS });
-        return recordGate({ root, kind: "baseline", commands: baselineChecks, lockWaitS, quietWaitS, say }, () => runBaselineChecks({
+        const gate = { root, kind: "baseline", commands: baselineChecks, toolchain, lockWaitS, quietWaitS, say };
+        const recheckLoad = async (command) => {
+          if (!redBefore.includes(command)) return;
+          const waitedS = await quietBaselineHost();
+          totalGateWait({ quietWaitS: waitedS, newGate: gate.lockWaitS + gate.quietWaitS === 0 });
+          gate.quietWaitS += waitedS;
+        };
+        baselineAttempts += 1;
+        say(`AUTO: baseline attempt ${baselineAttempts} at ${headSha(root)?.slice(0, 12) ?? "an unknown head"}: ${baselineChecks.length} check(s), each stopped after ${baselineTimeoutMs / 1000}s (baselineTimeoutMs).`);
+        return recordGate(gate, () => runBaselineChecks({
           commands: baselineChecks,
           cwd: root,
           timeoutMs: baselineTimeoutMs,
           say,
-          skip: (command) => (rustSkip && isRustCheck(command) ? rustSkip : null),
+          skip: skipUnaffected,
+          runAll: true,
+          beforeCheck: recheckLoad,
         }));
       }));
     if (!greenRecord && baselineChecks.length) {
@@ -1777,29 +1787,32 @@ const runAutoUntilStop = async ({
     }
     let baselineFailure = baselineSkipped ? { ok: true } : await runBaselineGate();
     if (!baselineFailure.ok) {
-      const { command, result } = baselineFailure;
-      const reading = classifyGateFailure({
-        output: `${result.stdout ?? ""}${result.stderr ?? ""}`,
-        timedOut: Boolean(result.timedOut),
-        changedFiles: epicChangedFiles(root, epicBase ?? "main"),
-      });
-      if (earnsGateRerun(reading)) {
-        const rerun = {
+      const changedFiles = epicChangedFiles(root, epicBase ?? "main");
+      const reds = baselineFailures(baselineFailure).map(({ command, result }) => ({
+        command,
+        result,
+        reading: classifyGateFailure({
+          output: `${result.stdout ?? ""}${result.stderr ?? ""}`, timedOut: Boolean(result.timedOut), changedFiles,
+        }),
+      }));
+      if (reds.every(({ reading }) => earnsGateRerun(reading))) {
+        const reruns = reds.map(({ command, result, reading }) => recordGateRerun(state, {
           kind: "baseline", at: new Date().toISOString(), headSha: baselineKey.headSha, command,
           firstExitCode: result.status ?? null, ...reading, passed: null,
-        };
-        recordGateRerun(state, rerun);
+        }));
         saveState(state);
-        say(`AUTO: baseline check failed on the environment, not the code — ${reading.evidence.join("; ")}. Rerunning the baseline once on the same tree.`);
-        baselineFailure = await runBaselineGate();
-        if (baselineFailure.ok && headSha(root) !== baselineKey.headSha) {
+        say(`AUTO: baseline check failed on the environment, not the code — ${reds.flatMap(({ reading }) => reading.evidence).join("; ")}. Rerunning the baseline once on the same tree.`);
+        baselineFailure = await runBaselineGate(reds.map(({ command }) => command));
+        const headMoved = headSha(root) !== baselineKey.headSha;
+        if (baselineFailure.ok && headMoved) {
           baselineFailure = {
             ok: false,
             command: "(baseline rerun)",
             result: { stdout: "", stderr: `the head moved from ${baselineKey.headSha} to ${headSha(root)} during the rerun; its green is not this tree's.` },
           };
         }
-        rerun.passed = baselineFailure.ok;
+        const redAgain = baselineFailures(baselineFailure).map(({ command }) => command);
+        for (const rerun of reruns) rerun.passed = !headMoved && !redAgain.includes(rerun.command);
         saveState(state);
         say(baselineFailure.ok
           ? "AUTO: baseline rerun passed on the same tree; scheduling."
@@ -1807,10 +1820,10 @@ const runAutoUntilStop = async ({
       }
     }
     if (!baselineSkipped && !baselineFailure.greenWhileWaiting) {
-      const { ok, result, skipped } = baselineFailure;
+      const { ok, skipped } = baselineFailure;
       recordBaseline({
-        root, sha: baselineKey.headSha, commands: baselineChecks, skipped,
-        results: [{ ok, code: result?.status, timedOut: result?.timedOut }],
+        root, sha: baselineKey.headSha, commands: baselineChecks, toolchain, skipped,
+        results: ok ? [{ ok }] : baselineFailures(baselineFailure).map(({ result }) => ({ ok, code: result?.status, timedOut: result?.timedOut })),
         say: (line) => say(`AUTO: ${line}`),
       });
     }
@@ -1823,14 +1836,8 @@ const runAutoUntilStop = async ({
       saveState(state);
     }
     if (!baselineFailure.ok) {
-      const { command, result: baseline } = baselineFailure;
-      const { failures, tail } = baselineExcerpt(`${baseline.stdout ?? ""}${baseline.stderr ?? ""}`);
-      say(baseline.timedOut
-        ? `AUTO: baseline check timed out after ${baselineTimeoutMs / 1000}s (baselineTimeoutMs): ${command}`
-        : `AUTO: baseline check failed before scheduling: ${command}`);
-      if (failures.length) say(failures.join("\n"));
-      if (tail.length) say(tail.join("\n"));
-      runStop.stopped(STOP_KINDS.redGate, `baseline: ${command}`);
+      say(renderRedBaseline({ gate: baselineFailure, headSha: baselineKey.headSha, timeoutMs: baselineTimeoutMs }));
+      runStop.stopped(STOP_KINDS.redGate, `baseline: ${baselineFailures(baselineFailure).map(({ command }) => command).join(", ")}`);
       exitBeforeScheduler();
       return 1;
     }
@@ -1950,10 +1957,17 @@ const runAutoUntilStop = async ({
     }
   };
 
+  const recordUnpassedSecretScan = (dispatched, verification) => {
+    const secretScan = unpassedSecretScan(verification?.checks, dispatched.unpassedSecretScan);
+    if (secretScan) dispatched.unpassedSecretScan = secretScan;
+    else delete dispatched.unpassedSecretScan;
+    return secretScan;
+  };
   const saveAttempt = (taskId, result) => {
     const taskRuntime = state.tasks[taskId];
     const dispatched = taskRuntime.builderRuns?.at(-1);
     if (!dispatched || !taskRuntime.baseSha || !existsSync(taskRuntime.worktree ?? "")) return null;
+    const secretScan = recordUnpassedSecretScan(dispatched, result?.verification);
     dispatched.saved = saveUnverifiedAttempt({
       worktree: taskRuntime.worktree,
       baseSha: taskRuntime.baseSha,
@@ -1965,7 +1979,9 @@ const runAutoUntilStop = async ({
     });
     if (dispatched.saved) {
       say(`AUTO: saved builder ${taskId} attempt ${dispatched.attempt}'s work, unverified, as ${dispatched.saved.ref} (${dispatched.saved.sha.slice(0, 8)}).`);
-      const pushProblem = pr === PR_EACH ? pushSavedAttempt({ root, saved: dispatched.saved }) : null;
+      if (secretScan) dispatched.saved.unpassedSecretScan = secretScan;
+      if (secretScan && pr === PR_EACH) say(`AUTO: did not push ${dispatched.saved.ref} to origin, so only this machine has it: the secret scan \`${secretScan}\` has not passed on this work, and a push would publish what it found.`);
+      const pushProblem = pr === PR_EACH && !secretScan ? pushSavedAttempt({ root, saved: dispatched.saved }) : null;
       if (pushProblem) say(`AUTO: could not push ${dispatched.saved.ref} to origin, so only this machine has it: ${pushProblem}`);
     }
     return dispatched.saved;
@@ -2070,6 +2086,8 @@ const runAutoUntilStop = async ({
     });
     const asked = roleAgent(roleFor("implementer"), config, route?.backend);
     const interruptedTier = resume ? taskRuntime.builderRuns?.at(-1)?.tier : null;
+    const heldScan = savedAttempt?.unpassedSecretScan
+      ?? (resume || savedAttempt?.branch ? taskRuntime.builderRuns?.at(-1)?.unpassedSecretScan : null);
     (taskRuntime.builderRuns ??= []).push({
       attempt: taskRuntime.builderAttempt,
       dispatch: dispatchAttempt,
@@ -2077,6 +2095,7 @@ const runAutoUntilStop = async ({
       model: route?.model ?? asked.model ?? null,
       reason: route?.reason ?? null,
       ...(resolved?.tier ? { tier: route?.fallback ? "critical" : resolved.tier } : {}),
+      ...(heldScan ? { unpassedSecretScan: heldScan } : {}),
       ...(interruptedTier ? { tier: interruptedTier } : {}),
       outcome: null,
     });
@@ -2766,6 +2785,8 @@ const runAutoUntilStop = async ({
     state.activeIntegrator = null;
     const task = dag.tasks.find((candidate) => candidate.id === taskId);
     const taskRuntime = state.tasks[taskId];
+    const integrated = taskRuntime.builderRuns?.at(-1);
+    if (integrated) recordUnpassedSecretScan(integrated, result.verification);
     if (!result.verification?.agentStillRunning)
       sayHooks(taskId, teardownWorktree({ worktree: root, setup: config.worktreeSetup }));
     sayModelSwitch(`integrator for ${taskId}`, result.verification?.modelCheck);
@@ -3066,7 +3087,7 @@ const runAutoUntilStop = async ({
     const claimsEarlierLanding = headSha(root) === base && fixer.openLandingClaims({ dag, state, report: fixReport }).length > 0;
     try {
       if (fixReport && (headSha(root) !== base || claimsEarlierLanding)) {
-        const settled = await fixer.settleCloseoutFix({ claimsEarlierLanding, root, config, dag, epicId, headBefore: base, items: fixReport.items, report: fixReport, say, onGateWait: totalGateWait });
+        const settled = await fixer.settleCloseoutFix({ claimsEarlierLanding, root, config, dag, epicId, headBefore: base, items: fixReport.items, report: fixReport, say, onGateWait: totalGateWait, quietHost });
         unproven = settled.unproven;
         failed = settled.failed ?? [];
         ledger = settled.ledger;
@@ -3142,9 +3163,11 @@ const runAutoUntilStop = async ({
         state,
         saveState,
         changedFiles: () => epicChangedFiles(root, epicBase ?? "main"),
-        runChecks: ({ commands, cwd }) => runBaselineChecks({
+        quietHost,
+        runChecks: ({ commands, cwd, skip }) => runBaselineChecks({
           commands,
           cwd,
+          skip,
           timeoutMs: config.baselineTimeoutMs ?? DEFAULT_BASELINE_TIMEOUT_MS,
           say,
           label: "closeout fix gate check",

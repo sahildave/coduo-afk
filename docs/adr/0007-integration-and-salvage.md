@@ -147,6 +147,14 @@ whose full chain is minutes long runs it at the baseline and at closeout
 (`runCloseoutGate` then gates the tip even with no fix commit) instead of once
 per integrated task. `[]` means the task's own checks only.
 
+### `scripts/integrate.mjs`: `const skip = checkGroupSkip({ root, config, gate: 'integration', base: integrationBase, head, since: 'the integration base', say });`
+
+(#42) From `integrationBase`, not the lane's `baseSha`: siblings merged since the
+lane forked were gated by their own integrations, and counting their files would
+run their groups again. A red integration is rolled back, so the base is green.
+A commit made on the run branch by hand is not covered here; the closeout diffs
+from the last green baseline and is.
+
 ### `scripts/integrate.mjs`: `if (!integrationBase || !taskTip) {`
 
 Fail closed and loud, before anything is merged: an empty sha here used to

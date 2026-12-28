@@ -35,8 +35,7 @@ existing manifest minus the task list:
   "baselineChecks": [],
   "worktreeSetup": { "link": ["node_modules"], "copy": [".env.local"], "run": ["pnpm install --frozen-lockfile"] },
   "maxParallel": 5,
-  "agent": { "timeoutMs": 900000, "runtime": "herdr" },
-  "launchStatus": "pre-launch"
+  "agent": { "timeoutMs": 900000, "runtime": "herdr" }
 }
 ```
 
@@ -49,11 +48,64 @@ full chain over it. Use it when the full chain takes minutes and an epic
 integrates many tasks: a break the lighter list misses then surfaces at
 closeout, not at the task that caused it.
 
-`launchStatus` says whether the product has users yet: `pre-launch` or
-`launched`. Any other value is a validate error. A missing key is read as
-`launched`, and validate says so (`launch status: not declared, treated as
-launched`) with a `no_launch_status` warning. The stop forecast prints it in its
-heading.
+`checkGroups` (optional) ties checks to the paths that can affect them, for a
+repository that holds more than one stack:
+
+```yaml
+checkGroups:
+  web:
+    paths: ["web/**"]
+    match: '^cd web && '
+  apple:
+    paths: ["Sources/**", "Tests/**", "Package.swift", "project.yml"]
+    match: '^(swift|xcodegen|xcodebuild)'
+inert: ["docs/**", "*.md"]
+```
+
+`match` is a regular expression over the command text. `paths` takes globs (`**`
+crosses directories, `*` and `?` do not), files and directories. The three
+repo-wide gates skip a grouped check when their diff touches none of its group's
+paths:
+
+| Gate | Diff |
+| --- | --- |
+| baseline | the last green head for these checks, to the head |
+| post-merge | the run branch before the merge, to the merge commit |
+| closeout | the tip that passed before the fix commit, to the head; with no such pass, the last green baseline to the head |
+
+- A check that matches no group always runs. One that matches several runs when
+  any of them changed.
+- A changed file in no group and not `inert` runs every check, and the log names
+  the file. So does a missing base, a failed diff or an empty diff.
+- `inert` paths affect no check. Before listing one, check that no script reads
+  it: a check that reads `docs/harvest.md` needs that file in its group's `paths`,
+  which win over `inert`. The runner's own status and evidence files are always
+  inert.
+- A skipped check is recorded as `skipped` with its reason, never as exit 0.
+- Lane gates do not read this: a task narrows its own `checks`.
+
+No gate runs a skipped check as a backstop, so a path that affects two stacks
+belongs in both groups.
+
+Whether the product has users yet is not configured. It is derived from the
+repository's GitHub Releases, each time `afk validate`, `afk epic` or a merge
+guardrail needs it:
+
+- `launched` when there is a published release that is not a pre-release or a
+  draft, else `pre-launch`.
+- In a monorepo with a tag prefix per app (`calendar/v1.0.0`), an epic whose
+  paths all sit under apps with a release of their own (`calendar/` or
+  `apps/calendar/`; case, `-`, `_` and spaces do not count) is decided from
+  those apps' tags only, and is `launched` if one of them is. Any other path
+  (shared code, or an app that has no release yet) is decided from every release
+  in the repository. `afk validate` reads the paths from the tickets' "Allowed
+  paths", so a ticket without that section counts as touching everything; the
+  merge guardrail reads the diff, leaving out the runner's own status files.
+- `launched` when GitHub cannot be read.
+
+Only GitHub Releases count: a product that ships through the App Store,
+TestFlight or a website and publishes no release reads as `pre-launch`. The stop
+forecast prints the status and its evidence in its heading.
 
 `checks` are deliberately absent from the epic YAML. PLANNER.md 1.6 already
 requires every task to carry the same array as `defaultChecks`; duplicating that
@@ -305,10 +357,11 @@ Both tiers re-run on restart, because the DAG is re-fetched rather than cached.
 
 After the graph, `afk validate` and `afk epic` print every place the run will
 wait for a human, what waits behind it, and the answer recorded in `stops:`.
-Pure code in `scripts/forecast.mjs`: no model, no network.
+Code in `scripts/forecast.mjs`: no model, and no network beyond the read of the
+repository's releases for the launch status in the heading.
 
 ```
-Stop forecast (launch status: pre-launch):
+Stop forecast (launched: release v1.5.0, 2026-11-02):
   #204 gate: before. Parks 3 of 8 tasks (#204, #205, #208). Needs two launches: --task=204, then a plain relaunch. Answer: park.
   #211 gate: after. The epic cannot close until #211 is accepted. Answer: none.
   3 of 8 tasks (38%) cannot start until a human acts. 1 stop unanswered.
@@ -320,8 +373,8 @@ A `gate: before` stop blocks the task and every transitive dependant. A `gate:
 after` stop blocks its dependants only, since the acceptance itself is not work,
 and the epic cannot close until it is accepted. The parked count takes each
 blocked task once across all stops. With no declared gate the section is
-`Stop forecast: no declared stop.` and the same UNATTENDED line, because the
-plan review has not run.
+`Stop forecast (<launch status>): no declared stop.` and the same UNATTENDED
+line, because the plan review has not run.
 
 "Decided now" is not an answer: it is a plan edit that removes the stop, which
 is what the footer's "Deciding now is a plan edit" line says. A `delegate` answer is
@@ -329,7 +382,7 @@ a record only; the line reads "delegated, parks until delegated acceptance
 ships".
 
 `--json` carries the same data as `forecast`: `launchStatus` (`value`,
-`declared`), `stops` (each with `task`, `kind`, `blocks`, `share`, `note`,
+`evidence`), `stops` (each with `task`, `kind`, `blocks`, `share`, `note`,
 `answer`), `parked` (`tasks`, `total`, `share`) and `unanswered`. The launch row
 in `docs/measure` carries it too, and its `humanGates` comes from the same gate
 computation.
@@ -348,7 +401,7 @@ answer" into a refusal:
   request was created.` `afk start` forwards the flag to `afk epic`.
 
 Without the flag neither command refuses on the forecast. Plain `afk validate`
-stays offline and token-free.
+stays token-free.
 
 ### Delegation
 

@@ -34,14 +34,14 @@ whether a branch carries "no work" and may be deleted (`branchWorkAheadOf` in
 wave.mjs) and whether evidence is stale (`markStaleEvidence` in verifier.mjs),
 and an evidence-only branch is somebody's work.
 
-### `scripts/auto.mjs`: `export const baselineRustSkipReason = (root, greenHead, head) => {`
+### `scripts/check-groups.mjs`: `const rustAffected = ({ root, base, head, changed }) => {`
 
-Why a baseline at `head` may skip its Rust checks, or null to run them (#176
-W3). Only when the diff from `greenHead` — the head the same command list last
-went green at — names no Rust-relevant path (`baselineRustRelevant`). Fails
+Whether a baseline at `head` must run its Rust checks (#176 W3). Not when the
+diff from `base` — the head the same command list last went green at — names no
+Rust-relevant path (`baselineRustRelevant`). Fails
 toward running: no green head, a diff git could not produce, or an empty one.
 
-### `scripts/auto.mjs`: `const scriptsAfter = scriptsAt(head) ?? (changed.includes("package.json") ? null : {});`
+### `scripts/check-groups.mjs`: `const scriptsAfter = packageScriptsAt(root, head) ?? (manifestChanged ? null : {});`
 
 `package.json` absent at both ends is a project with no scripts to name.
 
@@ -73,17 +73,18 @@ share the review-at-head test with `--accept`; `sameGreenBaseline` followed (#15
 so the closeout fix gate shares the baseline's rule. Both are re-exported for
 their callers.
 
-### `scripts/lib.mjs`: `export const sameGreenBaseline = (record, { headSha: sha, commands }, isCurrent = (a, b) => a === b) =>`
+### `scripts/lib.mjs`: `export const sameGreenBaseline = (record, { headSha: sha, commands, toolchain }, isCurrent = (a, b) => a === b) =>`
 
 May this start skip the baseline? Only when the last green baseline ran at
 this head — or at a commit the head differs from only by the runner's status
 commits (`isCurrent`, `onlyStatusFlushSince` in `runAuto`) — with this same
-command list, in order. Anything else runs it: no record (a cold start), no
-sha (not a git checkout), a real commit since, or a changed check list. Fails
+command list, in order, and the same toolchain. Anything else runs it: no
+record (a cold start), no sha (not a git checkout), a real commit since, a
+changed check list, or a tool version that changed or could not be read. Fails
 toward running the checks, which costs minutes; skipping wrongly would start
 lanes on a base nobody verified (#145).
 
-### `scripts/auto.mjs`: `const baselineKey = { headSha: headSha(root), commands: baselineChecks };`
+### `scripts/auto.mjs`: `const baselineKey = { headSha: headSha(root), commands: baselineChecks, toolchain };`
 
 The gate runs on every start, cold ones included — an unverified baseline is
 exactly the case it exists to catch. A plan whose first task bootstraps the
@@ -93,6 +94,27 @@ The one exception is a start at the exact commit, with the exact commands,
 that already went green: epic #760 paid ~28 of 160 minutes for three
 baselines, the last two over the same head. The tree was refused above if
 it was dirty, so the head names what the checks would read.
+
+The toolchain is in the key because an Xcode 27.0 → 27.1 upgrade skipped the
+baseline as unchanged, changed 55 snapshot renders, and first showed as builder
+failures 40 minutes later (#75, from #45).
+
+### `scripts/toolchain.mjs`: `export const toolchainVersions = ({ cwd, exec = run }) => {`
+
+The versions the checks themselves would get: the same shell, `PATH` and
+directory, never `process.version`. A tool that is not installed is left out. A
+probe that hangs makes the whole answer null, which matches nothing and records
+nothing: a needless baseline costs minutes, a wrong skip starts lanes on a broken
+base. Read before the checks run, so an upgrade during a gate is not credited to it.
+
+### `scripts/epic.mjs`: `export const withCommittedBaselineTimeout = ({ config, runRoot, branch, say = console.log }) => {`
+
+The config is read before the epic branch is checked out, and under `--worktree`
+from a checkout that never leaves `main`. So an owner who raised the timeout on the
+epic branch saw the relaunch die at the old 600 s (#153). Only this key is taken
+from the branch: the rest of the config has already been validated, reviewed and
+used to build the worktree. A branch config that cannot be read keeps the
+checkout's value and says so; the wrong bound costs one launch, a refusal would too.
 
 ### `scripts/auto.mjs`: `const fixGate = readCloseoutGate(root, normalizeId(dag.epic?.id ?? null));`
 
@@ -105,7 +127,7 @@ closeout's artefact sweep (`isBaselineInertPath`).
 
 ### `scripts/auto.mjs`: `.sort((a, b) => String(b.at ?? "").localeCompare(String(a.at ?? "")));`
 
-Newest first: the Rust skip below diffs from the latest green.
+Newest first: the check-group skip below diffs from the latest green.
 
 ### `scripts/auto.mjs`: `const integratedMerges = new Map(Object.entries(state.tasks ?? {})`
 
@@ -113,10 +135,10 @@ Newest first: the Rust skip below diffs from the latest green.
 on the merged tree, so a relaunch after them need not re-gate the whole of
 it. The merge commit is the one `integratedHead` recorded, nothing else.
 
-### `scripts/auto.mjs`: `const rustSkip = baselineSkipped ? null : baselineRustSkipReason(root, greens[0]?.headSha, baselineKey.headSha);`
+### `scripts/auto.mjs`: `const skipUnaffected = checkGroupSkip({`
 
-(#176 W3) Rust checks are skipped when nothing Rust-relevant changed since
-the latest green for this same list. Computed once, only for a baseline that
+(#176 W3, #42) A check group's checks are skipped when nothing it covers changed
+since the latest green for this same list. Computed once, only for a baseline that
 runs; no green record means every check runs.
 
 ### `scripts/auto.mjs`: `const runBaselineGate = baselineGate ?? (() => withGateLock(`
@@ -135,17 +157,22 @@ environment rerun below: the lock cannot hold back another epic's lanes.
 (#179) A red the deterministic reading pins on the environment — a held
 port, a service not up yet — reruns the whole gate once, through the gate
 lock like any gate, instead of halting for a human who would rerun it and
-see it pass. Anything else halts below exactly as before. The rerun changes
+see it pass. Every red check must read that way (#75): with one real red among
+them the rerun cannot go green. Anything else halts below exactly as before. The rerun changes
 nothing in the tree, and its green counts only for the head that went red.
 
-### `scripts/auto.mjs`: `` const { failures, tail } = baselineExcerpt(`${baseline.stdout ?? ""}${baseline.stderr ?? ""}`); ``
+### `scripts/baseline-report.mjs`: `export const renderRedBaseline = ({ gate, headSha, timeoutMs }) => {`
+
+One message for the whole gate, every red check's line first: shareling #684 took
+five launches to show four red checks, one per launch (#75). The sha ties the red to
+a tree.
 
 Why it failed, not just that it did. This gate halts the whole run
 before a single lane starts, and a bare "baseline check failed" sends
 the operator to re-run it by hand — where it often passes, because the
 orchestrator that was loading the machine has just exited.
 
-### `scripts/auto.mjs`: `say(baseline.timedOut`
+### `scripts/baseline-report.mjs`: `` if (result?.timedOut) return `AUTO: baseline check ${exitWords(result, timeoutMs)} (baselineTimeoutMs): ${command}`; ``
 
 A killed check's tail is whatever it printed last, which is not the cause.
 
@@ -697,10 +724,8 @@ Run every baseline command on `base` in a throwaway detached worktree, the
 way the Runner's baseline gate runs them: the same command list, the same
 `runBaselineChecks` (bounded by `baselineTimeoutMs`, process-group kill), the
 same Infisical session probe first, under the machine-wide gate lock and
-after a quiet host. Two deliberate differences, both toward reporting more:
-it does not stop at the first red (each command runs on its own, so a red
-`test:db` cannot hide behind a red `test:e2e`), and it skips nothing (the
-gate's Rust skip and green-head reuse key on a run's own history).
+after a quiet host. One deliberate difference, toward reporting more: it skips
+nothing (the gate's Rust skip and green-head reuse key on a run's own history).
 
 The worktree is made as a read-only role's is (`createRoleCwd`), with the
 project's `worktreeSetup` applied, so `node_modules` links in as in a lane.
@@ -859,7 +884,8 @@ Fails toward running. A wrong run costs minutes; a wrong skip starts lanes on a 
 
 ### `scripts/baseline-record.mjs`: `export const BASELINE_GREEN_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;`
 
-The machine's tools move under an unchanged commit, and nothing records their versions.
+The machine's tools move under an unchanged commit, and the recorded versions (`toolchainVersions`) cover
+only three of them.
 
 ### `scripts/baseline-record.mjs`: `export const baselineState = ({ results, skipped = [] }) => {`
 
@@ -887,14 +913,15 @@ Checks from several quick merges queue on the gate lock, and each reads the bran
 holds the lock. The first to run tests the newest commit. The rest find a result newer than their own
 start and stop. A check asked for later runs again, so a person can always retest a commit.
 
-### `scripts/main-check.mjs`: `export const greenGateFor = ({ root, sha, commands, now = Date.now() }) => {`
+### `scripts/main-check.mjs`: `export const greenGateFor = ({ root, sha, commands, toolchain, now = Date.now() }) => {`
 
 The latest full gate over these files decides, so a red after a green does not count as green. Lane and
 integration gates are left out: only the baseline and the closeout fix gate run the whole list alone.
 
 A gate counts only if its event says the checkout was `clean`. The event names the committed tree, so a
 gate that passed with a file nobody committed says nothing about the merged commit. An event without
-the field does not count. This fails toward running the check again.
+the field does not count. This fails toward running the check again. The same goes for an event from
+another toolchain, or from before events named theirs.
 
 ### `scripts/preflight.mjs`: `const fetchOriginBase = ({ root, base }) => {`
 
@@ -903,6 +930,6 @@ checks, the checkout still holds the old list: it would report a false red, and 
 the next epic rejects. The commit and its config are read again once the lock is held, because another
 merge can land during the wait. Only `gateLock` comes from the read before the lock.
 
-### `scripts/auto.mjs`: `if (result.status !== 0 || result.timedOut) return { ok: false, command, result, skipped, ran };`
+### `scripts/auto.mjs`: `if (result.status === 0 && !result.timedOut) continue;`
 
 A command can catch the timeout's SIGTERM and exit 0. It did not finish, so it did not pass.

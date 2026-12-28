@@ -404,6 +404,30 @@ test("--worktree runs the whole epic without touching the checkout", { timeout: 
   assert.equal(onBranch(fx, "file-302.txt").status, 0, output);
 });
 
+test("a relaunch uses the baselineTimeoutMs committed on the epic branch, not the checkout's (#75)", { timeout: 300_000 }, (t) => {
+  const fx = fixture(payloadFor(UNGATED_BODY, [CHILD(301, "Provision"), CHILD(302, "Widget")]));
+  t.after(() => rmSync(fx.dir, { recursive: true, force: true }));
+  const slowBaseline = { ...readConfig(fx.repo), baselineChecks: ["sleep 1"], baselineTimeoutMs: 200 };
+  writeConfig(fx.repo, slowBaseline);
+  fx.git("add", ".");
+  fx.git("commit", "-m", "a baseline slower than its bound");
+
+  const first = epic(fx, ["--worktree"]);
+  assert.equal(first.status, 1, `${first.stdout}\n${first.stderr}`);
+  assert.match(first.stdout, /baseline check timed out after 0\.2s/, "fixture precondition: the first launch hit the bound");
+
+  const runRoot = join(fx.epics, readdirSync(fx.epics)[0], basename(fx.repo));
+  writeConfig(runRoot, { ...slowBaseline, baselineTimeoutMs: 60_000 });
+  const committed = spawnSync("git", ["commit", "-qam", "raise baselineTimeoutMs"], { cwd: runRoot, encoding: "utf8" });
+  assert.equal(committed.status, 0, committed.stderr);
+
+  const relaunch = epic(fx, ["--worktree"]);
+  const output = `${relaunch.stdout}\n${relaunch.stderr}`;
+  assert.match(output, /EPIC: baselineTimeoutMs is 60000, as committed on /);
+  assert.match(output, /baseline attempt 1 at [0-9a-f]{12}: 1 check\(s\), each stopped after 60s/);
+  assert.equal(relaunch.status, 0, output);
+});
+
 test("--worktree --base: the base branch's worktreeSetup reaches the epic worktree and every lane", { timeout: 300_000 }, (t) => {
   const fx = fixture(payloadFor(UNGATED_BODY, [CHILD(301, "Provision"), CHILD(302, "Widget")]));
   t.after(() => rmSync(fx.dir, { recursive: true, force: true }));

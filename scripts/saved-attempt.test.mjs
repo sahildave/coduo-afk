@@ -46,13 +46,13 @@ process.stdin.on("end", () => {
 });
 `;
 
-const fixture = (t, { redRuns = 0, output = "", hang = false, protectedEdit = false, agent = {}, setup = null, pr = null } = {}) => {
+const fixture = (t, { redRuns = 0, output = "", hang = false, protectedEdit = false, agent = {}, setup = null, pr = null, checkName = "check.sh", checks = (check) => [check] } = {}) => {
   const base = realpathSync(mkdtempSync(join(tmpdir(), "afk-saved-attempt-")));
   const [repo, bin, scratch] = ["repo", "bin", "scratch"].map((name) => join(base, name));
   for (const dir of [repo, bin, scratch]) mkdirSync(dir);
   writeFileSync(join(bin, "claude"), FAKE_BUILDER);
   chmodSync(join(bin, "claude"), 0o755);
-  const check = join(scratch, "check.sh");
+  const check = join(scratch, checkName);
   writeFileSync(join(scratch, "output"), `${output}\n`);
   writeFileSync(check, [
     "#!/bin/sh",
@@ -68,7 +68,7 @@ const fixture = (t, { redRuns = 0, output = "", hang = false, protectedEdit = fa
   writeFileSync(join(repo, "old.txt"), "old\n");
   writeFileSync(join(repo, "AGENTS.md"), "rules\n");
   writeConfig(repo, {
-    maxParallel: 1, defaultChecks: [check], baselineChecks: [],
+    maxParallel: 1, defaultChecks: checks(check), baselineChecks: [],
     agent: { runtime: "direct", timeoutMs: 20_000, ...agent },
     ...(setup ? { worktreeSetup: setup } : {}),
     ...(pr ? { pr } : {}),
@@ -93,7 +93,7 @@ const fixture = (t, { redRuns = 0, output = "", hang = false, protectedEdit = fa
   const statePath = join(repo, ".afk", "state.json");
   const state = () => JSON.parse(readFileSync(statePath, "utf8"));
   return {
-    repo, state,
+    repo, state, check,
     start: git(repo, "rev-parse", "HEAD"),
     task: () => state().tasks[ID],
     log: () => readFileSync(join(repo, ".afk", "agent-auto.log"), "utf8"),
@@ -286,6 +286,92 @@ test("under pr: each a saved attempt is on origin, and no branch there holds it"
   assert.ok(origin.refs().includes(saved), `no ${saved} on origin: ${origin.refs()}\n${fx.log()}`);
   assert.equal(origin.git("show", `${saved}:feature.test.ts`), "89 minutes of work");
   assert.equal(origin.git("branch", "--contains", saved), "");
+});
+
+const SECRET_SCAN = "secret-scan.sh";
+const GITLEAKS_FOUND = "tests passed\n10:12AM WRN leaks found: 1";
+const FAILS_ONCE_RETRIED = "test ! -e second.txt";
+const heldBack = (ref) => new RegExp(`did not push ${ref} to origin, so only this machine has it: the secret scan \\S+ has not passed on this work`);
+const attemptsOn = (refs) => refs.filter((ref) => ref.startsWith("refs/afk/attempts/"));
+
+for (const [what, options] of [
+  ["the secret scan", { checkName: SECRET_SCAN, output: CODE_RED }],
+  ["a check whose output is a scanner's finding", { output: GITLEAKS_FOUND }],
+])
+  test(`under pr: each an attempt that failed ${what} is saved here, not pushed, and the log says why`, async (t) => {
+    const fx = fixture(t, { redRuns: 99, pr: "each", agent: { maxBuilderRetries: 0 }, ...options });
+    const origin = fx.origin();
+    await fx.run();
+    assert.equal(git(fx.repo, "show", `${fx.firstSave()}:feature.test.ts`), "89 minutes of work");
+    assert.deepEqual(attemptsOn(origin.refs()), []);
+    assert.match(fx.log(), heldBack(fx.firstSave()));
+  });
+
+test("a retry built on work that failed the secret scan is not pushed either when it stops before the scan", async (t) => {
+  const fx = fixture(t, {
+    redRuns: 1, output: CODE_RED, pr: "each", agent: { maxBuilderRetries: 1 },
+    checkName: SECRET_SCAN, checks: (scan) => [FAILS_ONCE_RETRIED, scan],
+  });
+  const origin = fx.origin();
+  await fx.run();
+  assert.equal(fx.builds()[1].foundEarlierWork, true);
+  assert.equal(fx.checkRuns(), 1, "the retry reached the scan");
+  assert.equal(fx.savedRefs().length, 2);
+  assert.deepEqual(attemptsOn(origin.refs()), []);
+});
+
+test("a retry that passes the secret scan and fails another check is pushed", async (t) => {
+  const fx = fixture(t, {
+    redRuns: 1, output: CODE_RED, pr: "each", agent: { maxBuilderRetries: 1 },
+    checkName: SECRET_SCAN, checks: (scan) => [scan, FAILS_ONCE_RETRIED],
+  });
+  const origin = fx.origin();
+  await fx.run();
+  assert.deepEqual(attemptsOn(origin.refs()), fx.savedRefs().filter((ref) => ref !== fx.firstSave()));
+  assert.equal(attemptsOn(origin.refs()).length, 1, fx.log());
+});
+
+test("under pr: each work whose secret scan failed at the post-merge gate is not pushed when its lane is rebuilt", async (t) => {
+  const fx = fixture(t, { pr: "each" });
+  const origin = fx.origin();
+  await fx.run({
+    integrate: async ({ root, onPid }) => {
+      const integrationBase = git(root, "rev-parse", "HEAD");
+      onPid(null, integrationBase);
+      return {
+        outcome: "integration_failed", integrationBase, failureReason: "check failed: gitleaks detect", checkRerun: true, removed: [],
+        verification: { passed: false, checks: [{ command: "gitleaks detect", code: 1, output: "leaks found: 1" }], checkReruns: [] },
+      };
+    },
+  });
+  assert.equal(fx.task().lifecycle, "integration_failed", fx.log());
+  git(fx.task().worktree, "commit", "-q", "--allow-empty", "-m", "a commit on top, which no verification note covers");
+  fx.reset();
+  await fx.run();
+  assert.equal(git(fx.repo, "show", `${fx.firstSave()}:feature.test.ts`), "89 minutes of work");
+  assert.deepEqual(attemptsOn(origin.refs()), []);
+  assert.match(fx.log(), new RegExp(`did not push ${fx.firstSave()} to origin.*gitleaks detect`));
+});
+
+test("under pr: each a rebuild from work whose secret scan failed post-merge is not pushed when it fails another check", async (t) => {
+  const fx = fixture(t, { pr: "each", agent: { maxBuilderRetries: 0 } });
+  const origin = fx.origin();
+  await fx.run({
+    integrate: async ({ root, onPid }) => {
+      const integrationBase = git(root, "rev-parse", "HEAD");
+      onPid(null, integrationBase);
+      return {
+        outcome: "integration_failed", integrationBase, failureReason: "check failed: gitleaks detect", checkRerun: true, removed: [],
+        verification: { passed: false, checks: [{ command: "gitleaks detect", code: 1, output: "leaks found: 1" }], checkReruns: [] },
+      };
+    },
+  });
+  git(fx.task().worktree, "commit", "-q", "--allow-empty", "-m", "a commit on top, which no verification note covers");
+  writeFileSync(fx.check, `#!/bin/sh\necho "${CODE_RED}" >&2\nexit 1\n`);
+  fx.reset();
+  await fx.run();
+  assert.ok(fx.savedRefs().length >= 2, fx.log());
+  assert.deepEqual(attemptsOn(origin.refs()), [], fx.log());
 });
 
 test("without pr: each a saved attempt stays in this clone, like the epic branch", async (t) => {

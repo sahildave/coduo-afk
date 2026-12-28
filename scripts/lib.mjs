@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { describeAnswers } from "./tier-router.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import { loadavg } from "node:os";
+import { stripVTControlCharacters } from "node:util";
 import { parseYamlSubset } from "./epic-spec.mjs";
 
 export const root = process.cwd();
@@ -199,6 +200,7 @@ const parseConfig = (text) => {
   validateLandConfig(config);
   validateMergeChecksConfig(config);
   validateCloudConfig(config);
+  validateCheckGroupsConfig(config);
   return config;
 };
 
@@ -257,6 +259,37 @@ export const validateMergeChecksConfig = (config) => {
       if (check[field] !== undefined && !isText(check[field])) {
         throw new Error(`${where}: \`${key}.${field}\` must be text, got ${JSON.stringify(check[field])}.`);
       }
+    }
+  }
+};
+
+const compiles = (pattern) => {
+  try {
+    return Boolean(new RegExp(pattern));
+  } catch {
+    return false;
+  }
+};
+export const validateCheckGroupsConfig = (config) => {
+  const where = ".afk-setup/config.yaml";
+  if (Object.hasOwn(config ?? {}, "inert") && !(Array.isArray(config.inert) && config.inert.every(isText))) {
+    throw new Error(`${where}: \`inert\` must be a list of paths, got ${JSON.stringify(config.inert)}.`);
+  }
+  if (!Object.hasOwn(config ?? {}, "checkGroups")) return;
+  const groups = config.checkGroups;
+  if (groups === null || typeof groups !== "object" || Array.isArray(groups)) {
+    throw new Error(`${where}: \`checkGroups:\` must be a mapping of group names.`);
+  }
+  for (const [name, group] of Object.entries(groups)) {
+    const key = `checkGroups.${name}`;
+    if (group === null || typeof group !== "object" || Array.isArray(group) || Object.keys(group).some((field) => !["paths", "match"].includes(field))) {
+      throw new Error(`${where}: \`${key}\` must be a mapping with two keys, paths and match.`);
+    }
+    if (!isTextList(group.paths)) {
+      throw new Error(`${where}: \`${key}.paths\` must be a list of paths, got ${JSON.stringify(group.paths)}.`);
+    }
+    if (!isText(group.match) || !compiles(group.match)) {
+      throw new Error(`${where}: \`${key}.match\` must be a regular expression, got ${JSON.stringify(group.match)}.`);
     }
   }
 };
@@ -937,8 +970,11 @@ export const onlyStatusFlushSince = (root, recorded, head, inert = isStatusFlush
   return commits.length > 0 && commits.every((changes) => isStatusFlushCommit(changes, inert));
 };
 
-export const sameGreenBaseline = (record, { headSha: sha, commands }, isCurrent = (a, b) => a === b) =>
+export const sameToolchain = (a, b) => Boolean(a && b) && JSON.stringify(a) === JSON.stringify(b);
+
+export const sameGreenBaseline = (record, { headSha: sha, commands, toolchain }, isCurrent = (a, b) => a === b) =>
   Boolean(record && sha && record.headSha && isCurrent(record.headSha, sha))
+  && sameToolchain(record.toolchain, toolchain)
   && JSON.stringify(record.commands ?? null) === JSON.stringify(commands);
 
 export const judgementOf = (verifier) => verifier?.judgement ?? verifier?.recommendation ?? null;
@@ -1029,17 +1065,31 @@ export const builderFailureReason = (verification) => {
   return `${checkFailureReason(failed)}${exit}`;
 };
 
-const TAP_FAILURE_LINE = /^\s*not ok\b/;
+const FAILED_TEST_LINES = [
+  /^\s*not ok\b/,
+  /^\s*(?:FAIL|FAILED)\s+\S/,
+  /^\s*--- FAIL:/,
+  /^\s*[✘✖×✗]\s+\S/,
+  /^\s*● .+ › /,
+  /^\s*test .+ \.\.\. FAILED$/,
+  /^\s*Test [Cc]ase .+ failed\b/,
+  /\bTest .+ (?:failed after|recorded an issue)\b/,
+];
 const ERROR_LINE = /: error:/;
 const BASELINE_FAILURE_CAP = 20;
 const BASELINE_TAIL_LINES = 25;
 
+const isFailedTestLine = (line) => FAILED_TEST_LINES.some((pattern) => pattern.test(line));
+const outputLines = (output) => (output ? stripVTControlCharacters(output).trimEnd().split("\n").map((line) => line.trimEnd()) : []);
+
+export const failingTests = (output) =>
+  [...new Set(outputLines(output).filter(isFailedTestLine))].slice(0, BASELINE_FAILURE_CAP);
+
 export const baselineExcerpt = (output) => {
-  const lines = output ? output.trimEnd().split("\n") : [];
-  const tap = lines.filter((line) => TAP_FAILURE_LINE.test(line));
-  const errors = lines.filter((line) => !TAP_FAILURE_LINE.test(line) && ERROR_LINE.test(line));
+  const lines = outputLines(output);
+  const errors = lines.filter((line) => !isFailedTestLine(line) && ERROR_LINE.test(line));
   return {
-    failures: [...tap, ...errors].slice(0, BASELINE_FAILURE_CAP),
+    failures: [...failingTests(output), ...errors].slice(0, BASELINE_FAILURE_CAP),
     tail: lines.slice(-BASELINE_TAIL_LINES),
   };
 };

@@ -9,7 +9,8 @@ import { fixerReportPath, needsHuman, readCloseoutGate } from "./fixer.mjs";
 import { globToRegExp, isReviewInertChange, normalizeId, onlyStatusFlushSince, reviewIsCurrentAt, run, shellQuote } from "./lib.mjs";
 import { checkStates, ciBeforeStatusCommits, noCheckRan } from "./merge-checks.mjs";
 import { findEpicPr } from "./pr.mjs";
-import { readChecksAt, readIssueBody, readRepoName } from "./gh-rest.mjs";
+import { readChecksAt, readIssueBody, readReleases, readRepoName } from "./gh-rest.mjs";
+import { configuredLaunchStatus, deriveLaunchStatus, renderLaunchStatus } from "./launch-status.mjs";
 import { readVerifierReport } from "./verifier.mjs";
 import { describeWaiver, findingId, ownerCleared, readFates } from "./fate.mjs";
 
@@ -493,15 +494,18 @@ const SCREENSHOT_MAX_BUFFER = 256 * 1024 * 1024;
 
 const launchStatus = (c) => {
   const name = "launch-status";
-  const status = c.config?.launchStatus;
-  if (status === undefined || status === null) return fail(name, "`launchStatus` is not declared");
-  if (status === "pre-launch") return pass(name, "pre-launch");
-  if (status !== "launched") return fail(name, `\`launchStatus: ${status}\` is neither pre-launch nor launched`);
+  const paths = c.diffPaths();
+  const launch = deriveLaunchStatus({ releases: () => readReleases({ repo: c.repo(), exec: c.gh, cwd: c.root }), paths });
+  const configured = configuredLaunchStatus(c.config, launch);
+  const status = renderLaunchStatus(launch);
+  if (launch.value === "pre-launch") {
+    return pass(name, configured ? `${status} (the deprecated \`launchStatus: ${configured}\` in config is ignored)` : status);
+  }
   const merge = c.config?.merge ?? {};
-  if (!merge.healthProbe) return fail(name, "launched, and no `merge.healthProbe` is declared");
-  if (!Array.isArray(merge.userFacing) || !merge.userFacing.length) return fail(name, "launched, and no `merge.userFacing` is declared");
-  const facing = c.diffPaths().filter((path) => matchesAny(merge.userFacing, path));
-  if (!facing.length) return pass(name, "launched; no changed path is user-facing");
+  if (!merge.healthProbe) return fail(name, `${status}, and no \`merge.healthProbe\` is declared`);
+  if (!Array.isArray(merge.userFacing) || !merge.userFacing.length) return fail(name, `${status}, and no \`merge.userFacing\` is declared`);
+  const facing = paths.filter((path) => matchesAny(merge.userFacing, path));
+  if (!facing.length) return pass(name, `${status}; no changed path is user-facing`);
   const baselines = Array.isArray(merge.screenshotBaselines) ? merge.screenshotBaselines : [];
   const problems = [];
   const measured = [];
@@ -526,10 +530,10 @@ const launchStatus = (c) => {
     if (!(diff.share <= MAX_PIXEL_SHARE)) problems.push(`${path}: ${diff.reason}, above 1%`);
     else measured.push(`${path}: ${diff.reason}`);
   }
-  if (!problems.length) return pass(name, `launched; every user-facing change is a baseline within 1% (${measured.join("; ")})`);
+  if (!problems.length) return pass(name, `${status}; every user-facing change is a baseline within 1% (${measured.join("; ")})`);
   const waiver = c.waiver ?? c.state?.userFacingWaiver ?? null;
-  if (waiver?.reason) return pass(name, `launched; user-facing change waived at launch: "${waiver.reason}"`);
-  return fail(name, `launched; ${problems.join("; ")}`);
+  if (waiver?.reason) return pass(name, `${status}; user-facing change waived at launch: "${waiver.reason}"`);
+  return fail(name, `${status}; ${problems.join("; ")}`);
 };
 
 const walkthrough = (c) => {
