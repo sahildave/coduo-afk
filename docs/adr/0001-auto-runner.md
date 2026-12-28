@@ -468,7 +468,8 @@ already kept leaves the wait alone.
 ### `scripts/auto.mjs`: `if (worktreeGone && (verification || tip === state.tasks[id].commitSha)) continue;`
 
 A branch whose worktree was deleted is kept too, or the next builder would reset it.
-A verified one is left to the `ready_to_integrate` block below.
+It is skipped instead, and left as it is, when it carries a lane note, verified or not, or
+its tip is the task's recorded commit: that lane already ended and its outcome is in state.
 
 ### `scripts/auto.mjs`: `if (lifecycleOf(task, state) === "no-op") {`
 
