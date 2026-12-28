@@ -1220,3 +1220,11 @@ human looking for a broken assertion that does not exist. What a timeout
 proves is that the tip is UNVERIFIED, not that it is broken — so the
 sentence says which, and the status stays `failed` because a check that
 did not pass is not a pass.
+
+### `scripts/fixer.mjs`: `const greenIntegrationFor = ({ root, state, gate, head, commands, toolchain }) => {`
+
+The last task to integrate runs the post-merge chain over the merge commit, and minutes later the closeout tip gate ran the same commands over the same tree (epic #160, 2026-12-27: task 15 passed its post-merge selftest at 12:59:58 and the tip gate spent the next 8.5 minutes repeating it). The gate now takes that green as its own. The worse error is calling an untested tree green, so every doubt re-runs the chain: a commit since that is not runner bookkeeping, a different or unreadable toolchain, a chain command the integration skipped, failed or passed only on its rerun, a command that ran longer there than `baselineTimeoutMs` (this gate would have killed it and called the tip unverified), or a red closeout gate newer than the integration. The record's toolchain is probed under the post-merge gate's own PATH (`postMergeEnv`, the runner's Node first), so a host whose PATH Node differs from the runner's never matches the closeout probe and always re-runs.
+
+### `scripts/lib.mjs`: `export const greenIntegrationRecord = ({ taskId, headSha: sha, checks, checkReruns = [], toolchain, at = new Date().toISOString() }) => {`
+
+A command that went red and then green on the post-merge gate's one rerun is good enough to pass the task, but it is left out of this record: the closeout gate is the second look at a flaky check, and reusing a rerun's green would remove it.

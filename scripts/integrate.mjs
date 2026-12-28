@@ -64,6 +64,8 @@ const launchFailureOf = ({ runtime, result, raw, rateLimited }) => {
   };
 };
 
+export const postMergeEnv = () => ({ ...process.env, PATH: `${process.execPath.replace(/\/node$/, '')}:${process.env.PATH}` });
+
 export const postMergeChecks = (task, config) => [
   ...new Set([...task.checks, ...(config.integrationChecks ?? config.baselineChecks ?? config.defaultChecks ?? [])]),
 ];
@@ -240,7 +242,7 @@ export const runIntegration = async ({ root, config, epic = null, say = console.
     const runCheck = async (commandText) => checkResult(commandText, await runAsync(commandText, {
       cwd: root,
       timeout: checkTimeout,
-      env: { ...process.env, PATH: `${process.execPath.replace(/\/node$/, '')}:${process.env.PATH}` },
+      env: postMergeEnv(),
     }), checkTimeout);
     await withGateLock({ root, config, epic, kind: 'integration', say }, async ({ lockWaitS }) => {
       onGateWait({ lockWaitS });

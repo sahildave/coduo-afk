@@ -30,6 +30,7 @@ import { findingId } from "./fate.mjs";
 import { runAuto } from "./auto.mjs";
 import { epicToDag } from "./epic.mjs";
 import { measurePath } from "./measure.mjs";
+import { greenIntegrationRecord } from "./lib.mjs";
 import { holdGateLock, isolateEnv, readConfig, writeConfig } from "./test-helpers.mjs";
 import { freePort } from "./free-port.mjs";
 
@@ -1157,6 +1158,98 @@ const baselineGateFixture = (t) => {
   });
   return { root, commands, green: lastGreenBaseline, said, ran, commit, gate };
 };
+
+const integrationGateFixture = (t) => {
+  const fx = baselineGateFixture(t);
+  const green = { taskId: "15", headSha: fx.green.headSha, commands: [...fx.commands, "npm run task-check"], toolchain: fx.green.toolchain, at: "2026-12-27T12:59:58.000Z", slowestMs: 480_000 };
+  const gate = ({ integration = {}, outcome = { ok: true } } = {}) => runCloseoutGate({
+    root: fx.root,
+    config: { baselineChecks: fx.commands },
+    epicId: "160",
+    headBefore: headOf(fx.root),
+    force: true,
+    state: { lastGreenIntegration: { ...green, ...integration } },
+    runChecks: async (args) => { fx.ran.push(args.commands); return outcome; },
+    say: (line) => fx.said.push(line),
+  });
+  return { ...fx, green, gate };
+};
+
+test("a green post-merge gate over the same tree is the closeout gate's pass, and the log names its task", async (t) => {
+  const fx = integrationGateFixture(t);
+  const gate = await fx.gate();
+  assert.deepEqual(fx.ran, [], "the last integration had just run these commands over this tree");
+  assert.equal(gate.status, "passed");
+  assert.equal(gate.source, "integration");
+  assert.equal(gate.sourceTask, "15");
+  assert.equal(gate.fixSha, fx.green.headSha);
+  assert.equal(gate.ranAt, fx.green.at);
+  assert.deepEqual(gate.checks, fx.commands);
+  assert.deepEqual(readCloseoutGate(fx.root, "160"), gate, "the pass is on disk for the next reader");
+  assert.match(fx.said.join("\n"), new RegExp(`reused the green post-merge gate of task 15 at ${fx.green.headSha.slice(0, 12)}`));
+  assert.match(renderCloseoutGateLine(gate), /the post-merge gate of task 15 ran the same 2 check\(s\)/);
+});
+
+test("status commits on top of the last integration keep its reuse, and a real change ends it", async (t) => {
+  const fx = integrationGateFixture(t);
+  fx.commit("docs/progress/160.md");
+  const kept = await fx.gate();
+  assert.deepEqual(fx.ran, []);
+  assert.equal(kept.source, "integration");
+  assert.match(renderCloseoutGateLine(kept), /Reused at .*only runner status commits since/);
+
+  fx.commit("src/app.ts");
+  const rerun = await fx.gate();
+  assert.deepEqual(fx.ran, [fx.commands], "a commit that changes the tree is not what the integration tested");
+  assert.equal(rerun.source, undefined);
+  assert.equal(rerun.fixSha, headOf(fx.root));
+});
+
+test("a post-merge gate that did not pass every baseline command first time is not reused", async (t) => {
+  for (const [why, integration] of [
+    ["it skipped or reran one", { commands: ["npm run lint"] }],
+    ["it recorded none", { commands: [] }],
+    ["its toolchain differs", { toolchain: { node: "v0.0.0" } }],
+    ["it has no toolchain", { toolchain: null }],
+    ["it has no head", { headSha: null }],
+    ["a command ran longer there than this gate allows", { slowestMs: 14 * 60_000 }],
+    ["a command's duration is unknown", { slowestMs: null }],
+  ]) {
+    const fx = integrationGateFixture(t);
+    const gate = await fx.gate({ integration });
+    assert.deepEqual(fx.ran, [fx.commands], why);
+    assert.equal(gate.source, undefined, why);
+  }
+});
+
+test("a red closeout gate after the last integration outweighs it", async (t) => {
+  const fx = integrationGateFixture(t);
+  const red = await runCloseoutGate({
+    root: fx.root, config: { baselineChecks: fx.commands }, epicId: "160", headBefore: headOf(fx.root), force: true, reuse: false,
+    runChecks: async () => ({ ok: false, command: "npm test", result: { status: 1, stdout: "", stderr: "1 failing" } }),
+    say: () => {},
+  });
+  assert.equal(red.status, "failed");
+  fx.commit("docs/progress/160.md");
+  const gate = await fx.gate();
+  assert.deepEqual(fx.ran, [fx.commands], "the red is newer than the integration's green");
+  assert.equal(gate.source, undefined);
+});
+
+test("the green integration record holds only commands that passed first time", () => {
+  const record = greenIntegrationRecord({
+    taskId: 15, headSha: "abc", toolchain: { node: "v22" }, at: "2026-12-27T12:59:58.000Z",
+    checks: [
+      { command: "npm run lint", code: 0, durationMs: 4_000 },
+      { command: "npm test", code: 0, durationMs: 90_000 },
+      { command: "cargo test", skipped: true, code: null },
+      { command: "npm run e2e", code: 1 },
+    ],
+    checkReruns: [{ command: "npm test", passed: true }],
+  });
+  assert.deepEqual(record, { taskId: "15", headSha: "abc", toolchain: { node: "v22" }, at: "2026-12-27T12:59:58.000Z", commands: ["npm run lint"], slowestMs: 4_000 });
+  assert.equal(greenIntegrationRecord({ taskId: 15, headSha: "abc", toolchain: null, checks: [{ command: "npm test", code: 0 }] }).slowestMs, null);
+});
 
 test("a green baseline at the same head and commands is the closeout gate's pass, and the log names it (#150)", async (t) => {
   const fx = baselineGateFixture(t);
