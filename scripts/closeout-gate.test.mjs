@@ -1645,3 +1645,47 @@ test("an archived landing that is not on the branch is not carried over (#20)", 
   gitIn(repo, "reset", "-q", "--hard", `${state.tasks["205"].landedSha}^`);
   assert.deepEqual(archivedLandings({ root: repo, epicId: "203", dag }), {});
 });
+
+test("with check groups, a gate that went red is not skipped against the older green baseline (#42, #150)", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "afk-gate-groups-red-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  seedRepo(root);
+  const commands = ["npm run lint", "npm test"];
+  const config = {
+    baselineChecks: commands,
+    checkGroups: { lint: { paths: ["lint/**"], match: "lint" }, test: { paths: ["src/**"], match: "^npm test" } },
+  };
+  const state = { lastGreenBaseline: { headSha: headOf(root), commands, toolchain: toolchainVersions({ cwd: root }), at: "2026-12-27T10:00:00.000Z" } };
+  const ran = [];
+  const commit = (path) => {
+    mkdirSync(join(root, path, ".."), { recursive: true });
+    writeFileSync(join(root, path), "changed\n");
+    gitIn(root, "add", "-A");
+    gitIn(root, "commit", "-qm", path);
+  };
+  const gate = (baseline = {}) => runCloseoutGate({
+    root,
+    config,
+    epicId: "150",
+    headBefore: headOf(root),
+    force: true,
+    state: { lastGreenBaseline: { ...state.lastGreenBaseline, ...baseline } },
+    runChecks: async ({ commands: list, skip }) => {
+      const skipped = [];
+      for (const command of list) {
+        const reason = skip?.(command);
+        if (reason) { skipped.push({ command, reason }); continue; }
+        ran.push(command);
+        if (command === "npm test") return { ok: false, command, skipped, result: { status: 1, stdout: "", stderr: "boom" } };
+      }
+      return { ok: true, skipped };
+    },
+    say: () => {},
+  });
+  const first = await gate({ commands: [] });
+  assert.equal(first.status, "failed");
+  commit("docs/progress/150.md");
+  const again = await gate();
+  assert.ok(ran.filter((command) => command === "npm test").length >= 2, "the check that went red must run again");
+  assert.equal(again.status, "failed", "a red check skipped against an older green baseline must not read as passed");
+});

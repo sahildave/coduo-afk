@@ -75,6 +75,9 @@ export const checkGroupSkip = ({ root, config, gate, base, head, since, say = ()
   };
 };
 
+export const redOutweighsBaseline = (gate, baseline) =>
+  gate?.status === "failed" && !(Date.parse(baseline?.at) > Date.parse(gate.ranAt));
+
 export const closeoutDiffBase = ({ root, state, gate, headBefore, head, commands, toolchain }) => {
   const sameTree = (from, to) => onlyStatusFlushSince(root, from, to, isBaselineInertPath);
   const provenAt = (record, sha) => sameGreenBaseline(record, { headSha: sha, commands, toolchain }, sameTree);
@@ -83,6 +86,7 @@ export const closeoutDiffBase = ({ root, state, gate, headBefore, head, commands
     return { base: headBefore, since: "the closeout tip that passed" };
   }
   const baseline = state?.lastGreenBaseline;
+  if (redOutweighsBaseline(gate, baseline)) return { base: null, since: null };
   return sameGreenBaseline(baseline, { headSha: head, commands, toolchain }, () => true)
     ? { base: baseline.headSha, since: "the green baseline" }
     : { base: null, since: null };

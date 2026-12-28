@@ -219,7 +219,10 @@ test("the closeout diffs only from a tree that is proven green for the same chec
   const passed = { status: "passed", fixSha: headBefore, checks: ALL, toolchain };
   const baseFor = (over) => closeoutDiffBase({ root: repo, state, gate: passed, headBefore, head, commands: ALL, toolchain, ...over }).base;
   assert.equal(baseFor({}), headBefore);
-  assert.equal(baseFor({ gate: { ...passed, status: "failed" } }), green, "a red tip is no base, so its broken Package.swift stays in the diff");
+  const red = { ...passed, status: "failed", ranAt: "2026-12-27T12:00:00.000Z" };
+  assert.equal(baseFor({ gate: red }), null, "a gate that went red after the green baseline outweighs it, so every check runs");
+  const newerGreen = { lastGreenBaseline: { ...state.lastGreenBaseline, at: "2026-12-27T13:00:00.000Z" } };
+  assert.equal(baseFor({ gate: red, state: newerGreen }), green, "a red tip is no base, so its broken Package.swift stays in the diff");
   assert.equal(baseFor({ gate: null }), green);
   assert.equal(baseFor({ gate: { ...passed, toolchain: { node: "v0" } } }), green);
   assert.equal(baseFor({ headBefore: head }), green, "a tip with no fix commit is measured from the baseline");

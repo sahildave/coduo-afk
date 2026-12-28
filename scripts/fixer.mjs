@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { atomicWrite, baselineCommands, isBookkeeping, isProtectedPath, pathAllowed, run, shellQuote, buildAgentCommand, CHECK_TIMEOUT_EXIT_CODE, DEFAULT_BASELINE_TIMEOUT_MS, withTimeBudget, checkFailed, details, ensureDir, headSha, isReviewInertChange, isStatusFlushPath, lifecycleOf, normalizeId, onlyStatusFlushSince, runAsync, sameGreenBaseline } from "./lib.mjs";
 import { reportText } from "./agent-stats.mjs";
 import { modelCheck } from "./model-check.mjs";
-import { checkGroupSkip, closeoutDiffBase } from "./check-groups.mjs";
+import { checkGroupSkip, closeoutDiffBase, redOutweighsBaseline } from "./check-groups.mjs";
 import { recordGate } from "./measure.mjs";
 import { quietHostLoad, recordGateWait, waitForQuietHost, withGateLock } from "./gate-lock.mjs";
 import { classifyGateFailure, earnsGateRerun, recordGateRerun } from "./supervisor.mjs";
@@ -805,8 +805,7 @@ const greenBaselineFor = ({ root, state, gate, head, commands, toolchain }) => {
   const baseline = state?.lastGreenBaseline;
   const sameTree = (from, to) => onlyStatusFlushSince(root, from, to, isBaselineInertPath);
   if (baseline?.skipped?.length || !sameGreenBaseline(baseline, { headSha: head, commands, toolchain }, sameTree)) return null;
-  const redSinceBaseline = gate?.status === "failed" && sameTree(gate.fixSha, head)
-    && !(Date.parse(baseline.at) > Date.parse(gate.ranAt));
+  const redSinceBaseline = redOutweighsBaseline(gate, baseline) && sameTree(gate.fixSha, head);
   return redSinceBaseline ? null : baseline;
 };
 
