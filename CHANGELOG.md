@@ -2,6 +2,9 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **The closeout gate no longer re-tests the tree the last integration just tested (2026-12-28).**
+  When the branch tip is still the last task's merge commit, give or take runner status commits, the closeout fix gate reuses that task's green post-merge gate instead of running the chain again: `AUTO: closeout fix gate reused the green post-merge gate of task <id> at <sha>`. It reuses only when the toolchain is the same and every command of the chain passed there first time; a skipped, failed or rerun command, a real commit since, or a newer red closeout gate runs the chain as before. `.afk/fixer/<epic>/gate.json` then has `source: "integration"` and `sourceTask`, and `.afk/state.json` gains `lastGreenIntegration`. No config change.
+
 - **BREAKING: wave mode is removed (2026-12-28).**
   `afk wave validate`, `afk wave run`, `afk wave accept` and `afk wave stop` are gone, with `docs/wave-mode.md`. `afk wave` now answers as an unknown command. Run a set of tickets as an epic with `afk epic <issue>`, or a hand-written DAG with `afk auto --dag=<file>`. A task directory's `.wave-log.json` and `docs/afk-runs/wave-NN.md` digests are no longer read or written; nothing deletes the ones you have. `afk usage` still attributes old wave transcripts. No config change.
 

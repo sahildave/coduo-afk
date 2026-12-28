@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
-import { atomicWrite, baselineCommands, isBookkeeping, isProtectedPath, pathAllowed, run, shellQuote, buildAgentCommand, CHECK_TIMEOUT_EXIT_CODE, DEFAULT_BASELINE_TIMEOUT_MS, withTimeBudget, checkFailed, details, ensureDir, headSha, isReviewInertChange, isStatusFlushPath, lifecycleOf, normalizeId, onlyStatusFlushSince, runAsync, sameGreenBaseline } from "./lib.mjs";
+import { atomicWrite, baselineCommands, isBookkeeping, isProtectedPath, pathAllowed, run, shellQuote, buildAgentCommand, CHECK_TIMEOUT_EXIT_CODE, DEFAULT_BASELINE_TIMEOUT_MS, withTimeBudget, checkFailed, details, ensureDir, headSha, isReviewInertChange, isStatusFlushPath, lifecycleOf, normalizeId, onlyStatusFlushSince, runAsync, sameGreenBaseline, coveredByGreenIntegration } from "./lib.mjs";
 import { reportText } from "./agent-stats.mjs";
 import { modelCheck } from "./model-check.mjs";
 import { checkGroupSkip, closeoutDiffBase, gateRan, gateSkipNote, redOutweighsBaseline } from "./check-groups.mjs";
@@ -812,6 +812,9 @@ const closeoutGateLine = (gate) => {
   if (gate.source === "baseline" && gate.status === "passed") {
     return `closeout tip ${at} gated: **yes** — ${gate.head === gate.headBefore ? "no fix commit; " : ""}the baseline ran the same ${count} check(s) over it and ${allPassed(gate)}.`;
   }
+  if (gate.source === "integration" && gate.status === "passed") {
+    return `closeout tip ${at} gated: **yes** — ${gate.head === gate.headBefore ? "no fix commit; " : ""}the post-merge gate of task ${gate.sourceTask} ran the same ${count} check(s) over it and ${allPassed(gate)}.`;
+  }
   const tipOnly = Boolean(gate.fixSha && gate.fixSha === gate.headBefore);
   if (tipOnly && gate.status === "passed") {
     return `closeout tip ${at} gated: **yes** — no fix commit; ${skipNote ? "the chain" : "the full chain"} (${count} check(s)${skipNote}) ran over the tip before the closeout review; ${allPassed(gate)}.`;
@@ -853,6 +856,14 @@ const greenBaselineFor = ({ root, state, gate, head, commands, toolchain }) => {
   if (baseline?.skipped?.length || !sameGreenBaseline(baseline, { headSha: head, commands, toolchain }, sameTree)) return null;
   const redSinceBaseline = redOutweighsBaseline(gate, baseline) && sameTree(gate.fixSha, head);
   return redSinceBaseline ? null : baseline;
+};
+
+const greenIntegrationFor = ({ root, state, gate, head, commands, toolchain }) => {
+  const integration = state?.lastGreenIntegration;
+  const sameTree = (from, to) => onlyStatusFlushSince(root, from, to, isBaselineInertPath);
+  if (!coveredByGreenIntegration(integration, { headSha: head, commands, toolchain }, sameTree)) return null;
+  const redSinceIntegration = redOutweighsBaseline(gate, integration) && sameTree(gate.fixSha, head);
+  return redSinceIntegration ? null : integration;
 };
 
 export const runCloseoutGate = async ({
@@ -906,7 +917,18 @@ export const runCloseoutGate = async ({
     const toolchain = toolchainVersions({ cwd: root });
     record.toolchain = toolchain;
     const baseline = reuse ? greenBaselineFor({ root, state, gate: existing, head, commands, toolchain }) : null;
-    if (commands.length && baseline) {
+    const integration = reuse && !baseline ? greenIntegrationFor({ root, state, gate: existing, head, commands, toolchain }) : null;
+    if (commands.length && integration) {
+      record.ranAt = integration.at ?? record.ranAt;
+      record.fixSha = integration.headSha;
+      record.status = "passed";
+      record.checks = [...commands];
+      record.source = "integration";
+      record.sourceTask = integration.taskId;
+      record.reusedAt = head;
+      const since = integration.headSha === head ? "the same head" : `only runner status commits since, up to ${head.slice(0, 12)}`;
+      say(`AUTO: closeout fix gate reused the green post-merge gate of task ${integration.taskId} at ${integration.headSha.slice(0, 12)} — ${since}; not re-running its ${commands.length} check(s).`);
+    } else if (commands.length && baseline) {
       record.ranAt = baseline.at ?? record.ranAt;
       record.fixSha = baseline.headSha;
       record.status = "passed";

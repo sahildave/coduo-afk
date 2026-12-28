@@ -977,6 +977,20 @@ export const sameGreenBaseline = (record, { headSha: sha, commands, toolchain },
   && sameToolchain(record.toolchain, toolchain)
   && JSON.stringify(record.commands ?? null) === JSON.stringify(commands);
 
+export const greenIntegrationRecord = ({ taskId, headSha: sha, checks, checkReruns = [], toolchain, at = new Date().toISOString() }) => {
+  const rerun = new Set(checkReruns.map((entry) => entry.command));
+  return {
+    taskId: String(taskId), headSha: sha, toolchain, at,
+    commands: checks.filter((check) => !check.skipped && check.code === 0 && !rerun.has(check.command)).map((check) => check.command),
+  };
+};
+
+export const coveredByGreenIntegration = (record, { headSha: sha, commands, toolchain }, isCurrent = (a, b) => a === b) =>
+  Boolean(record && sha && record.headSha && isCurrent(record.headSha, sha))
+  && sameToolchain(record.toolchain, toolchain)
+  && commands.length > 0
+  && commands.every((command) => (record.commands ?? []).includes(command));
+
 export const judgementOf = (verifier) => verifier?.judgement ?? verifier?.recommendation ?? null;
 
 export const recommendationWords = (verifier) => verifier?.recommendation === "unverified"

@@ -15,6 +15,7 @@ import {
   isMainModule,
   onlyStatusFlushSince,
   sameGreenBaseline,
+  greenIntegrationRecord,
   sameToolchain,
   reviewIsCurrentAt,
   headSha,
@@ -545,6 +546,8 @@ export const renderStageHeader = (close = {}, report = null, fixReport = null) =
       "passed",
       gate.source === "baseline"
         ? `${gate.checks?.length ?? 0} check(s) already passed as the baseline at \`${gate.fixSha.slice(0, 8)}\`, not re-run`
+        : gate.source === "integration"
+        ? `${gate.checks?.length ?? 0} check(s) already passed as the post-merge gate of task ${gate.sourceTask} at \`${gate.fixSha.slice(0, 8)}\`, not re-run`
         : `${gateRan(gate).length} check(s) re-run over ${over} \`${(gate.fixSha ?? "").slice(0, 8)}\`${gateSkipNote(gate)}`,
     ));
   } else {
@@ -2854,6 +2857,10 @@ const runAutoUntilStop = async ({
       taskRuntime.lifecycle = "passed";
       taskRuntime.integrationBase = result.integrationBase;
       taskRuntime.integratedHead = result.head;
+      state.lastGreenIntegration = greenIntegrationRecord({
+        taskId, headSha: result.head, toolchain: toolchainVersions({ cwd: root }),
+        checks: result.verification?.checks ?? [], checkReruns: result.verification?.checkReruns ?? [],
+      });
       queueStatus(task, "passed");
       flushStatuses();
       const cleanup = removeTaskWorktree({
