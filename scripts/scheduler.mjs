@@ -6,12 +6,6 @@ import { releaseLane } from './lane-admission.mjs';
 
 export const AWAITING_ACCEPTANCE = 'awaiting_acceptance';
 
-export const LIFECYCLE = new Set([
-  'pending', 'running', 'ready_to_integrate', 'integrating', 'passed',
-  'failed', 'integration_failed', 'infra_failed', 'blocked', 'no-op',
-  AWAITING_ACCEPTANCE,
-]);
-
 export const TASK_SUCCESS = new Set(['passed', 'no-op']);
 
 export const isNoOpDecision = (decision) => decision?.event === 'lane_blocked'
@@ -425,8 +419,6 @@ export const reconcileWithDag = (state, dag) => {
   return { state: reconciled, seeded, orphaned };
 };
 
-export const EPIC_LIFECYCLE = new Set(['open', 'awaiting_acceptance', 'closed']);
-export const EPIC_OUTCOMES = new Set(['completed', 'completed_with_findings', 'incomplete']);
 
 const TERMINAL_FAILURE = new Set(['failed', 'integration_failed', 'blocked']);
 const IN_FLIGHT = new Set(['running', 'ready_to_integrate', 'integrating']);

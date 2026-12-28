@@ -342,11 +342,6 @@ const readStream = (taskId) => {
   }
 };
 
-export const readStats = (taskId) => {
-  const text = readStream(taskId);
-  return text == null ? null : parseStream(text);
-};
-
 export const finalText = (text) => parseStream(text).lastText;
 
 export const reportText = (text) => parseStream(text).allText;
