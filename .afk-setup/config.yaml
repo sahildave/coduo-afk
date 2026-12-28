@@ -106,7 +106,7 @@ agent:
 # This repo is scripts-only, so it gets the baseline and nothing else.
 roles:
   # No role pins a model or effort here: every role takes its default from
-  # scripts/roles.mjs (claude-opus-5-6 at medium, reflector on claude-sonnet-5
+  # scripts/roles.mjs (claude-opus-5-6 at medium, reflector on claude-sonnet-5-6
   # at high). To move one, set `model` / `reasoningEffort` under that role.
 
   # --- architect: plans, before any code --------------------------------------

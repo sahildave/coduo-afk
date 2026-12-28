@@ -365,7 +365,7 @@ export const ROLES = {
   reflector: {
     name: 'reflector',
     prompt: reflectorPrompt,
-    model: 'claude-sonnet-5',
+    model: 'claude-sonnet-5-6',
     reasoningEffort: 'high',
     permissions: {
       deny: [

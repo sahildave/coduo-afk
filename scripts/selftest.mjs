@@ -577,7 +577,7 @@ test("every role is a record, and the two that exist inherit the project agent",
   assert.equal(roleAgent(integrator, config).timeoutMs, 123_000);
   assert.equal(roleFor("implementer").model, "claude-opus-5-6");
   assert.equal(roleAgent(roleFor("implementer"), config).model, "claude-opus-5-6");
-  assert.equal(roleFor("reflector").model, "claude-sonnet-5");
+  assert.equal(roleFor("reflector").model, "claude-sonnet-5-6");
   assert.equal(roleFor("reflector").reasoningEffort, "high");
   assert.equal(roleAgent(roleFor("reflector"), config).reasoningEffort, "high");
   assert.equal(

@@ -2,6 +2,9 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **The reflector runs on Sonnet 5.6 (2026-12-28).**
+  Its default model moves from `claude-sonnet-5` to `claude-sonnet-5-6`, at the same price and effort. A repo that names a model for the role keeps that model.
+
 - **The closeout gate no longer re-tests the tree the last integration just tested (2026-12-28).**
   When the branch tip is still the last task's merge commit, give or take runner status commits, the closeout fix gate reuses that task's green post-merge gate instead of running the chain again: `AUTO: closeout fix gate reused the green post-merge gate of task <id> at <sha>`. It reuses only when the toolchain is the same and every command of the chain passed there first time within `baselineTimeoutMs`; a skipped, failed, rerun or slower command, a real commit since, or a newer red closeout gate runs the chain as before. `.afk/fixer/<epic>/gate.json` then has `source: "integration"` and `sourceTask`, and `.afk/state.json` gains `lastGreenIntegration`. No config change.
 
