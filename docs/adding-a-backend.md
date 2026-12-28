@@ -13,8 +13,8 @@ Read [`glossary.md`](glossary.md) first if lane, role, worktree or gate are new 
 
 ## What the runner does with a backend
 
-For every role in every lane the runner starts one fresh process of the agent CLI
-in that role's working directory: the lane's own worktree for a builder, and a
+Each time a role runs, the runner starts one fresh process of the agent CLI in
+that role's working directory: the lane's own worktree for a builder, and a
 directory the runner picks for the reviewing roles. It writes the prompt to a file
 and feeds it on stdin, sends the CLI's output to a file, waits for the process to
 exit or kills it at the timeout, then reads that file back. Everything the runner
