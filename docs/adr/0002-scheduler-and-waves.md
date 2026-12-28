@@ -231,26 +231,6 @@ Fold the DAG's task list into runtime state.
 
 The old adoption branch, where a manifest calling a task `passed` overrode runtime state, is gone with the manifest that carried it. Nothing can now disagree with state about lifecycle, so there is nothing to adopt — see AGENTS.md failure mode 3.
 
-### `scripts/scheduler.mjs`: `export const EPIC_LIFECYCLE = new Set(['open', 'awaiting_acceptance', 'closed']);`
-
---------------------------------------------------------------------------- The epic's lifecycle (docs/epic-schema.md failure mode 5) ---------------------------------------------------------------------------
-
-Until now the runner had no concept of an epic ending: the loop drained and the process exited. `gate: after` needs one, because it means "the task may run, but the epic cannot close until a human accepts" — a statement about the EPIC, not about the task. The task itself runs, integrates and passes exactly like any other; what the gate holds back is the close.
-
-Mechanically, next to `gate: before`:
-
-gate: before  →  task.humanGated  →  `runnableTasks` skips it, so nothing schedules it until a human runs `afk run --task=<id>`. The release is an ACT (a run) and is not recorded: the task simply leaves `pending`, which is what a restart sees. gate: after   →  task.gateAfter   →  scheduling is untouched. The release is a RECORD in `.afk/state.json` (`epicClose.acceptances[<id>]`), so a restart three hours later reads the acceptance instead of asking again.
-
-Epic lifecycle, and what each writes:
-
-open                 the default; nothing beyond the record itself awaiting_acceptance  every task passed, >=1 `gate: after` unaccepted. Writes `lifecycle`, `enteredAt` and the outstanding ids. Not terminal: the run exits 0 and the next run (or `--accept`) resumes from here. closed               terminal. Writes `outcome`, `closedAt`, `reason` and the closeout artifacts.
-
-Terminal outcomes:
-
-completed                every task passed, every gate accepted, and the verifier was clean, unavailable or inconclusive. completed_with_findings  the same, but the verifier recommended `must-fix` or `criteria-unmet`. The epic still closes — the human's acceptance is the gate, not the verifier's opinion — and the closeout leads with the findings. incomplete               the scheduler drained with at least one task in `failed`, `integration_failed` or `blocked`. No verifier runs: there is little point reviewing an epic against criteria it never delivered.
-
-A halted run (circuit breaker, auth death) is NOT an epic outcome. It ends a RUN, not an epic: the tasks it never reached are still pending, so the epic stays `open` and a rerun continues it. Same for an unreleased `gate: before` and for `infra_failed`.
-
 ### `scripts/scheduler.mjs`: `const TERMINAL_FAILURE = new Set(['failed', 'integration_failed', 'blocked']);`
 
 A task in one of these has stopped and will not restart on its own.
