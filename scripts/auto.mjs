@@ -1509,6 +1509,7 @@ const runAutoUntilStop = async ({
     signalHandlers.push([signal, handler]);
     process.on(signal, handler);
   }
+  const letQueuedSignalRun = () => new Promise((done) => setImmediate(done));
   const dropSignalHandlers = () => {
     for (const [signal, handler] of signalHandlers.splice(0)) process.removeListener(signal, handler);
   };
@@ -1538,6 +1539,7 @@ const runAutoUntilStop = async ({
       say(
         "AUTO: preflight failed; no builders were spawned. Fix the above, then rerun.",
       );
+      await letQueuedSignalRun();
       runStop.stopped(STOP_KINDS.refused, `preflight: ${blockers.map((blocker) => firstLineOf(preflightLine(blocker))).join("; ")}`);
       dropSignalHandlers();
       state.orchestratorPid = null;
@@ -1572,6 +1574,7 @@ const runAutoUntilStop = async ({
     const login = spawnSync(auth.cli, auth.loginArgs, { stdio: "inherit" });
     if (login.status !== 0) {
       say("AUTO: login did not complete; aborting before any builder runs.");
+      await letQueuedSignalRun();
       runStop.stopped(STOP_KINDS.refused, `the ${auth.cli} login did not complete`);
       dropSignalHandlers();
       state.orchestratorPid = null;
@@ -1650,7 +1653,9 @@ const runAutoUntilStop = async ({
     killLanes();
     for (const taskId of building) {
       try {
-        returnBranchToKeptTip(taskId);
+        const { keptBranch, worktree } = state.tasks[taskId] ?? {};
+        const head = keptBranch && existsSync(worktree ?? "") ? run("git rev-parse HEAD", { cwd: worktree }).stdout.trim() : null;
+        if (head && head === keptBranch.baseSha) returnBranchToKeptTip(taskId);
       } catch {}
     }
     if (state.activeIntegrator?.integrationBase)

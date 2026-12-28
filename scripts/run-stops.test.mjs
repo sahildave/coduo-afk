@@ -46,11 +46,12 @@ const fixture = (t, config = QUIET) => {
   const recordsPath = join(repo, ".afk", "runs", "stops.jsonl");
   const logPath = join(repo, ".afk", "agent-auto.log");
   const log = () => (existsSync(logPath) ? readFileSync(logPath, "utf8") : "");
-  const start = async (env = {}, dag = DAG) => {
+  const start = async (env = {}, dag = DAG, { detached = false } = {}) => {
     const dagPath = join(base, "dag.json");
     writeFileSync(dagPath, JSON.stringify(dag));
     const child = spawn(process.execPath, [autoScript, `--dag=${dagPath}`], {
       cwd: repo,
+      detached,
       stdio: "ignore",
       env: {
         ...process.env,
@@ -88,13 +89,13 @@ const fixture = (t, config = QUIET) => {
     },
     stopDuringPreflightWith: async (signal) => {
       writeFileSync(join(base, "probe-hangs"), "");
-      const { child, exited } = await start();
+      const { child, exited } = await start({}, DAG, { detached: true });
       const deadline = Date.now() + 60_000;
       while (!existsSync(join(base, "probe-started"))) {
         assert.ok(Date.now() < deadline && child.exitCode === null, log());
         await new Promise((done) => setTimeout(done, 50));
       }
-      child.kill(signal);
+      process.kill(-child.pid, signal);
       const code = await exited;
       rmSync(join(base, "probe-hangs"));
       rmSync(join(base, "probe-started"));
