@@ -496,3 +496,20 @@ test("a tip whose own note says its checks do not count is still rebuilt from a 
   assert.match(fx.log(), /did not pass its checks; saved its patch, and it will be rebuilt/);
   assert.equal(fx.builds()[0].foundEarlierWork, false);
 });
+
+test("a restart while a retry is pending keeps that retry's saved work, not the older kept tip (#168)", async (t) => {
+  const fx = fixture(t, { redRuns: 99, output: CODE_RED, agent: { maxBuilderRetries: 0 } });
+  const tip = commitByHand(fx);
+  await fx.run();
+  const saved = fx.task().builderRuns.at(-1).saved;
+  assert.ok(saved?.ref, fx.log());
+  assert.equal(branchTip(fx), tip);
+  const next = fx.state();
+  Object.assign(next.tasks[ID], { lifecycle: "pending", retryAt: Date.now(), retryFrom: saved });
+  writeFileSync(join(fx.repo, ".afk", "state.json"), JSON.stringify(next));
+  writeFileSync(fx.check, "#!/bin/sh\nexit 0\n");
+  await fx.run();
+  assert.equal(fx.builds().length, 2, fx.log());
+  assert.equal(fx.builds()[1].foundEarlierWork, true, fx.log());
+  assert.equal(fx.builds()[1].foundDeletedFile, false, "the retry started from the kept tip, not from its saved work");
+});

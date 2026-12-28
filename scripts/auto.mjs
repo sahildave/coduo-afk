@@ -1391,7 +1391,8 @@ const runAutoUntilStop = async ({
         }
         const commits = Number(run(`git rev-list --count ${shellQuote(`${base}..${tip}`)}`, { cwd: root }).stdout.trim());
         const keptBranch = { branch, commits, sha: tip, baseSha: base };
-        Object.assign(state.tasks[id], { keptBranch, retryFrom: keptBranch });
+        const pendingSave = !tipIsNew && state.tasks[id].retryFrom && !state.tasks[id].retryFrom.branch ? state.tasks[id].retryFrom : null;
+        Object.assign(state.tasks[id], { keptBranch, retryFrom: pendingSave ?? keptBranch });
         say(`AUTO: kept unverified branch ${branch} (${commits} commits past base); the builder will continue from it`);
         continue;
       }
