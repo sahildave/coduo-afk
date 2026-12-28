@@ -122,6 +122,12 @@ wrote something you expected it could not. It describes what is enforced
 today, checked live against a real `claude`, where `epic-schema.md` gives the
 role set as a contract.
 
+**[`adding-a-backend.md`](adding-a-backend.md)** — what the runner needs from an
+agent CLI, written so it can be handed to an agent in another tool that is adding
+its own backend: the contract, where Claude and Codex are wired in today, how a
+backend is proven on captured output, and what is documented but untested for
+Antigravity. Open it before adding a backend or changing how one is chosen.
+
 **[`notifications-and-agent-scope.md`](notifications-and-agent-scope.md)** — two
 small operational changes found while watching a build run: making notifications
 clickable so a blocked lane can be acted on, and tightening agent scope. Open it
