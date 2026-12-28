@@ -8,9 +8,11 @@ import { fileURLToPath } from "node:url";
 
 import { freePort } from "./free-port.mjs";
 import { writeConfig } from "./test-helpers.mjs";
+import { createTaskWorktree } from "./worktree.mjs";
 
 const autoScript = fileURLToPath(new URL("./auto.mjs", import.meta.url));
 const measureScript = fileURLToPath(new URL("./measure.mjs", import.meta.url));
+const resetScript = fileURLToPath(new URL("./reset-task.mjs", import.meta.url));
 const DAG = { epic: { id: "9" }, branch: "main", tasks: [
   { id: "401", title: "Lane", dependsOn: [], body: "" },
 ] };
@@ -25,7 +27,7 @@ const fixture = (t, config = QUIET) => {
   const bin = join(base, "bin");
   mkdirSync(repo);
   mkdirSync(bin);
-  writeFileSync(join(bin, "claude"), `#!/bin/sh\ncase "$PWD" in ${join(base, "lanes")}/*) [ -e ${join(base, "builders-hang")} ] && exec sleep 60 ;; esac\nexit 0\n`, { mode: 0o755 });
+  writeFileSync(join(bin, "claude"), `#!/bin/sh\ncase "$PWD" in ${join(base, "lanes")}/*) [ -e ${join(base, "builders-hang")} ] && exec sleep 60 ; [ -e hand.txt ] && echo hand >> ${join(base, "builds")} || echo clean >> ${join(base, "builds")} ;; esac\nif [ -e ${join(base, "probe-hangs")} ]; then touch ${join(base, "probe-started")}; sleep 2; fi\nexit 0\n`, { mode: 0o755 });
   writeFileSync(join(bin, "gh"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   const git = (...args) => execFileSync("git", args, { cwd: repo, encoding: "utf8" });
   git("init", "-q", "-b", "main");
@@ -44,11 +46,12 @@ const fixture = (t, config = QUIET) => {
   const recordsPath = join(repo, ".afk", "runs", "stops.jsonl");
   const logPath = join(repo, ".afk", "agent-auto.log");
   const log = () => (existsSync(logPath) ? readFileSync(logPath, "utf8") : "");
-  const start = async (env = {}, dag = DAG) => {
+  const start = async (env = {}, dag = DAG, { detached = false } = {}) => {
     const dagPath = join(base, "dag.json");
     writeFileSync(dagPath, JSON.stringify(dag));
     const child = spawn(process.execPath, [autoScript, `--dag=${dagPath}`], {
       cwd: repo,
+      detached,
       stdio: "ignore",
       env: {
         ...process.env,
@@ -65,8 +68,10 @@ const fixture = (t, config = QUIET) => {
     return { child, exited };
   };
   return {
-    log, recordsPath,
+    base, repo, git, log, recordsPath,
     installNodeModules: () => mkdirSync(join(repo, "node_modules")),
+    start,
+    builds: () => readFileSync(join(base, "builds"), "utf8").trim().split("\n"),
     launch: async (...args) => (await start(...args)).exited,
     stopABuildingRunWith: async (signal) => {
       const hang = join(base, "builders-hang");
@@ -80,6 +85,20 @@ const fixture = (t, config = QUIET) => {
       child.kill(signal);
       const code = await exited;
       rmSync(hang);
+      return code;
+    },
+    stopDuringPreflightWith: async (signal) => {
+      writeFileSync(join(base, "probe-hangs"), "");
+      const { child, exited } = await start({}, DAG, { detached: true });
+      const deadline = Date.now() + 60_000;
+      while (!existsSync(join(base, "probe-started"))) {
+        assert.ok(Date.now() < deadline && child.exitCode === null, log());
+        await new Promise((done) => setTimeout(done, 50));
+      }
+      process.kill(-child.pid, signal);
+      const code = await exited;
+      rmSync(join(base, "probe-hangs"));
+      rmSync(join(base, "probe-started"));
       return code;
     },
     records: () => readFileSync(recordsPath, "utf8").trim().split("\n").map((line) => JSON.parse(line)),
@@ -99,6 +118,14 @@ test("a run stopped by SIGINT and relaunched is a signal stop, not a fatal", asy
   assert.equal(await fx.launch(), 0, fx.log());
   assert.deepEqual(fx.stopKinds(), ["signal"]);
   assert.deepEqual(fx.records().map(({ kind, reason }) => [kind, reason]), [["signal", "SIGINT"], ["finished", FAILED_LANE]]);
+});
+
+test("a Ctrl-C during preflight is a signal stop, not an unknown one (#168)", async (t) => {
+  const fx = fixture(t);
+  assert.equal(await fx.stopDuringPreflightWith("SIGINT"), 130, fx.log());
+  assert.deepEqual(fx.records().map(({ kind, reason }) => [kind, reason]), [["signal", "SIGINT"]]);
+  assert.equal(await fx.launch(), 0, fx.log());
+  assert.deepEqual(fx.records().map(({ kind }) => kind), ["signal", "finished"], "the next launch does not write the stop down again as unknown");
 });
 
 test("a run that dies on a thrown fatal and is relaunched is a fatal stop, recorded with its message", async (t) => {
@@ -162,4 +189,43 @@ test("a stop with no record is unknown, and a torn line does not lose the record
   assert.equal(fx.stopKinds()[0], "unknown");
   appendFileSync(fx.recordsPath, `${JSON.stringify({ at: "not a time", kind: "fatal" })}\n`);
   assert.equal(fx.stopKinds()[0], "unknown");
+});
+
+test("a stop during lane checks, then afk reset, still starts the next builder from the kept hand commit (#168)", async (t) => {
+  const fx = fixture(t, { ...QUIET, defaultChecks: ["sh check.sh"] });
+  const [hang, started] = ["checks-hang", "check-started"].map((name) => join(fx.base, name));
+  writeFileSync(join(fx.repo, "check.sh"), `if [ -e ${hang} ]; then touch ${started}; sleep 60; fi\n`);
+  fx.git("add", "-A");
+  fx.git("commit", "-qm", "check");
+  const previous = process.env.AFK_WORKTREE_ROOT;
+  process.env.AFK_WORKTREE_ROOT = join(fx.base, "lanes");
+  let worktree;
+  try {
+    ({ worktree } = createTaskWorktree({ root: fx.repo, id: "401", baseSha: "main" }));
+  } finally {
+    if (previous === undefined) delete process.env.AFK_WORKTREE_ROOT;
+    else process.env.AFK_WORKTREE_ROOT = previous;
+  }
+  writeFileSync(join(worktree, "hand.txt"), "kept\n");
+  execFileSync("git", ["add", "-A"], { cwd: worktree });
+  execFileSync("git", ["commit", "-qm", "by hand"], { cwd: worktree });
+  const hand = fx.git("rev-parse", "afk/task-401").trim();
+
+  writeFileSync(hang, "");
+  const { child, exited } = await fx.start();
+  const deadline = Date.now() + 60_000;
+  while (!existsSync(started)) {
+    assert.ok(Date.now() < deadline && child.exitCode === null, fx.log());
+    await new Promise((done) => setTimeout(done, 50));
+  }
+  child.kill("SIGINT");
+  assert.equal(await exited, 130, fx.log());
+  rmSync(hang);
+  assert.equal(fx.git("rev-parse", "afk/task-401").trim(), hand, "the stop left the task branch off its kept hand commit");
+
+  execFileSync(process.execPath, [resetScript, "401"], { cwd: fx.repo, encoding: "utf8" });
+  assert.equal(await fx.launch(), 0, fx.log());
+  const builds = fx.builds();
+  assert.ok(builds.length >= 2, fx.log());
+  assert.deepEqual(builds.filter((build) => build !== "hand"), [], "a builder after the reset started from a tree without the hand commit");
 });

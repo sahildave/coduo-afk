@@ -548,7 +548,7 @@ the window in which someone opens the PR, because the run is waiting on
 them. `ensureDraftPr` resolves branch → PR by asking GitHub and holds no
 local memory, so calling it twice is safe and idempotent.
 
-### `scripts/auto.mjs`: `if (applyPrDelivery(state, outcome)) saveState(state);`
+### `scripts/auto.mjs`: `const changed = [applyPrDelivery(state, outcome), recordPrOpened(state, outcome, pr)];`
 
 (#179) A refused push or a failed PR creation is state, not a log line:
 \#489 closed with its push refused by a pre-push hook, no PR, and a
