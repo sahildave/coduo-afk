@@ -119,7 +119,7 @@ import { baselineFailures, exitWords, renderRedBaseline } from "./baseline-repor
 import { describeToolchainChange, toolchainVersions } from "./toolchain.mjs";
 import { appendCloseRow, appendLaunchRow, recordGate, runStopRecorder, STOP_KINDS } from "./measure.mjs";
 import { GATE_HEARTBEAT_MS, gateWaitPath, quietHostLoad, readGateHolder, recordGateWait, renderGateWaits, waitForQuietHost, withGateLock } from "./gate-lock.mjs";
-import { restoreMain, runIntegration } from "./integrate.mjs";
+import { postMergeEnv, restoreMain, runIntegration } from "./integrate.mjs";
 import { SUPERVISOR_RETRY_TIMEOUT_MS, classifyGateFailure, earnsGateRerun, proposedArgs, recordGateRerun, renderUnrecordedVerdict } from "./supervisor.mjs";
 import { infisicalBlocker, infisicalSessionMissing, usesInfisicalRun } from "./infisical.mjs";
 import { modelSwitchLine } from "./model-check.mjs";
@@ -2858,7 +2858,8 @@ const runAutoUntilStop = async ({
       taskRuntime.integrationBase = result.integrationBase;
       taskRuntime.integratedHead = result.head;
       state.lastGreenIntegration = greenIntegrationRecord({
-        taskId, headSha: result.head, toolchain: toolchainVersions({ cwd: root }),
+        taskId, headSha: result.head,
+        toolchain: toolchainVersions({ cwd: root, exec: (command, options) => run(command, { ...options, env: postMergeEnv() }) }),
         checks: result.verification?.checks ?? [], checkReruns: result.verification?.checkReruns ?? [],
       });
       queueStatus(task, "passed");

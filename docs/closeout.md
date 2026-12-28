@@ -50,7 +50,8 @@ the DAG in code, and the only thing an agent can move is `completed` →
    commands, with no check skipped, is reused too, and the log names it. So is
    the last task's green post-merge gate, when the tip is still that tree
    (only runner status commits since), the toolchain is the same, and every
-   command of the chain passed there first time: not skipped, not rerun.
+   command of the chain passed there first time, not skipped or rerun, and
+   within this gate's own time bound (`baselineTimeoutMs`).
 4. **PR render** — `ensureDraftPr` rewrites the epic's draft PR body from run
    state, now carrying the review. `scripts/pr.mjs`.
 5. **Run-account comment** — the rendered closeout plus what the fixer changed,

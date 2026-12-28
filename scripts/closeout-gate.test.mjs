@@ -1161,7 +1161,7 @@ const baselineGateFixture = (t) => {
 
 const integrationGateFixture = (t) => {
   const fx = baselineGateFixture(t);
-  const green = { taskId: "15", headSha: fx.green.headSha, commands: [...fx.commands, "npm run task-check"], toolchain: fx.green.toolchain, at: "2026-12-27T12:59:58.000Z" };
+  const green = { taskId: "15", headSha: fx.green.headSha, commands: [...fx.commands, "npm run task-check"], toolchain: fx.green.toolchain, at: "2026-12-27T12:59:58.000Z", slowestMs: 480_000 };
   const gate = ({ integration = {}, outcome = { ok: true } } = {}) => runCloseoutGate({
     root: fx.root,
     config: { baselineChecks: fx.commands },
@@ -1212,6 +1212,8 @@ test("a post-merge gate that did not pass every baseline command first time is n
     ["its toolchain differs", { toolchain: { node: "v0.0.0" } }],
     ["it has no toolchain", { toolchain: null }],
     ["it has no head", { headSha: null }],
+    ["a command ran longer there than this gate allows", { slowestMs: 14 * 60_000 }],
+    ["a command's duration is unknown", { slowestMs: null }],
   ]) {
     const fx = integrationGateFixture(t);
     const gate = await fx.gate({ integration });
@@ -1238,14 +1240,15 @@ test("the green integration record holds only commands that passed first time", 
   const record = greenIntegrationRecord({
     taskId: 15, headSha: "abc", toolchain: { node: "v22" }, at: "2026-12-27T12:59:58.000Z",
     checks: [
-      { command: "npm run lint", code: 0 },
-      { command: "npm test", code: 0 },
+      { command: "npm run lint", code: 0, durationMs: 4_000 },
+      { command: "npm test", code: 0, durationMs: 90_000 },
       { command: "cargo test", skipped: true, code: null },
       { command: "npm run e2e", code: 1 },
     ],
     checkReruns: [{ command: "npm test", passed: true }],
   });
-  assert.deepEqual(record, { taskId: "15", headSha: "abc", toolchain: { node: "v22" }, at: "2026-12-27T12:59:58.000Z", commands: ["npm run lint"] });
+  assert.deepEqual(record, { taskId: "15", headSha: "abc", toolchain: { node: "v22" }, at: "2026-12-27T12:59:58.000Z", commands: ["npm run lint"], slowestMs: 4_000 });
+  assert.equal(greenIntegrationRecord({ taskId: 15, headSha: "abc", toolchain: null, checks: [{ command: "npm test", code: 0 }] }).slowestMs, null);
 });
 
 test("a green baseline at the same head and commands is the closeout gate's pass, and the log names it (#150)", async (t) => {

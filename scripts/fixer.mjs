@@ -858,10 +858,10 @@ const greenBaselineFor = ({ root, state, gate, head, commands, toolchain }) => {
   return redSinceBaseline ? null : baseline;
 };
 
-const greenIntegrationFor = ({ root, state, gate, head, commands, toolchain }) => {
+const greenIntegrationFor = ({ root, state, gate, head, commands, toolchain, timeoutMs }) => {
   const integration = state?.lastGreenIntegration;
   const sameTree = (from, to) => onlyStatusFlushSince(root, from, to, isBaselineInertPath);
-  if (!coveredByGreenIntegration(integration, { headSha: head, commands, toolchain }, sameTree)) return null;
+  if (!coveredByGreenIntegration(integration, { headSha: head, commands, toolchain, timeoutMs }, sameTree)) return null;
   const redSinceIntegration = redOutweighsBaseline(gate, integration) && sameTree(gate.fixSha, head);
   return redSinceIntegration ? null : integration;
 };
@@ -917,7 +917,7 @@ export const runCloseoutGate = async ({
     const toolchain = toolchainVersions({ cwd: root });
     record.toolchain = toolchain;
     const baseline = reuse ? greenBaselineFor({ root, state, gate: existing, head, commands, toolchain }) : null;
-    const integration = reuse && !baseline ? greenIntegrationFor({ root, state, gate: existing, head, commands, toolchain }) : null;
+    const integration = reuse && !baseline ? greenIntegrationFor({ root, state, gate: existing, head, commands, toolchain, timeoutMs: config?.baselineTimeoutMs ?? DEFAULT_BASELINE_TIMEOUT_MS }) : null;
     if (commands.length && integration) {
       record.ranAt = integration.at ?? record.ranAt;
       record.fixSha = integration.headSha;

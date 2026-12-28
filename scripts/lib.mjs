@@ -979,15 +979,18 @@ export const sameGreenBaseline = (record, { headSha: sha, commands, toolchain },
 
 export const greenIntegrationRecord = ({ taskId, headSha: sha, checks, checkReruns = [], toolchain, at = new Date().toISOString() }) => {
   const rerun = new Set(checkReruns.map((entry) => entry.command));
+  const green = checks.filter((check) => !check.skipped && check.code === 0 && !rerun.has(check.command));
   return {
     taskId: String(taskId), headSha: sha, toolchain, at,
-    commands: checks.filter((check) => !check.skipped && check.code === 0 && !rerun.has(check.command)).map((check) => check.command),
+    commands: green.map((check) => check.command),
+    slowestMs: green.every((check) => Number.isFinite(check.durationMs)) ? Math.max(0, ...green.map((check) => check.durationMs)) : null,
   };
 };
 
-export const coveredByGreenIntegration = (record, { headSha: sha, commands, toolchain }, isCurrent = (a, b) => a === b) =>
+export const coveredByGreenIntegration = (record, { headSha: sha, commands, toolchain, timeoutMs }, isCurrent = (a, b) => a === b) =>
   Boolean(record && sha && record.headSha && isCurrent(record.headSha, sha))
   && sameToolchain(record.toolchain, toolchain)
+  && Number.isFinite(record.slowestMs) && record.slowestMs <= timeoutMs
   && commands.length > 0
   && commands.every((command) => (record.commands ?? []).includes(command));
 
