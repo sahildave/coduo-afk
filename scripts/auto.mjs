@@ -1493,6 +1493,24 @@ const runAutoUntilStop = async ({
     }
     rmSync(lockPath, { force: true });
   };
+  let onSignal = (signal) => {
+    runStop.stopped(STOP_KINDS.signal, signal);
+    state.orchestratorPid = null;
+    try {
+      saveState(state);
+    } catch {}
+    release();
+    process.exit(130);
+  };
+  const signalHandlers = [];
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+    const handler = () => onSignal(signal);
+    signalHandlers.push([signal, handler]);
+    process.on(signal, handler);
+  }
+  const dropSignalHandlers = () => {
+    for (const [signal, handler] of signalHandlers.splice(0)) process.removeListener(signal, handler);
+  };
 
   const auth = authCommands();
   const gatesUseInfisical = usesInfisicalRun(config, dag);
@@ -1520,6 +1538,7 @@ const runAutoUntilStop = async ({
         "AUTO: preflight failed; no builders were spawned. Fix the above, then rerun.",
       );
       runStop.stopped(STOP_KINDS.refused, `preflight: ${blockers.map((blocker) => firstLineOf(preflightLine(blocker))).join("; ")}`);
+      dropSignalHandlers();
       state.orchestratorPid = null;
       saveState(state);
       release();
@@ -1553,6 +1572,7 @@ const runAutoUntilStop = async ({
     if (login.status !== 0) {
       say("AUTO: login did not complete; aborting before any builder runs.");
       runStop.stopped(STOP_KINDS.refused, `the ${auth.cli} login did not complete`);
+      dropSignalHandlers();
       state.orchestratorPid = null;
       saveState(state);
       release();
@@ -1565,6 +1585,7 @@ const runAutoUntilStop = async ({
     if (verdict.level === "refuse") {
       refuse(`AUTO: ${verdict.line}`);
       runStop.stopped(STOP_KINDS.refused, verdict.line);
+      dropSignalHandlers();
       state.orchestratorPid = null;
       try {
         saveState(state);
@@ -1620,27 +1641,22 @@ const runAutoUntilStop = async ({
     if (state.activeIntegrator) sayHooks(state.activeIntegrator.taskId, teardownWorktree({ worktree: root, setup: config.worktreeSetup }));
     return fates;
   };
-  const signalHandlers = [];
-  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
-    const handler = () => {
-      if (exiting) return;
-      exiting = true;
-      runStop.stopped(STOP_KINDS.signal, signal);
-      killLanes();
-      if (state.activeIntegrator?.integrationBase)
-        try {
-          restoreMain(root, state.activeIntegrator.integrationBase);
-        } catch {}
-      dashboardProcess?.stop();
-      state.dashboard = null;
-      clearDashboardSkipped();
-      saveState(state);
-      release();
-      process.exit(130);
-    };
-    signalHandlers.push([signal, handler]);
-    process.on(signal, handler);
-  }
+  onSignal = (signal) => {
+    if (exiting) return;
+    exiting = true;
+    runStop.stopped(STOP_KINDS.signal, signal);
+    killLanes();
+    if (state.activeIntegrator?.integrationBase)
+      try {
+        restoreMain(root, state.activeIntegrator.integrationBase);
+      } catch {}
+    dashboardProcess?.stop();
+    state.dashboard = null;
+    clearDashboardSkipped();
+    saveState(state);
+    release();
+    process.exit(130);
+  };
   try {
     dashboardProcess = await startDashboard({
       root,

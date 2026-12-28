@@ -25,7 +25,7 @@ const fixture = (t, config = QUIET) => {
   const bin = join(base, "bin");
   mkdirSync(repo);
   mkdirSync(bin);
-  writeFileSync(join(bin, "claude"), `#!/bin/sh\ncase "$PWD" in ${join(base, "lanes")}/*) [ -e ${join(base, "builders-hang")} ] && exec sleep 60 ;; esac\nexit 0\n`, { mode: 0o755 });
+  writeFileSync(join(bin, "claude"), `#!/bin/sh\ncase "$PWD" in ${join(base, "lanes")}/*) [ -e ${join(base, "builders-hang")} ] && exec sleep 60 ;; esac\nif [ -e ${join(base, "probe-hangs")} ]; then touch ${join(base, "probe-started")}; sleep 2; fi\nexit 0\n`, { mode: 0o755 });
   writeFileSync(join(bin, "gh"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   const git = (...args) => execFileSync("git", args, { cwd: repo, encoding: "utf8" });
   git("init", "-q", "-b", "main");
@@ -82,6 +82,20 @@ const fixture = (t, config = QUIET) => {
       rmSync(hang);
       return code;
     },
+    stopDuringPreflightWith: async (signal) => {
+      writeFileSync(join(base, "probe-hangs"), "");
+      const { child, exited } = await start();
+      const deadline = Date.now() + 60_000;
+      while (!existsSync(join(base, "probe-started"))) {
+        assert.ok(Date.now() < deadline && child.exitCode === null, log());
+        await new Promise((done) => setTimeout(done, 50));
+      }
+      child.kill(signal);
+      const code = await exited;
+      rmSync(join(base, "probe-hangs"));
+      rmSync(join(base, "probe-started"));
+      return code;
+    },
     records: () => readFileSync(recordsPath, "utf8").trim().split("\n").map((line) => JSON.parse(line)),
     stopKinds: () => {
       const script = `import(${JSON.stringify(measureScript)}).then(async (m) => { const row = await m.appendCloseRow({ root: process.cwd(), mark: false }); console.log(JSON.stringify(row.stops)); })`;
@@ -99,6 +113,14 @@ test("a run stopped by SIGINT and relaunched is a signal stop, not a fatal", asy
   assert.equal(await fx.launch(), 0, fx.log());
   assert.deepEqual(fx.stopKinds(), ["signal"]);
   assert.deepEqual(fx.records().map(({ kind, reason }) => [kind, reason]), [["signal", "SIGINT"], ["finished", FAILED_LANE]]);
+});
+
+test("a Ctrl-C during preflight is a signal stop, not an unknown one (#168)", async (t) => {
+  const fx = fixture(t);
+  assert.equal(await fx.stopDuringPreflightWith("SIGINT"), 130, fx.log());
+  assert.deepEqual(fx.records().map(({ kind, reason }) => [kind, reason]), [["signal", "SIGINT"]]);
+  assert.equal(await fx.launch(), 0, fx.log());
+  assert.deepEqual(fx.records().map(({ kind }) => kind), ["signal", "finished"], "the next launch does not write the stop down again as unknown");
 });
 
 test("a run that dies on a thrown fatal and is relaunched is a fatal stop, recorded with its message", async (t) => {
