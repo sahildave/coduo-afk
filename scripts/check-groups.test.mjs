@@ -140,11 +140,17 @@ for (const [what, changes] of [
   ["a file no group claims", { "scripts/tool.sh": "two\n", "web/page.tsx": "two\n" }],
 ]) {
   test(`an epic touching ${what} runs every check at every gate`, async (t) => {
-    const { byGate } = await runEpicThenRelaunch(t, changes);
-    for (const [gate, event] of Object.entries(byGate)) {
+    const { byGate: { fix, ...ran }, closeout } = await runEpicThenRelaunch(t, changes);
+    for (const [gate, event] of Object.entries(ran)) {
       assert.deepEqual(event.commands.map((check) => check.command), ALL, gate);
       assert.equal(event.skipped, undefined, gate);
     }
+    assert.equal(fix, undefined, "the post-merge gate had just run every check over the tip, so the closeout gate ran none again");
+    assert.equal(closeout.status, "passed");
+    assert.equal(closeout.source, "integration");
+    assert.equal(closeout.sourceTask, "500");
+    assert.deepEqual(closeout.checks, ALL);
+    assert.equal(closeout.skipped, undefined);
   });
 }
 
