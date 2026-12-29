@@ -976,6 +976,24 @@ test("a hand-written state assignment wins over the task's tier", { timeout: 120
   assert.deepEqual(launched.sort(), [["401", "claude", "claude-sonnet-5-5"], ["402", "claude", "claude-sonnet-5-6"]]);
 });
 
+test("a tier the removed Jev router stored in state is ignored, with one warning, so the epic's tier decides", { timeout: 120_000 }, async (t) => {
+  const fx = fixture();
+  t.after(() => rmSync(fx.dir, { recursive: true, force: true }));
+  seedRouting(fx, {
+    401: { tier: "critical", reason: "router skipped: Jev answered 429 (rate limited)", routerSkipped: "Jev answered 429 (rate limited)", jev: null },
+    402: { tier: "critical", reason: "critical: sensitive 0.92", routerSkipped: null, jev: { model: "jev-1.14.2", answers: {}, deciding: ["sensitive"] } },
+  });
+  const launched = [];
+  await routedRun(fx, {
+    maxParallel: 2,
+    tasks: [["401", ["src/a"], "routine"], ["402", ["src/b"]]],
+    quotaProbe: NO_QUOTA_READ,
+    builder: recordLaunches(launched),
+  });
+  assert.deepEqual(launched.sort(), [["401", "claude", "claude-sonnet-5-6"], ["402", "default", "default"]]);
+  assert.equal(autoLog(fx).filter((line) => /ignoring 2 tier decision\(s\) the removed Jev router stored/.test(line)).length, 1);
+});
+
 test("a repo's old routing: block is warned about once and the run carries on with the fixed tiers", { timeout: 120_000 }, async (t) => {
   const fx = fixture();
   t.after(() => rmSync(fx.dir, { recursive: true, force: true }));

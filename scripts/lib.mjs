@@ -12,6 +12,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { loadavg } from "node:os";
 import { stripVTControlCharacters } from "node:util";
 import { parseYamlSubset } from "./epic-spec.mjs";
+import { handAssignment } from "./tiers.mjs";
 
 export const root = process.cwd();
 
@@ -557,7 +558,7 @@ export const lifecycleOf = (task, state) =>
   state?.tasks?.[task?.id ?? task]?.lifecycle ?? "pending";
 
 const routingCells = (task, state) => {
-  const assignment = state.builderRouting?.assignments?.[task.id];
+  const assignment = handAssignment(state, task.id);
   const last = state.tasks?.[task.id]?.builderRuns?.at(-1);
   return [
     last?.tier ?? assignment?.tier ?? task.tier ?? "-",
@@ -566,7 +567,7 @@ const routingCells = (task, state) => {
 };
 
 const tiered = (task, state) =>
-  Boolean(task.tier || state.builderRouting?.assignments?.[task.id]?.tier || state.tasks?.[task.id]?.builderRuns?.some((run) => run.tier));
+  Boolean(task.tier || handAssignment(state, task.id)?.tier || state.tasks?.[task.id]?.builderRuns?.some((run) => run.tier));
 
 export const renderProgress = (dag, state = {}) => {
   const routed = (dag.tasks ?? []).some((t) => tiered(t, state));

@@ -126,7 +126,7 @@ import { modelSwitchLine } from "./model-check.mjs";
 import { quotaExhaustedUntil } from "./agent-stats.mjs";
 import { closeHerdrEpic, closeHerdrLane, mainCheckout } from "./runtime-herdr.mjs";
 import { missingSkillWarnings } from "./stack.mjs";
-import { builderRoute, checkCodexQuota, routingConfigWarning, tierDispatch } from "./builder-routing.mjs";
+import { builderRoute, checkCodexQuota, handAssignment, routingConfigWarning, staleRouterWarning, tierDispatch } from "./builder-routing.mjs";
 import { roleAgent, roleFor } from "./roles.mjs";
 import { LEDGER_RELATIVE, addEntry, readLedger, renderLedgerForPrompt } from "./ledger.mjs";
 import { startDashboard } from "./dashboard-process.mjs";
@@ -1157,6 +1157,8 @@ const runAutoUntilStop = async ({
   }
   const routingWarning = routingConfigWarning(config);
   if (routingWarning) say(`AUTO: warning: ${routingWarning}`);
+  const staleRouter = staleRouterWarning(state);
+  if (staleRouter) say(`AUTO: warning: ${staleRouter}`);
   const tiersIgnored = resolveBackend() === "codex" && (dag.tasks ?? []).some((task) => task.tier);
   if (tiersIgnored) say("AUTO: this run builds on Codex, so the tasks' `tier:` keys are ignored; every builder takes the implementer's Codex model.");
   const tierOf = (task) => (tiersIgnored ? null : task.tier ?? null);
@@ -2090,7 +2092,7 @@ const runAutoUntilStop = async ({
     taskRuntime.builderAttempt = (taskRuntime.builderAttempt ?? 0) + 1;
     taskRuntime.builderDispatchAttempt = (taskRuntime.builderDispatchAttempt ?? 0) + 1;
     const dispatchAttempt = taskRuntime.builderDispatchAttempt;
-    const route = resume ? resumedRoute(resume) : builderRoute(resolved ?? state.builderRouting?.assignments?.[task.id], {
+    const route = resume ? resumedRoute(resume) : builderRoute(resolved ?? handAssignment(state, task.id), {
       fallbackReason: dispatchFallback ?? taskRuntime.codexFallbackReason ?? null,
     });
     const asked = roleAgent(roleFor("implementer"), config, route?.backend);
@@ -2199,7 +2201,7 @@ const runAutoUntilStop = async ({
       return;
     }
     const taskRuntime = state.tasks[task.id];
-    const assignment = state.builderRouting?.assignments?.[task.id];
+    const assignment = handAssignment(state, task.id);
     const tier = assignment ? assignment.tier ?? null : tierOf(task);
     let resolved = null;
     if (tier) {
@@ -2253,7 +2255,7 @@ const runAutoUntilStop = async ({
       : null;
     if (gate) say(`AUTO: staggering ${followers.length} lane(s) behind ${leader.id} until its first response (at most ${STAGGER_MAX_WAIT_MS / 1000}s).`);
     for (const task of followers)
-      prepareBuilder(task, builderRoute(state.builderRouting?.assignments?.[task.id])?.backend === "codex" ? null : gate);
+      prepareBuilder(task, builderRoute(handAssignment(state, task.id))?.backend === "codex" ? null : gate);
   };
 
   const ledgerFor = (taskId) => {

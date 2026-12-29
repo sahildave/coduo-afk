@@ -438,7 +438,8 @@ builder routing (preferred → actual · reason):
 - A routine task's retry always runs on `critical`.
 - A hand-written `builderRouting.assignments.<id>` in `.afk/state.json` wins over
   the epic's `tier:`. It takes `{ "tier": "routine" }` or a model
-  (`{ "preferredBackend": "claude", "model": "…" }`).
+  (`{ "preferredBackend": "claude", "model": "…" }`). One the removed Jev router
+  stored (it has `jev` or `routerSkipped`) is ignored, and the launch says so once.
 - Under `AFK_BACKEND=codex` tiers are ignored; the launch prints one line saying so.
 - `` `routing:` in .afk-setup/config.yaml is no longer read `` (at launch and in
   `afk validate`): delete the block. The tier models are fixed in

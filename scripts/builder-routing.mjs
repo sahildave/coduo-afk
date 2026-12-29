@@ -1,5 +1,7 @@
 import { runAsync } from "./lib.mjs";
-import { TIER_MODELS } from "./tiers.mjs";
+import { handAssignment, routerWritten, TIER_MODELS } from "./tiers.mjs";
+
+export { handAssignment };
 
 export const QUOTA_TIMEOUT_MS = 20_000;
 
@@ -12,6 +14,14 @@ export const ROUTING_CONFIG_WARNING =
 
 export const routingConfigWarning = (config) =>
   config && Object.hasOwn(config, "routing") ? ROUTING_CONFIG_WARNING : null;
+
+export const STALE_ROUTER_WARNING = (count) =>
+  `ignoring ${count} tier decision(s) the removed Jev router stored in .afk/state.json; the epic's \`tier:\` keys decide now.`;
+
+export const staleRouterWarning = (state) => {
+  const count = Object.values(state?.builderRouting?.assignments ?? {}).filter(routerWritten).length;
+  return count ? STALE_ROUTER_WARNING(count) : null;
+};
 
 export const tierDispatch = (tier, { escalate = null } = {}) => {
   if (tier === "routine" && !escalate) return fromEntry("routine", TIER_MODELS.routine, "routine tier");
@@ -54,11 +64,10 @@ export const builderRoutingRow = (id, assignment, runtime = {}) => {
 };
 
 export const builderRoutingRows = (state = {}) => {
-  const assignments = state.builderRouting?.assignments ?? {};
-  const ids = [...new Set([...Object.keys(state.tasks ?? {}), ...Object.keys(assignments)])];
+  const ids = [...new Set([...Object.keys(state.tasks ?? {}), ...Object.keys(state.builderRouting?.assignments ?? {})])];
   return ids
-    .filter((id) => assignments[id] || state.tasks?.[id]?.builderRuns?.length)
-    .map((id) => builderRoutingRow(id, assignments[id] ?? null, state.tasks?.[id] ?? {}));
+    .filter((id) => handAssignment(state, id) || state.tasks?.[id]?.builderRuns?.length)
+    .map((id) => builderRoutingRow(id, handAssignment(state, id), state.tasks?.[id] ?? {}));
 };
 
 const PROVIDER_LABEL = { claude: "Claude", codex: "Codex" };

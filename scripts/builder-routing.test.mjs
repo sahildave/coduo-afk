@@ -7,7 +7,9 @@ import {
   CLAUDE_FALLBACK_MODEL,
   codexQuotaDecision,
   criticalModel,
+  handAssignment,
   ROUTING_CONFIG_WARNING,
+  staleRouterWarning,
   routingConfigWarning,
   tierDispatch,
 } from "./builder-routing.mjs";
@@ -119,6 +121,23 @@ test("a routine dispatch runs on the routine model with no quota read; a retry o
   });
   assert.equal(tierDispatch("critical").model, "claude-opus-5-6");
   assert.equal(tierDispatch("critical").reason, "critical tier");
+});
+
+test("only a hand-written assignment counts; one the removed Jev router stored is ignored and counted", () => {
+  const state = { builderRouting: { assignments: {
+    1: { preferredBackend: "claude", model: "claude-sonnet-5-5", reasoningEffort: null, reason: "by hand" },
+    2: { tier: "routine", reason: "by hand" },
+    3: { tier: "critical", reason: "router skipped: x", routerSkipped: "x", jev: null },
+    4: { tier: "routine", reason: "routine: …", routerSkipped: null, jev: { model: "jev-1.14.2" } },
+  } } };
+  assert.equal(handAssignment(state, "1").model, "claude-sonnet-5-5");
+  assert.equal(handAssignment(state, "2").tier, "routine");
+  assert.equal(handAssignment(state, "3"), null);
+  assert.equal(handAssignment(state, "4"), null);
+  assert.equal(handAssignment({}, "1"), null);
+  assert.match(staleRouterWarning(state), /^ignoring 2 tier decision\(s\)/);
+  assert.equal(staleRouterWarning({}), null);
+  assert.deepEqual(builderRoutingRows(state).map((row) => row.task), ["1", "2"]);
 });
 
 test("a repo's routing: block is warned about, never refused or read", () => {

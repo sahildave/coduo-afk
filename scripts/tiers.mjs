@@ -4,3 +4,11 @@ export const TIER_MODELS = {
 };
 
 export const TIERS = Object.keys(TIER_MODELS);
+
+export const routerWritten = (assignment) =>
+  Boolean(assignment) && (Object.hasOwn(assignment, "jev") || Object.hasOwn(assignment, "routerSkipped"));
+
+export const handAssignment = (state, id) => {
+  const assignment = state?.builderRouting?.assignments?.[id] ?? null;
+  return assignment && !routerWritten(assignment) ? assignment : null;
+};

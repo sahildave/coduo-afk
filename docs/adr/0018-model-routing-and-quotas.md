@@ -40,6 +40,16 @@ and ignored (`routingConfigWarning`), never refused, so a repo that still
 carries one keeps running. Its own module because `epic-spec.mjs`
 validates `tier:` against it and `lib.mjs` already imports `epic-spec.mjs`.
 
+### `scripts/tiers.mjs`: `export const routerWritten = (assignment) =>`
+
+An assignment the removed Jev router wrote carries `jev` and `routerSkipped`;
+a hand-written one has neither. `handAssignment` is the one reader every
+consumer of `builderRouting.assignments` goes through, so a run started
+before the upgrade cannot let a stale Jev tier outvote the epic's `tier:`
+(`staleRouterWarning` says so once at launch). It lives here, not in
+builder-routing.mjs, because lib.mjs reads it and builder-routing.mjs
+imports lib.mjs.
+
 ### `scripts/builder-routing.mjs`: `export const routingConfigWarning = (config) =>`
 
 FAIL DIRECTION: open. A dead `routing:` block costs a line at launch and in
