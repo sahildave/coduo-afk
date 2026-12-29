@@ -2,42 +2,6 @@
 
 Each entry is headed by the file and the line of code the comment sat on, followed by the comment's own words, moved here when the code comments were removed.
 
-### `scripts/herdr-demo-worker.sh`: `if [ "$1" = "merge" ]; then`
-
-Mock worker for the herdr slice-0 demo (scripts/herdr-demo.mjs).
-Runs inside a herdr pane; HERDR_PANE_ID is set by herdr itself.
-The completion sentinel lives in this file, not the invocation line,
-so `pane wait-output` cannot match the echoed command text.
-
-### `scripts/herdr-demo.mjs`: `import { execFile } from "node:child_process";`
-
-Slice-0 demo: drive a mock task DAG through visible herdr workspaces.
-No real agents, no worktrees, no API cost — this only proves the pane
-plumbing: workspace-per-task, live progress titles, completion detection
-via an output sentinel, and a serialized integrator pane.
-
-  node scripts/herdr-demo.mjs        run the demo (open herdr to watch)
-
-Workspaces are left open for inspection; close commands print at the end.
-
-### `scripts/herdr-demo.mjs`: `const PANES = process.argv.includes("--panes");`
-
---panes: one shared workspace with a pane per task, instead of a
-workspace per task. Same scheduling, different layout for comparison.
-
-### `scripts/herdr-demo.mjs`: `async function waitFor(paneId, regex, timeoutMs) {`
-
-Herdr `pane wait-output` has no default timeout; always bound it ourselves.
-
-### `scripts/herdr-demo.mjs`: `await herdr(`
-
-Note: herdr 0.8.0 requires the pane ID before the options here,
-despite what `--help` prints.
-
-### `scripts/herdr-demo.mjs`: `let integrator;`
-
-Integration is serialized: each merge chains onto the previous one.
-
 ### `scripts/herdr-handshake.test.mjs`: `import test from "node:test";`
 
 > scripts/herdr-handshake.test.mjs — the order in which a lane is started and
@@ -298,30 +262,6 @@ red run reaches its assertion rather than tripping the test harness.
 ### `scripts/herdr-orphan-reap.test.mjs`: `const close = list.findIndex((c) => c === "workspace close wSTALE");`
 
 The reap must precede the successful re-claim, not follow it.
-
-### `scripts/herdr-phase-demo.mjs`: `import { execFile } from 'node:child_process';`
-
-> Live phase-DX demo: one real claude agent in a visible herdr pane, walking
-> the 7-phase lane script and reporting each phase via scripts/report.mjs.
-> Proves the sidebar row ("N/7 · Phase") updates while the agent works —
-> no AFK scheduler, no worktree, no config.
->
->   node scripts/herdr-phase-demo.mjs [--model sonnet] [--keep]
->
-> Costs real tokens (a tiny task). Workspace closes at the end unless --keep.
-
-### `scripts/herdr-phase-demo.mjs`: `'--label', 'DEMO/#000 · fizzbuzz', '--no-focus');`
-
-> Same shape a real lane gets from the DAG's epic: <epic>/#<ticket>.
-
-### `scripts/herdr-phase-demo.mjs`: `for (let wait = 2000; ; wait *= 2) {`
-
-> A fresh workspace's shell is not an interactive prompt yet; agent start
-> rejects instantly until it is (slice-1 lesson). Retry with backoff.
-> --strict-mcp-config with an empty config: outside a project the global
-> MCP servers load (and one needs auth), which pushes claude past herdr's
-> readiness timeout and the start silently retries forever. The demo needs
-> no MCP at all, so skip them and start in seconds.
 
 ### `scripts/orchestrator-herdr.mjs`: `import { execFile } from 'node:child_process';`
 

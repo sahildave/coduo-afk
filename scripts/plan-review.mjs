@@ -19,7 +19,6 @@ const EPIC_BODY_BUDGET = 24_000;
 const TASK_BODY_BUDGET = 9_000;
 
 export const ABORT_KINDS = new Set(['missing_dependency', 'unsatisfied_criterion', 'inconsistent_ticket']);
-export const KNOWN_KINDS = new Set([...ABORT_KINDS, 'scope_overlap', 'needs_human']);
 
 export class PlanReviewFormatError extends Error {
   constructor(message) {

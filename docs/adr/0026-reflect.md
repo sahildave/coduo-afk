@@ -367,7 +367,3 @@ Same commit, so the second close costs nothing.
 
 The branch moves — a later run built what the earlier one failed to.
 
-### `scripts/reflection-audit.mjs`: `import { readFileSync, readdirSync, writeFileSync } from "node:fs";`
-
-Phase 0 + hard-key clustering for docs/reflection. Deterministic, no LLM.
-Re-running on an unchanged corpus produces byte-identical output.
