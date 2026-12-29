@@ -30,22 +30,14 @@ export const fatalLine = (state, alive = pidAlive) => {
 
 export const routingLines = (state) => {
   const rows = builderRoutingRows(state);
-  const skipped = state.builderRouting?.skipped?.reason;
-  const head = skipped ? [`tier router skipped: ${skipped}; every task ran as critical.`] : [];
-  if (!rows.length) return head;
-  const tierPart = (row) => [
-    row.tier ? `tier ${row.tier}` : null,
-    row.answers,
-    row.jevModel ? `jev ${row.jevModel}` : null,
-    row.routerSkipped && !skipped && !String(row.reason).includes('router skipped') ? `router skipped: ${row.routerSkipped}` : null,
-  ].filter(Boolean).map((part) => ` · ${part}`).join('');
+  if (!rows.length) return [];
+  const tierPart = (row) => (row.tier ? ` · tier ${row.tier}` : '');
   const attemptsPart = (row) => {
     const runs = state.tasks?.[row.task]?.builderRuns ?? [];
     if (runs.length < 2) return '';
     return ` · attempts ${runs.map((run) => `${run.backend ?? '?'}/${run.model ?? 'unknown'}${run.outcome ? ` (${run.outcome})` : ''}`).join(', ')}`;
   };
   return [
-    ...head,
     'builder routing (preferred → actual · reason):',
     ...rows.map((row) => `  #${row.task}: ${row.preferred} → ${row.actual} · ${row.reason}${tierPart(row)}${attemptsPart(row)}`),
   ];

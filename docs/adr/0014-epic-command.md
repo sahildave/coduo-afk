@@ -200,13 +200,14 @@ Nothing of it reached the project's branch or its working tree.
 --- #292: per-task builder routing, in-process ------------------------------
 runAuto against the fake fixture with the env the spawned runs get, and a
 builder seam, so no test reaches a real provider or the real quota service.
-The routing assignment is seeded into `.afk/state.json`, which is where the
-router writes it.
+A hand-written routing assignment is seeded into `.afk/state.json`, which is
+where an operator writes one.
 
-### `scripts/epic-e2e.test.mjs`: `const routedRun = (fx, { maxParallel = 1, retries = 0, tasks, quotaProbe, builder, jevKey = null, jevFetch, jevTimeoutMs, providerQuotaProbe, routing }) => withFixtureEnv(fx, () => runAuto({`
+### `scripts/epic-e2e.test.mjs`: `const routedRun = (fx, { maxParallel = 1, retries = 0, tasks, quotaProbe, builder, routing, backend = null }) => withFixtureEnv(fx, () => {`
 
-`jevKey` defaults to none, so these runs never reach the real Jev even when
-the shell running them holds a key; #294's tests pass a fake transport.
+A task given as `[id, scope, tier]` carries the epic's `tier:` on its DAG
+entry, as `epicToDag` writes it. `backend` overrides the fixture's
+`AFK_BACKEND=claude` for the one test that runs under Codex.
 
 ### `scripts/epic-e2e.test.mjs`: `for (const [label, maxParallel, tasks, expectedDuringWait] of [`
 
@@ -236,12 +237,6 @@ that lane as infra; it does not kill the run.
 
 #292: exhaustion or a dead login on a Codex lane is retried on Claude Opus
 within the ordinary builder retry budget; both attempts' models are kept.
-
-### `scripts/epic-e2e.test.mjs`: `const ROUTINE_ANSWERS = { sensitive: 0.05, format: 0.05, shared_interface: 0.1, unknown_cause: 0.05, pattern_named: 0.9, concrete_criteria: 0.9, scope: 0, scopeConfidence: 0.9 };`
-
---- #294: the tier router, in-process ---------------------------------------
-A fake Jev that answers every ticket with one set of probabilities, and a
-fake two-provider quota read. Nothing reaches the network.
 
 ### `scripts/epic.mjs`: `import { infisicalBlocker } from "./infisical.mjs";`
 

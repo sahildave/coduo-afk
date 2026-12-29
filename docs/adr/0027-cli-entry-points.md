@@ -245,10 +245,10 @@ spawns the runner. The suite is not a lane; its children must not be one.
 
 ### `afk.mjs`: `delete env.TYPESAFE_API_KEY;`
 
-The tier router (#294) asks Jev about every ticket when this key is set,
-so a suite run on a machine that has it would reach the real service
-and route every test's lanes. The suite stays offline; a test that
-exercises the router passes its own key and a fake transport.
+`afk stack suggest` asks Jev when this key is set, so a suite run on a
+machine that has it would reach the real service. The suite stays
+offline; a test that exercises Jev passes its own key and a fake
+transport.
 
 ### `scripts/argv.test.mjs`: `import test from "node:test";`
 

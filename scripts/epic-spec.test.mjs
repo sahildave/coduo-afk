@@ -416,6 +416,15 @@ test("gate must be before or after", () => {
   }
 });
 
+test("tier must be routine or critical", () => {
+  const spec = minimal("", "    204:\n      depends_on: []\n      tier: cheap");
+  assert.deepEqual(codes(validateEpicSpec(spec)), ["tier"]);
+  assert.match(messages(validateEpicSpec(spec))[0], /task `204`: `tier` must be critical or routine, got "cheap"/);
+  for (const tier of ["routine", "critical"]) {
+    assert.equal(validateEpicSpec(minimal("", `    204:\n      depends_on: []\n      tier: ${tier}`)).ok, true);
+  }
+});
+
 test("laneChecks must be a non-empty list of strings", () => {
   const withLaneChecks = (value) => parseEpicBlock(
     ["```yaml", "afk:", "  version: 1", "  branch: feat/x", `  laneChecks: ${value}`, "  tasks:", "    204:", "      depends_on: []", "```"].join("\n"),

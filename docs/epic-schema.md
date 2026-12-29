@@ -132,6 +132,7 @@ afk:
 
     205:
       depends_on: [204]
+      tier: routine                          # optional; builds on Sonnet
 
     206:
       depends_on: [204]
@@ -188,7 +189,40 @@ Field rules:
   answer changes no scheduling: on a declared gate, `park` and `delegate` both
   still park. `stops:` is not graph shape, so it
   stays out of the shape hash and editing it mid-run refuses nothing.
+- `tier` — optional, `routine` | `critical`: which model the task's builder
+  runs on. The table is fixed in the runner (`TIER_MODELS` in
+  scripts/tiers.mjs: `routine` is Claude Sonnet, `critical` is Claude Opus),
+  the same in every repo, and no repo config changes it. A task with no `tier:`
+  builds on the implementer's default, as it always has. A routine task's retry
+  runs on `critical`. It applies to the builder only; every other role keeps its
+  own model. Under `AFK_BACKEND=codex` it is ignored. A hand-written
+  `builderRouting.assignments.<id>` in `.afk/state.json` wins over it. `tier:`
+  is not graph shape, so editing it mid-run refuses nothing and the next start
+  reads the new value. See "The routine rule" below for who sets it and how.
 - Anything not listed here is a validation error, not a silently ignored key.
+
+#### The routine rule
+
+The agent writing the tickets (`coduo-tickets`) decides each task's tier when
+it writes the `tasks:` block, and nobody confirms each one. It writes only
+`routine`, never `critical`; a person may write `critical` to force Opus.
+
+A ticket is `routine` only when ALL of these are true:
+
+1. It names an existing file, function or test to copy or follow.
+2. Every acceptance criterion is a command or check that passes or fails.
+3. It changes one file and its test, or several files in one area.
+4. It does not touch sign-in, secrets, permissions, sandboxing or payments.
+5. It does not change a stored schema, a file format the program writes, or
+   the shape of a public CLI or API.
+6. It does not change a function or interface that other modules call.
+7. If it is a bug fix, the ticket says what causes the bug.
+
+Otherwise leave `tier:` off. When unsure, leave it off: a wrong `routine` costs
+a failed lane and an Opus retry, while leaving it off costs only Opus tokens.
+Put the reason in one line of the ticket body, for example
+"Tier: routine. Follows `scripts/foo.test.mjs`; one area.", because the `afk:`
+block has no place for prose. `afk validate` prints the split before launch.
 
 Title, acceptance criteria, and implementation notes are **not** in this block.
 They stay in the issue body and reach the agent by issue reference.
@@ -797,7 +831,8 @@ dependency map → `/beautiful-dag` renders the Mermaid from it → **writes the
 `tasks:` block back onto the parent epic.**
 
 That write-back is a distinct final step triggered after every ticket is pushed.
-It is the step that is easy to forget, and the epic is inert without it.
+It is the step that is easy to forget, and the epic is inert without it. It is
+also where each task gets its `tier:`, by "The routine rule" above.
 
 ### `coduo-afk`
 

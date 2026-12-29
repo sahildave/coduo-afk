@@ -272,11 +272,6 @@ Test seam (#210): replaces the real infisical / agent-device probes.
 
 Test seam (#292): the Codex quota read a Codex-routed dispatch waits on.
 
-### `scripts/auto.mjs`: `jevKey = process.env.TYPESAFE_API_KEY,`
-
-Test seams (#294): the tier router's key and transport, and the
-two-provider quota read a `routine` lane chooses its provider from.
-
 ### `scripts/auto.mjs`: `supervisor = null,`
 
 Test seams for the advisory supervisor. `supervisor` is the module (a
@@ -397,11 +392,10 @@ A graph that only adds tasks is accepted (`addedTasksOnly`): no recorded lane
 is touched, and the only other route, `afk reset all` and `afk archive`, rebuilt
 passed tasks whose lanes were gone.
 
-### `scripts/auto.mjs`: `let tiers;`
+### `scripts/auto.mjs`: `const routingWarning = routingConfigWarning(config);`
 
-`routing.tiers` (#294), refused here, before anything has started: a
-malformed list read as "the defaults" would route the epic to models
-nobody chose.
+A repo's `routing:` block is no longer read (ADR 0018): one warning here,
+before anything has started, and the run carries on with the fixed tiers.
 
 ### `scripts/auto.mjs`: `if (customInstructions && state.customInstructions && customInstructions !== state.customInstructions) {`
 
@@ -627,11 +621,6 @@ here never reaches its baseline, for want of a page nobody is looking at.
 ### `scripts/auto.mjs`: `state.dashboardSkipped = { at: new Date().toISOString(), reason: error.message };`
 
 `afk start` waits for a dashboard or for this: either means the run is up.
-
-### `scripts/auto.mjs`: `{ const routed = await routeTasks({`
-
-The tier router (#294): after the plan review, before the launch row and
-the first lane. `tiers` was validated before anything started.
 
 ### `scripts/auto.mjs`: `try {`
 

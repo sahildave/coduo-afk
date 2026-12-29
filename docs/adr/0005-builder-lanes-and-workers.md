@@ -86,8 +86,9 @@ Codex lane does (`probingTasks`).
 
 ### `scripts/auto.mjs`: `let resolved = null;`
 
-A tiered assignment names a tier, not a backend; it becomes one here,
-at the moment the lane starts, from `routing.tiers` and live quota.
+A tier, from a hand-written assignment or the task's `tier:` in the epic,
+names no backend; it becomes one here, at the moment the lane starts, from
+the fixed table in scripts/tiers.mjs.
 
 ### `scripts/auto.mjs`: `const allowed = quota?.allowed === true;`
 

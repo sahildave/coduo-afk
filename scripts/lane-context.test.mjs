@@ -709,18 +709,12 @@ test("every role on both backends and both runtimes gets AFK_CRITICAL_MODEL from
   }
 });
 
-test("AFK_CRITICAL_MODEL follows a repo's critical tier, and falls back when that tier has no claude entry", () => {
+test("a repo's old routing: block no longer moves AFK_CRITICAL_MODEL", () => {
   const launchDir = mkdtempSync(join(tmpdir(), "afk-critical-model-"));
-  const tiers = (critical) => ({ routing: { tiers: { critical } } });
   try {
     for (const backend of ["claude", "codex"]) {
       assert.deepEqual(
-        new Set(criticalModelsReached(tiers(["codex/gpt-6.1-sol", "claude/claude-opus-5-1"]), backend, launchDir)),
-        new Set(["claude-opus-5-1"]),
-        backend,
-      );
-      assert.deepEqual(
-        new Set(criticalModelsReached(tiers(["codex/gpt-6.1-sol@high"]), backend, launchDir)),
+        new Set(criticalModelsReached({ routing: { tiers: { critical: ["claude/claude-opus-5-1"] } } }, backend, launchDir)),
         new Set([CLAUDE_FALLBACK_MODEL]),
         backend,
       );

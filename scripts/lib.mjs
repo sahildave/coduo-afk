@@ -8,11 +8,11 @@ import {
 } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describeAnswers } from "./tier-router.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import { loadavg } from "node:os";
 import { stripVTControlCharacters } from "node:util";
 import { parseYamlSubset } from "./epic-spec.mjs";
+import { handAssignment } from "./tiers.mjs";
 
 export const root = process.cwd();
 
@@ -557,33 +557,29 @@ export const ready = (task, tasks) =>
 export const lifecycleOf = (task, state) =>
   state?.tasks?.[task?.id ?? task]?.lifecycle ?? "pending";
 
-const routingCells = (id, state) => {
-  const routing = state.builderRouting;
-  const assignments = routing?.assignments ?? {};
-  if (!routing?.skipped && !Object.values(assignments).some((entry) => entry?.tier)) return null;
-  const assignment = assignments[id];
-  const last = state.tasks?.[id]?.builderRuns?.at(-1);
-  const skipped = assignment?.routerSkipped ?? (!assignment ? routing.skipped?.reason : null);
+const routingCells = (task, state) => {
+  const assignment = handAssignment(state, task.id);
+  const last = state.tasks?.[task.id]?.builderRuns?.at(-1);
   return [
-    assignment?.tier ?? (routing.skipped ? "critical" : "-"),
+    last?.tier ?? assignment?.tier ?? task.tier ?? "-",
     last ? `${last.backend ?? "?"}/${last.model ?? "unknown"}` : "-",
-    assignment?.jev
-      ? describeAnswers(assignment.jev.answers, assignment.jev.deciding)
-      : skipped ? `router skipped: ${skipped}` : "-",
   ];
 };
 
+const tiered = (task, state) =>
+  Boolean(task.tier || handAssignment(state, task.id)?.tier || state.tasks?.[task.id]?.builderRuns?.some((run) => run.tier));
+
 export const renderProgress = (dag, state = {}) => {
-  const routed = (dag.tasks ?? []).some((t) => routingCells(t.id, state));
+  const routed = (dag.tasks ?? []).some((t) => tiered(t, state));
   return [
     `# Progress${dag.epic ? ` — ${dag.epic.title ?? dag.epic.id ?? dag.epic}` : ""}`,
     "",
-    routed ? "| ID | Task | Status | Dependencies | Tier | Model | Jev answers |" : "| ID | Task | Status | Dependencies |",
-    routed ? "| --- | --- | --- | --- | --- | --- | --- |" : "| --- | --- | --- | --- |",
+    routed ? "| ID | Task | Status | Dependencies | Tier | Model |" : "| ID | Task | Status | Dependencies |",
+    routed ? "| --- | --- | --- | --- | --- | --- |" : "| --- | --- | --- | --- |",
     ...(dag.tasks ?? []).map(
       (t) =>
         `| ${t.id} | ${t.title}${t.humanGated ? " 🔒" : ""} | ${lifecycleOf(t, state)} | ${t.dependsOn.join(", ") || "-"} |`
-        + (routed ? ` ${routingCells(t.id, state).join(" | ")} |` : ""),
+        + (routed ? ` ${routingCells(t, state).join(" | ")} |` : ""),
     ),
     "",
     (dag.tasks ?? []).some((t) => t.humanGated)

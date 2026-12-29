@@ -105,7 +105,7 @@ const startEpic = async (fx, extra = {}) => {
       config: readConfig(fx.repo), root: fx.repo, interactive: false, hostLoad: () => 0, baseBranch: fx.git("branch", "--show-current"),
       dag: { epic: { id: "9", title: "E" }, branch: fx.git("branch", "--show-current"), tasks: [{ id: "10", title: "gated", dependsOn: [], humanGated: true, checks: ["true"], allowedPaths: ["**"] }] },
       verify: async () => ({ version: 1, status: "ok", summary: "", criteria: [], findings: [], mustFix: [], problems: [], outstanding: [] }),
-      jevKey: "", commentOnEpic: () => ({ status: 0 }), notify: () => {}, ...extra,
+      commentOnEpic: () => ({ status: 0 }), notify: () => {}, ...extra,
     });
     return { code, log: readFileSync(join(fx.repo, ".afk", "agent-auto.log"), "utf8") };
   } finally {
