@@ -106,35 +106,17 @@ const statusOf = (state) => {
   }
 };
 
-test("afk status shows tier, deciding answers and Jev version per task", () => {
-  const answers = { sensitive: 0.88, format: 0.1, shared_interface: 0.1, unknown_cause: 0.1, pattern_named: 0.9, concrete_criteria: 0.9, scope: 1, scopeConfidence: 0.7 };
+test("afk status shows the tier each task's last run took", () => {
   const out = statusOf({
     dag: { tasks: [{ id: "501", title: "a", dependsOn: [] }, { id: "502", title: "b", dependsOn: [] }, { id: "503", title: "c", dependsOn: [] }] },
-    builderRouting: { assignments: {
-      501: { tier: "critical", reason: "critical: sensitive 0.88, scope 1 (confidence 0.70)", routerSkipped: null, jev: { model: "jev-1.14.2", answers, deciding: ["sensitive"] } },
-      502: { tier: "routine", reason: "routine: pattern_named 0.90, concrete_criteria 0.90, scope 1 (confidence 0.70)", routerSkipped: null, jev: { model: "jev-1.14.2", answers: { ...answers, sensitive: 0.1 }, deciding: ["pattern_named", "concrete_criteria"] } },
-      503: { tier: "critical", reason: "router skipped: Jev answered 529 (overloaded)", routerSkipped: "Jev answered 529 (overloaded)", jev: null },
-    } },
     tasks: {
-      501: { lifecycle: "running", builderRuns: [{ attempt: 1, backend: "claude", model: "claude-opus-5-5", tier: "critical", reason: "critical: sensitive 0.88, scope 1 (confidence 0.70)", outcome: null }] },
-      502: { lifecycle: "running", builderRuns: [{ attempt: 1, backend: "codex", model: "gpt-6.1-sol", tier: "routine", reason: "routine: codex has the most quota (70%)", outcome: null }] },
+      501: { lifecycle: "running", builderRuns: [{ attempt: 1, backend: "claude", model: "claude-opus-5-6", tier: "critical", reason: "critical tier", outcome: null }] },
+      502: { lifecycle: "running", builderRuns: [{ attempt: 1, backend: "claude", model: "claude-sonnet-5-6", tier: "routine", reason: "routine tier", outcome: null }] },
+      503: { lifecycle: "running", builderRuns: [{ attempt: 1, backend: "claude", model: "claude-opus-5-6", reason: null, outcome: null }] },
     },
   });
-  assert.match(out, /#501: critical tier → claude\/claude-opus-5-5 · .* · tier critical · sensitive 0\.88, scope 1 \(confidence 0\.70\) · jev jev-1\.14\.2/);
-  assert.match(out, /#502: routine tier → codex\/gpt-6\.1-sol · routine: codex has the most quota \(70%\) · tier routine · pattern_named 0\.90, concrete_criteria 0\.90, scope 1 \(confidence 0\.70\) · jev jev-1\.14\.2/);
-  assert.match(out, /#503: critical tier → - · router skipped: Jev answered 529 \(overloaded\) · tier critical/);
-});
-
-test("afk status says once why the router was skipped when the run had no key", () => {
-  const out = statusOf({
-    dag: { tasks: [{ id: "501", title: "a", dependsOn: [] }, { id: "502", title: "b", dependsOn: [] }] },
-    builderRouting: { assignments: {}, skipped: { reason: "no TYPESAFE_API_KEY in the runner's environment" } },
-    tasks: {
-      501: { lifecycle: "running", builderRuns: [{ attempt: 1, backend: "claude", model: "claude-opus-5-5", reason: null, outcome: null }] },
-      502: { lifecycle: "running", builderRuns: [{ attempt: 1, backend: "claude", model: "claude-opus-5-5", reason: null, outcome: null }] },
-    },
-  });
-  assert.equal(out.match(/router skipped/g)?.length, 1, out);
-  assert.match(out, /tier router skipped: no TYPESAFE_API_KEY in the runner's environment/);
-  assert.match(out, /#501: - → claude\/claude-opus-5-5 · - · tier critical/);
+  assert.match(out, /#501: - → claude\/claude-opus-5-6 · critical tier · tier critical/);
+  assert.match(out, /#502: - → claude\/claude-sonnet-5-6 · routine tier · tier routine/);
+  assert.match(out, /#503: - → claude\/claude-opus-5-6 · -\n/);
+  assert.doesNotMatch(out, /router skipped|Jev/);
 });

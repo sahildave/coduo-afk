@@ -126,8 +126,7 @@ import { modelSwitchLine } from "./model-check.mjs";
 import { quotaExhaustedUntil } from "./agent-stats.mjs";
 import { closeHerdrEpic, closeHerdrLane, mainCheckout } from "./runtime-herdr.mjs";
 import { missingSkillWarnings } from "./stack.mjs";
-import { builderRoute, checkCodexQuota, checkProviderQuotas, routingTiers, tierDispatch } from "./builder-routing.mjs";
-import { JEV_TIMEOUT_MS, routeTasks } from "./tier-router.mjs";
+import { builderRoute, checkCodexQuota, routingConfigWarning, tierDispatch } from "./builder-routing.mjs";
 import { roleAgent, roleFor } from "./roles.mjs";
 import { LEDGER_RELATIVE, addEntry, readLedger, renderLedgerForPrompt } from "./ledger.mjs";
 import { startDashboard } from "./dashboard-process.mjs";
@@ -385,6 +384,7 @@ const dagShape = (dag) => ({
     dependsOn: task.dependsOn,
     ...(task.humanGated ? { humanGated: true } : {}),
     ...(task.gateAfter ? { gateAfter: true } : {}),
+    ...(task.tier ? { tier: task.tier } : {}),
   })),
 });
 
@@ -916,10 +916,6 @@ const runAutoUntilStop = async ({
   preflightProbeOverrides = {},
   builder = runBuilder,
   quotaProbe = () => checkCodexQuota(),
-  jevKey = process.env.TYPESAFE_API_KEY,
-  jevFetch = (...args) => fetch(...args),
-  jevTimeoutMs = JEV_TIMEOUT_MS,
-  providerQuotaProbe = () => checkProviderQuotas(),
   integrate = runIntegration,
   supervisor = null,
   notify = (title, message, event = null, taskId = null) => notifyDesktop({
@@ -1159,13 +1155,11 @@ const runAutoUntilStop = async ({
     }
     say(`AUTO: accepting the epic's new graph: it only adds task(s) ${added.join(", ")}; every recorded task keeps its state.`);
   }
-  let tiers;
-  try {
-    tiers = routingTiers(config);
-  } catch (error) {
-    refuse(`AUTO: ${error.message}`);
-    return 1;
-  }
+  const routingWarning = routingConfigWarning(config);
+  if (routingWarning) say(`AUTO: warning: ${routingWarning}`);
+  const tiersIgnored = resolveBackend() === "codex" && (dag.tasks ?? []).some((task) => task.tier);
+  if (tiersIgnored) say("AUTO: this run builds on Codex, so the tasks' `tier:` keys are ignored; every builder takes the implementer's Codex model.");
+  const tierOf = (task) => (tiersIgnored ? null : task.tier ?? null);
   if (customInstructions && state.customInstructions && customInstructions !== state.customInstructions) {
     refuse(
       "AUTO: this run was started with different custom instructions; refusing to swap them mid-run.\n" +
@@ -1700,22 +1694,6 @@ const runAutoUntilStop = async ({
     noDashboardRecord(recordNoDashboard);
   }
 
-  {
-    const routed = await routeTasks({
-      tasks: laneTasks(dag, state, explicitTaskId),
-      epic,
-      state,
-      key: jevKey,
-      fetchImpl: jevFetch,
-      timeoutMs: jevTimeoutMs,
-    });
-    if (routed.skipped) say(`AUTO: tier router skipped: ${routed.skipped}; every lane builds as it did before routing.`);
-    for (const [id, decision] of Object.entries(routed.decisions ?? {}))
-      say(`AUTO: tier router: ${id} is ${decision.tier} (${decision.reason}).`);
-    if (routed.reused && !routed.asked && !routed.skipped)
-      say(`AUTO: tier router: reusing the stored routing decision for ${routed.reused} task(s).`);
-    saveState(state);
-  }
   const quietHost = (options) => waitForQuietHost({
     ...options, ...(hostLoad ? { load: hostLoad } : {}), ...(quietPollMs ? { pollMs: quietPollMs } : {}),
   });
@@ -2213,27 +2191,6 @@ const runAutoUntilStop = async ({
     ? `routine task's retry runs on critical (attempt ${taskRuntime.builderAttempt + 1})`
     : null;
 
-  const prepareRoutine = (task, startGate) => {
-    probingTasks.add(task.id);
-    const probe = (async () => {
-      let quota;
-      try {
-        quota = await providerQuotaProbe();
-      } catch (error) {
-        const reason = `quota probe failed: ${error.message}`;
-        quota = { claude: { allowed: false, reason }, codex: { allowed: false, reason } };
-      }
-      probingTasks.delete(task.id);
-      activeBuilders.delete(task.id);
-      if (halted) return { type: "dispatch" };
-      const resolved = tierDispatch("routine", tiers, { quota });
-      if (resolved.tier !== "routine") say(`AUTO: ${task.id}: ${resolved.reason}.`);
-      launchBuilder(task, resolved.preferredBackend === "codex" ? null : startGate, null, resolved);
-      return { type: "dispatch" };
-    })();
-    activeBuilders.set(task.id, probe);
-  };
-
   const prepareBuilder = (task, startGate = null) => {
     const lane = prepareResume(task);
     if (lane === LANE.STOPPED) return;
@@ -2243,14 +2200,11 @@ const runAutoUntilStop = async ({
     }
     const taskRuntime = state.tasks[task.id];
     const assignment = state.builderRouting?.assignments?.[task.id];
+    const tier = assignment ? assignment.tier ?? null : tierOf(task);
     let resolved = null;
-    if (assignment?.tier) {
-      const escalate = assignment.tier === "routine" ? escalation(taskRuntime) : null;
-      if (assignment.tier === "routine" && !escalate) {
-        prepareRoutine(task, startGate);
-        return;
-      }
-      resolved = { ...tierDispatch(assignment.tier, tiers, { escalate }), ...(assignment.tier === "critical" ? { reason: assignment.reason } : {}) };
+    if (tier) {
+      const escalate = tier === "routine" ? escalation(taskRuntime) : null;
+      resolved = { ...tierDispatch(tier, { escalate }), ...(assignment?.tier === "critical" && assignment.reason ? { reason: assignment.reason } : {}) };
     }
     const route = builderRoute(resolved ?? assignment, {
       fallbackReason: taskRuntime?.codexFallbackReason ?? null,

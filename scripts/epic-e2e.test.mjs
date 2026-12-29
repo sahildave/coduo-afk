@@ -793,19 +793,18 @@ const seedRouting = (fx, assignments) => {
 const CODEX_ASSIGNMENT = { preferredBackend: "codex", model: "gpt-5.6-luna", reasoningEffort: "max", reason: "bounded edit" };
 const FAILED_BUILD = { outcome: "failed", verification: { agentExitCode: 1, producedFiles: [], checks: [], tokens: { input: 1, output: 1 } } };
 const sleep = (ms) => new Promise((resolveSleep) => setTimeout(resolveSleep, ms));
-const routedRun = (fx, { maxParallel = 1, retries = 0, tasks, quotaProbe, builder, jevKey = null, jevFetch, jevTimeoutMs, providerQuotaProbe, routing }) => withFixtureEnv(fx, () => runAuto({
-  root: fx.repo,
-  config: { ...readConfig(fx.repo), maxParallel, supervisor: false, agent: { ...readConfig(fx.repo).agent, maxBuilderRetries: retries }, ...(routing ? { routing } : {}) },
-  dag: { branch: "main", tasks: tasks.map(([id, scope]) => ({ id, title: `ticket ${id}`, body: `body of ${id}`, dependsOn: [], checks: ["true"], allowedPaths: scope })) },
-  epic: { id: "400", title: "routing epic" },
-  interactive: false,
-  quotaProbe,
-  builder,
-  jevKey,
-  ...(jevFetch ? { jevFetch } : {}),
-  ...(jevTimeoutMs ? { jevTimeoutMs } : {}),
-  ...(providerQuotaProbe ? { providerQuotaProbe } : {}),
-}));
+const routedRun = (fx, { maxParallel = 1, retries = 0, tasks, quotaProbe, builder, routing, backend = null }) => withFixtureEnv(fx, () => {
+  if (backend) process.env.AFK_BACKEND = backend;
+  return runAuto({
+    root: fx.repo,
+    config: { ...readConfig(fx.repo), maxParallel, supervisor: false, agent: { ...readConfig(fx.repo).agent, maxBuilderRetries: retries }, ...(routing ? { routing } : {}) },
+    dag: { branch: "main", tasks: tasks.map(([id, scope, tier]) => ({ id, title: `ticket ${id}`, body: `body of ${id}`, dependsOn: [], checks: ["true"], allowedPaths: scope, ...(tier ? { tier } : {}) })) },
+    epic: { id: "400", title: "routing epic" },
+    interactive: false,
+    quotaProbe,
+    builder,
+  });
+});
 
 for (const [label, maxParallel, tasks, expectedDuringWait] of [
   ["builder slot", 1, [["397", ["**"]], ["401", ["**"]]], ["397"]],
@@ -909,63 +908,34 @@ for (const [label, failure, reason] of [
   });
 }
 
-const ROUTINE_ANSWERS = { sensitive: 0.05, format: 0.05, shared_interface: 0.1, unknown_cause: 0.05, pattern_named: 0.9, concrete_criteria: 0.9, scope: 0, scopeConfidence: 0.9 };
-const fakeJev = (answers = ROUTINE_ANSWERS, respond = null) => {
-  const calls = [];
-  const jevFetch = async (url, init) => {
-    calls.push(JSON.parse(init.body));
-    if (respond) return respond(calls.length);
-    return {
-      ok: true,
-      status: 200,
-      json: async () => ({
-        model: "jev-1.14.2",
-        answers: {
-          ...Object.fromEntries(Object.entries(answers).filter(([id]) => id !== "scope" && id !== "scopeConfidence").map(([id, value]) => [id, { noul: value }])),
-          scope: { score: answers.scope, confidence: answers.scopeConfidence },
-        },
-      }),
-    };
-  };
-  return { calls, jevFetch };
-};
-const quotaRead = (claude, codex) => async () => ({
-  claude: claude === null ? { allowed: false, reason: "Claude quota state is stale or not fresh" } : { allowed: true, percent: claude },
-  codex: codex === null ? { allowed: false, reason: "Codex quota semantics are unknown" } : { allowed: true, percent: codex },
-});
 const recordLaunches = (launched, outcome = () => FAILED_BUILD) => async ({ task, backend, model, attempt }) => {
   launched.push([task.id, backend ?? "default", model ?? "default"]);
   return outcome(task, attempt, backend, model);
 };
+const autoLog = (fx) => readFileSync(join(fx.repo, ".afk", "agent-auto.log"), "utf8").split("\n");
+const NO_QUOTA_READ = async () => { throw new Error("a tiered Claude lane reads no quota"); };
 
-for (const [label, claude, codex, expected] of [
-  ["Claude reports more quota", 80, 30, ["claude", "claude-sonnet-5-5"]],
-  ["Codex reports more quota", 20, 65, ["codex", "gpt-6.1-sol"]],
-  ["neither provider is available", null, null, ["claude", "claude-opus-5-6"]],
-]) {
-  test(`a routine task launches on the right model when ${label}`, { timeout: 120_000 }, async (t) => {
-    const fx = fixture();
-    t.after(() => rmSync(fx.dir, { recursive: true, force: true }));
-    const jev = fakeJev();
-    const launched = [];
-    let quotaReads = 0;
-    await routedRun(fx, {
-      tasks: [["401", ["**"]]],
-      jevKey: "test-key",
-      jevFetch: jev.jevFetch,
-      providerQuotaProbe: () => { quotaReads += 1; return quotaRead(claude, codex)(); },
-      quotaProbe: async () => { throw new Error("a routine lane reads both providers at once, not the Codex-only probe"); },
-      builder: recordLaunches(launched),
-    });
-    assert.equal(jev.calls.length, 1, "one Jev request per ticket");
-    assert.equal(quotaReads, 1);
-    assert.deepEqual(launched, [["401", ...expected]]);
-    const state = stateOf(fx);
-    assert.equal(state.builderRouting.assignments["401"].tier, "routine");
-    assert.equal(state.builderRouting.assignments["401"].jev.model, "jev-1.14.2");
-    assert.equal(state.tasks["401"].builderRuns[0].tier, expected[1] === "claude-opus-5-6" ? "critical" : "routine");
+test("a task marked routine builds on Sonnet with no quota read; critical builds on Opus; unmarked launches as before", { timeout: 120_000 }, async (t) => {
+  const fx = fixture();
+  t.after(() => rmSync(fx.dir, { recursive: true, force: true }));
+  const launched = [];
+  await routedRun(fx, {
+    maxParallel: 3,
+    tasks: [["401", ["src/a"], "routine"], ["402", ["src/b"], "critical"], ["403", ["src/c"]]],
+    quotaProbe: NO_QUOTA_READ,
+    builder: recordLaunches(launched),
   });
-}
+  assert.deepEqual(launched.sort(), [
+    ["401", "claude", "claude-sonnet-5-6"],
+    ["402", "claude", "claude-opus-5-6"],
+    ["403", "default", "default"],
+  ]);
+  const state = stateOf(fx);
+  assert.equal(state.tasks["401"].builderRuns[0].tier, "routine");
+  assert.equal(state.tasks["402"].builderRuns[0].tier, "critical");
+  assert.equal(state.tasks["403"].builderRuns[0].tier, undefined);
+  assert.equal(state.builderRouting, undefined, "nothing is stored: the tier is read from the epic on every start");
+});
 
 test("a routine task whose first attempt fails its gate retries on Opus, and state records both attempts", { timeout: 120_000 }, async (t) => {
   const fx = fixture();
@@ -973,89 +943,65 @@ test("a routine task whose first attempt fails its gate retries on Opus, and sta
   const launched = [];
   await routedRun(fx, {
     retries: 1,
-    tasks: [["401", ["**"]]],
-    jevKey: "test-key",
-    jevFetch: fakeJev().jevFetch,
-    providerQuotaProbe: quotaRead(10, 90),
+    tasks: [["401", ["**"], "routine"]],
+    quotaProbe: NO_QUOTA_READ,
     builder: recordLaunches(launched, (task, attempt, backend, model) => ({
       ...FAILED_BUILD,
       verification: { ...FAILED_BUILD.verification, agent: { backend, model } },
     })),
   });
-  assert.deepEqual(launched.slice(0, 2), [["401", "codex", "gpt-6.1-sol"], ["401", "claude", "claude-opus-5-6"]]);
+  assert.deepEqual(launched.slice(0, 2), [["401", "claude", "claude-sonnet-5-6"], ["401", "claude", "claude-opus-5-6"]]);
   const runs = stateOf(fx).tasks["401"].builderRuns;
   assert.deepEqual(runs.slice(0, 2).map(({ attempt, backend, model, tier }) => ({ attempt, backend, model, tier })), [
-    { attempt: 1, backend: "codex", model: "gpt-6.1-sol", tier: "routine" },
+    { attempt: 1, backend: "claude", model: "claude-sonnet-5-6", tier: "routine" },
     { attempt: 2, backend: "claude", model: "claude-opus-5-6", tier: "critical" },
   ]);
   assert.match(runs[1].reason, /retry runs on critical/);
 });
 
-test("a resumed run reuses the stored tier and makes no Jev request", { timeout: 120_000 }, async (t) => {
+test("a hand-written state assignment wins over the task's tier", { timeout: 120_000 }, async (t) => {
   const fx = fixture();
   t.after(() => rmSync(fx.dir, { recursive: true, force: true }));
-  seedRouting(fx, { 401: { tier: "routine", reason: "routine: stored", routerSkipped: null, jev: { model: "jev-1.14.2", answers: ROUTINE_ANSWERS, deciding: ["pattern_named", "concrete_criteria"] } } });
-  const jev = fakeJev();
+  seedRouting(fx, {
+    401: { preferredBackend: "claude", model: "claude-sonnet-5-5", reasoningEffort: null, reason: "Sahil: Sonnet for #1438" },
+    402: { tier: "routine", reason: "pinned by hand" },
+  });
   const launched = [];
   await routedRun(fx, {
-    tasks: [["401", ["**"]]],
-    jevKey: "test-key",
-    jevFetch: jev.jevFetch,
-    providerQuotaProbe: quotaRead(70, 10),
+    maxParallel: 2,
+    tasks: [["401", ["src/a"], "critical"], ["402", ["src/b"], "critical"]],
+    quotaProbe: NO_QUOTA_READ,
     builder: recordLaunches(launched),
   });
-  assert.equal(jev.calls.length, 0, "the fake Jev was not called");
-  assert.deepEqual(launched, [["401", "claude", "claude-sonnet-5-5"]]);
+  assert.deepEqual(launched.sort(), [["401", "claude", "claude-sonnet-5-5"], ["402", "claude", "claude-sonnet-5-6"]]);
 });
 
-test("routing.tiers overriding routine changes the launched model", { timeout: 120_000 }, async (t) => {
+test("a repo's old routing: block is warned about once and the run carries on with the fixed tiers", { timeout: 120_000 }, async (t) => {
   const fx = fixture();
   t.after(() => rmSync(fx.dir, { recursive: true, force: true }));
   const launched = [];
   await routedRun(fx, {
-    tasks: [["401", ["**"]]],
-    jevKey: "test-key",
-    jevFetch: fakeJev().jevFetch,
-    providerQuotaProbe: quotaRead(70, 10),
+    tasks: [["401", ["**"], "routine"]],
     routing: { tiers: { routine: ["claude/claude-haiku-5-5"] } },
+    quotaProbe: NO_QUOTA_READ,
     builder: recordLaunches(launched),
   });
-  assert.deepEqual(launched, [["401", "claude", "claude-haiku-5-5"]]);
+  const said = autoLog(fx);
+  assert.deepEqual(launched, [["401", "claude", "claude-sonnet-5-6"]]);
+  assert.equal(said.filter((line) => /`routing:` in \.afk-setup\/config\.yaml is no longer read/.test(line)).length, 1);
 });
 
-for (const [label, jevKey, respond, reason] of [
-  ["no key", null, null, /no TYPESAFE_API_KEY/],
-  ["a 429", "test-key", () => ({ ok: false, status: 429 }), /429/],
-  ["a 529", "test-key", () => ({ ok: false, status: 529 }), /529/],
-  ["a thrown error", "test-key", () => { throw new Error("getaddrinfo ENOTFOUND"); }, /could not be reached/],
-  ["a timeout", "test-key", () => new Promise(() => {}), /did not answer within/],
-]) {
-  test(`with ${label} every ticket is critical, the reason is recorded, and the run continues`, { timeout: 120_000 }, async (t) => {
-    const fx = fixture();
-    t.after(() => rmSync(fx.dir, { recursive: true, force: true }));
-    const jev = fakeJev(ROUTINE_ANSWERS, respond);
-    const launched = [];
-    await routedRun(fx, {
-      tasks: [["401", ["src/a"]], ["402", ["src/b"]]],
-      jevKey,
-      jevFetch: jev.jevFetch,
-      jevTimeoutMs: 200,
-      providerQuotaProbe: async () => { throw new Error("a critical task reads no quota"); },
-      builder: recordLaunches(launched),
-    });
-    const state = stateOf(fx);
-    assert.deepEqual(launched.map(([id]) => id).sort(), ["401", "402"], "both lanes still ran");
-    if (!jevKey) {
-      assert.equal(jev.calls.length, 0);
-      assert.match(state.builderRouting.skipped.reason, reason);
-      assert.deepEqual(state.builderRouting.assignments, {});
-      assert.deepEqual(launched.map(([, backend, model]) => [backend, model]), [["default", "default"], ["default", "default"]], "a run with no key launches exactly as before routing");
-    } else {
-      for (const id of ["401", "402"]) {
-        assert.equal(state.builderRouting.assignments[id].tier, "critical");
-        assert.match(state.builderRouting.assignments[id].routerSkipped, reason);
-      }
-      assert.deepEqual(launched.map(([, backend, model]) => [backend, model]), [["claude", "claude-opus-5-6"], ["claude", "claude-opus-5-6"]]);
-    }
+test("under the Codex backend the tasks' tiers are ignored, with one line saying so", { timeout: 120_000 }, async (t) => {
+  const fx = fixture();
+  t.after(() => rmSync(fx.dir, { recursive: true, force: true }));
+  const launched = [];
+  await routedRun(fx, {
+    backend: "codex",
+    tasks: [["401", ["**"], "routine"]],
+    quotaProbe: NO_QUOTA_READ,
+    builder: recordLaunches(launched),
   });
-}
+  const said = autoLog(fx);
+  assert.equal(launched.some(([, , model]) => model === "claude-sonnet-5-6"), false, "a routine task never builds on Claude Sonnet under Codex");
+  assert.equal(said.filter((line) => /builds on Codex, so the tasks' `tier:` keys are ignored/.test(line)).length, 1);
+});

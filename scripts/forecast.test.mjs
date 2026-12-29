@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildForecast, declaredGates, unattendedVerdict, withReviewStops } from "./forecast.mjs";
 import { parseEpicBlock, validateEpicSpec } from "./epic-spec.mjs";
-import { renderValidation, validateEpic } from "./epic.mjs";
+import { renderValidation, tierLine, validateEpic } from "./epic.mjs";
 import { GH_NO_PULLS_ROUTE, ghIssueRoutes, ghReleasesRoute, ghRepoRoute, restRelease, writeConfig } from "./test-helpers.mjs";
 
 const AFK = fileURLToPath(new URL("../afk.mjs", import.meta.url));
@@ -380,4 +380,13 @@ test("afk validate --json carries the forecast", (t) => {
     ["211", "gate_after", null],
   ]);
   assert.equal(fx.agentRan(), false);
+});
+
+test("validate names each task's tier and the model it builds on", () => {
+  assert.equal(
+    tierLine({ tasks: { 12: { tier: "routine" }, 10: { tier: "routine" }, 11: {} } }),
+    "Tiers: routine on claude-sonnet-5-6: 10, 12; unset, the implementer's default: 11",
+  );
+  assert.equal(tierLine({ tasks: { 1: {} } }), "Tiers: none set, the implementer's default: 1");
+  assert.equal(tierLine({ tasks: {} }), null);
 });

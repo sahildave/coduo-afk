@@ -1,4 +1,5 @@
 import { validateStops } from "./forecast.mjs";
+import { TIERS } from "./tiers.mjs";
 
 export class EpicSpecError extends Error {
   constructor(message, line = null) {
@@ -394,7 +395,7 @@ export const parseEpicBlock = (issueBody) => {
 export const SPEC_VERSION = 1;
 export const TOP_LEVEL_KEYS = ["version", "branch", "max_parallel", "laneChecks", "tasks", "stops", "waivers"];
 export const MIN_WAIVER_REASON = 10;
-export const TASK_KEYS = ["depends_on", "gate", "checks"];
+export const TASK_KEYS = ["depends_on", "gate", "checks", "tier"];
 export const GATES = ["before", "after"];
 export const MAX_PARALLEL_CEILING = 32;
 export const DEEP_GRAPH_DEPTH = 3;
@@ -593,6 +594,13 @@ export const validateEpicSpec = (spec) => {
       fail(
         "gate",
         `task \`${id}\`: \`gate\` must be ${GATES.join(" or ")}, got ${JSON.stringify(task.gate)}`,
+        id,
+      );
+    }
+    if (Object.hasOwn(task, "tier") && !TIERS.includes(task.tier)) {
+      fail(
+        "tier",
+        `task \`${id}\`: \`tier\` must be ${TIERS.join(" or ")}, got ${JSON.stringify(task.tier)}`,
         id,
       );
     }

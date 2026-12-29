@@ -2,6 +2,9 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **BREAKING: a ticket's tier is set in the epic, and the Jev tier router is removed (2026-12-29).**
+  A task in the `afk:` block may now say `tier: routine` or `tier: critical`. Its builder runs on the tier's model, fixed in coduo-afk and the same in every repo: `routine` is `claude-sonnet-5-6` (was `claude-sonnet-5-5`), `critical` is `claude-opus-5-6`. A task with no `tier:` builds on the implementer's default, as before. A routine task's retry still runs on `critical`. `coduo-tickets` writes the key by the routine rule in docs/epic-schema.md; `afk validate` prints the split, and a value other than the two is a `tier` error. The runner no longer asks Jev at launch, so `TYPESAFE_API_KEY` is no longer read for routing (`afk stack suggest` still uses it), and `scripts/jev-calibrate.mjs` is gone. A routine lane no longer reads quota first or picks between Claude and Codex: the cloud has no `quota-axi`, so routine always fell back to Opus there. `routing:` in `.afk-setup/config.yaml` is no longer read: the runner and `afk validate` print a warning and carry on; delete the block. Under `AFK_BACKEND=codex` tiers are ignored, with one line saying so. A hand-written `builderRouting.assignments.<id>` in `.afk/state.json` still wins over the epic. The epic PR's task table loses its Jev answers column. An older runner refuses `tier:` as an unknown key, so pull the runner before running an epic that has one.
+
 - **The reflector runs on Sonnet 5.6 (2026-12-28).**
   Its default model moves from `claude-sonnet-5` to `claude-sonnet-5-6`, at the same price and effort. A repo that names a model for the role keeps that model.
 

@@ -27,6 +27,8 @@ import { mergeDelegations } from "./merge-guards.mjs";
 import { readReleases, restGet, restList } from "./gh-rest.mjs";
 import { configuredLaunchStatus, deriveLaunchStatus, renderLaunchStatus } from "./launch-status.mjs";
 import { renderTakeOver, takeOverEpic } from "./take-over.mjs";
+import { routingConfigWarning } from "./builder-routing.mjs";
+import { TIER_MODELS, TIERS } from "./tiers.mjs";
 
 export class EpicBridgeError extends Error {
   constructor(errors) {
@@ -139,6 +141,7 @@ export const epicToDag = (spec, issues, config, epic = {}) => {
       ticketPaths: ticketPaths(issue?.body),
       ...(entry.gate === "before" ? { humanGated: true } : {}),
       ...(entry.gate === "after" ? { gateAfter: true } : {}),
+      ...(entry.tier ? { tier: entry.tier } : {}),
     };
   });
 
@@ -524,6 +527,8 @@ export const validateEpic = ({ epic, config, branchStatus, liveEpics = [], hasFe
   const schema = validateEpicSpec(spec);
   errors.push(...schema.errors);
   warnings.push(...schema.warnings);
+  const routingWarning = routingConfigWarning(config);
+  if (routingWarning) warnings.push({ code: "routing_config", taskId: null, message: routingWarning });
 
   if (errors.length > 0) return report;
 
@@ -705,6 +710,17 @@ export const validateEpic = ({ epic, config, branchStatus, liveEpics = [], hasFe
   return report;
 };
 
+export const tierLine = (spec) => {
+  const tasks = spec?.tasks ?? {};
+  const ids = Object.keys(tasks).sort(byIssueNumber);
+  if (!ids.length) return null;
+  const named = TIERS.map((tier) => [tier, ids.filter((id) => tasks[id]?.tier === tier)]).filter(([, list]) => list.length);
+  const unset = ids.filter((id) => !TIERS.includes(tasks[id]?.tier));
+  const parts = named.map(([tier, list]) => `${tier} on ${TIER_MODELS[tier].model}: ${list.join(", ")}`);
+  if (unset.length) parts.push(`${named.length ? "unset" : "none set"}, the implementer's default: ${unset.join(", ")}`);
+  return `Tiers: ${parts.join("; ")}`;
+};
+
 export const renderValidation = (report, { unattended = false } = {}) => {
   const lines = [
     `Epic #${report.epic.id}${report.epic.title ? ` — ${report.epic.title}` : ""}`,
@@ -718,6 +734,8 @@ export const renderValidation = (report, { unattended = false } = {}) => {
     const deepest = Math.max(...report.metrics.rows.map((row) => row.depth));
     lines.push(`Depth: ${deepest}`);
   }
+  const tiers = tierLine(report.spec);
+  if (tiers) lines.push(tiers);
   if (report.forecast) {
     lines.push("", ...renderForecast(report.forecast, { epicId: report.epic.id, unattended }));
   }

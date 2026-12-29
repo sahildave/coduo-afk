@@ -155,12 +155,12 @@ two and a seam only one half can reach is not a seam. Re-exported by
 `scripts/scheduler.mjs`; lives here because lib.mjs is the layer everything
 already imports, and lib.mjs importing the scheduler would invert that.
 
-### `scripts/lib.mjs`: `const routingCells = (id, state) => {`
+### `scripts/lib.mjs`: `const routingCells = (task, state) => {`
 
-(#294) The tier router's columns for one task: its tier, the model its
-latest builder attempt actually ran on, and the Jev answers that decided the
-tier with the Score's confidence. Null for a run the router never touched,
-so a table from before routing keeps its four columns.
+The tier columns for one task: the tier its latest builder attempt took
+(else its assignment's, else the epic's `tier:`) and the model that attempt
+actually ran on. Shown only when some task has a tier, so a table from a
+run with none keeps its four columns.
 
 ### `scripts/lib.mjs`: `export const renderProgress = (dag, state = {}) => {`
 

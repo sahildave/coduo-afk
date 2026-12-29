@@ -44,7 +44,7 @@ the feature stays off for it.
 | 9 | Token usage and the model actually used, in the output | no | yes | yes |
 | 10 | Resume of a finished session by id | no | `--resume <id>` | not used |
 | 11 | A hook after each tool call | no | carries the time budget line | not used |
-| 12 | A quota reading before launch | no | `quota-axi --provider claude` | `quota-axi --provider codex` |
+| 12 | A quota reading before launch, for a lane assigned to it by hand | no | not read | `quota-axi --provider codex` |
 | 13 | An interactive session for `afk start` and the herdr runtime | no | yes | `afk start`; a whole run on herdr is refused |
 
 Notes on the items that most often go wrong:

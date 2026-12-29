@@ -414,49 +414,37 @@ lane's Herdr workspace and removes the probe worktrees. The JSON evidence path
 is printed at the end. `afk selftest` does not run it; its setup and cleanup are
 covered offline in `scripts/live-checks.test.mjs`.
 
-## 4e. Which tier a ticket got, and why the router was skipped
+## 4e. Which tier a ticket got, and how to change it
 
-At launch the runner asks Jev about each ticket and writes a tier into
-`builderRouting.assignments.<id>`. `afk status` shows it on the routing row:
+A task's tier is its `tier:` key in the epic's `afk:` block (docs/epic-schema.md).
+`coduo-tickets` writes `tier: routine` on the tickets that pass the routine rule;
+a task with no `tier:` builds on the implementer's default. `afk validate` prints
+the split before launch:
+
+```
+Tiers: routine on claude-sonnet-5-6: 501, 503; unset, the implementer's default: 502
+```
+
+`afk status` shows the tier each lane took on its routing row:
 
 ```
 builder routing (preferred → actual · reason):
-  #501: routine tier → codex/gpt-6.1-sol · routine: codex has the most quota (70%) · tier routine · pattern_named 0.90, concrete_criteria 0.85, scope 0 (confidence 0.88) · jev jev-1.14.2
-  #502: critical tier → claude/claude-opus-5-6 · critical: sensitive 0.91, scope 1 (confidence 0.80) · tier critical · …
+  #501: - → claude/claude-sonnet-5-6 · routine tier · tier routine
+  #503: - → claude/claude-opus-5-6 · routine task's retry runs on critical (attempt 2) · tier critical
 ```
 
-- **`tier router skipped: no TYPESAFE_API_KEY …`** (once, at the top): the run
-  had no key, so every lane built as it did before routing. Export the key and
-  start a new epic; a resumed run keeps the decisions it already stored.
-- **`router skipped: Jev answered 429 …`** on one row: that ticket is
-  `critical`. Nothing to do; it costs Opus tokens, not correctness.
-- **`routine, but no provider has quota`**: the lane's quota read found
-  neither Claude nor Codex usable, so it ran on Opus.
+- To change a tier, edit the epic's `afk:` block. The runner reads it again on
+  the next start; nothing about the tier is stored in `.afk/state.json`.
 - A routine task's retry always runs on `critical`.
+- A hand-written `builderRouting.assignments.<id>` in `.afk/state.json` wins over
+  the epic's `tier:`. It takes `{ "tier": "routine" }` or a model
+  (`{ "preferredBackend": "claude", "model": "…" }`).
+- Under `AFK_BACKEND=codex` tiers are ignored; the launch prints one line saying so.
+- `` `routing:` in .afk-setup/config.yaml is no longer read `` (at launch and in
+  `afk validate`): delete the block. The tier models are fixed in
+  `TIER_MODELS` (scripts/tiers.mjs), the same in every repo.
 
-The models per tier live in `DEFAULT_TIERS` (scripts/builder-routing.mjs).
-Override them in `.afk-setup/config.yaml`:
-
-```yaml
-routing:
-  tiers:
-    routine:
-      - claude/claude-sonnet-5-5
-      - codex/gpt-6.1-sol@medium
-```
-
-Every agent the runner starts gets `AFK_CRITICAL_MODEL`, the model of the critical tier's first `claude/` entry (`claude-opus-5-6` when it has none), so a repo script that calls `claude -p` itself can default to `${AFK_CRITICAL_MODEL:-opus}`.
-
-To recalibrate the thresholds (`TIER_THRESHOLDS` in scripts/tier-router.mjs)
-against tickets with known outcomes, on a machine with the key and `gh`:
-
-```sh
-node scripts/jev-calibrate.mjs --issues issues.json --out calibration.md
-```
-
-`issues.json` is `[{"repo": "owner/name", "number": 123, "outcome": "first_try" | "retried" | "needed_human"}]`.
-The report prints the Jev version to pin as `JEV_MODEL`, and lists the
-tickets whose tier changed when the Score's levels were reversed.
+Every agent the runner starts gets `AFK_CRITICAL_MODEL`, the critical tier's model (`claude-opus-5-6`), so a repo script that calls `claude -p` itself can default to `${AFK_CRITICAL_MODEL:-opus}`.
 
 ## 5. The dashboard port, and "already serving a different project"
 
