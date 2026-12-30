@@ -583,27 +583,24 @@ export const HELP_SECTIONS = {
                                Open a chief-of-staff run: check the allow lines
                                (\`afk preflight --cos\`), install the launchd
                                check-in (every 25 min by day, 45 at night),
-                               adopt every epic already running, print the hub
-                               URL. One run open at a time.
+                               adopt every epic already running. One run open
+                               at a time.
   cos log --kind=<kind> "<text>"
                                Append to the store, timestamped by the CLI.
                                Kinds: note, decision, grant, comment,
                                owner_intervention.
   cos ask --id=<slug> --title="<question>" [--why="<context>"]
       --option="<value>|<label>|<detail>"... [--rec=<value>]
-                               Post a question to the hub's Needs you, with the
-                               --rec option pre-checked. It stays until a hub
-                               response answers [ask:cos:<id>]. An id is
-                               asked once per run. --epic=<project>#<n> ties it
+                               Record a question for the owner, with --rec as
+                               the recommended option, then put it to him in
+                               chat. An id is asked once per run. --epic=<project>#<n> ties it
                                to an epic; the check-in closes it once that
                                epic's PR is merged or closed.
   cos ask --id=<slug> --title="<question>" --from=orch-<n> [--option=...]...
                                An Orchestrator's question to the chief of
                                staff; options are optional. \`cos checkin\`
-                               prints it first, with its age, and the hub's
-                               Needs you shows it as a card the owner can answer
-                               in words (Respond queues them for cos, tagged
-                               [ask:cos:<id>]), until \`cos answer\` closes it.
+                               prints it first, with its age, until
+                               \`cos answer\` closes it.
   cos answer --id=<slug> "<text>"
                                Close an ask and record the answer, in the open
                                run or, after stop, the newest. It does not

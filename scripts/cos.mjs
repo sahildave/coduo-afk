@@ -3,20 +3,18 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { HUB_PORT, discoverDashboards } from "./dashboard-process.mjs";
+import { discoverDashboards } from "./dashboard-process.mjs";
 import { epicId } from "./hub/runs.mjs";
 import { isMainModule } from "./lib.mjs";
 import { CHECKIN_MINUTES, install, uninstall } from "./launchd/cos-checkin.mjs";
 import { permissionsProbe, renderPermissions } from "./cos/permissions.mjs";
 import { startProcess, stopProcesses } from "./cos/register.mjs";
-import { readHubArtifactUrl } from "./hub/artifact.mjs";
 import { validatePlan } from "./hub/plan.mjs";
 import { REPORT_FILE, ageMin, openOrchestratorAsks, parseReport, sectionKeys } from "./cos/report.mjs";
 import {
   LOG_KINDS, appendEvent, cosRoot, createRun, flagLines, newestRun, nowMs, openRun,
 } from "./cos/store.mjs";
 
-export const HUB_URL = `http://127.0.0.1:${HUB_PORT}`;
 const VALUE_FLAGS = new Set(["mode", "kind", "ttl", "purpose", "notes-file", "id", "title", "why", "option", "rec", "from", "file", "epic"]);
 const LIST_FLAGS = new Set(["option"]);
 
@@ -87,15 +85,8 @@ const start = async ({ flags, positional }, env) => {
   say(
     `COS: run ${run.id} open (mode ${mode}, check-in every ${CHECKIN_MINUTES[mode]} min by launchd).`,
     ...adopted.map((a) => `COS: adopted running epic ${a.epic ?? "?"} at ${a.root} (dashboard :${a.port}).`),
-    `Hub: ${HUB_URL}`,
-    hubArtifactLine(env),
   );
   return 0;
-};
-
-const hubArtifactLine = (env) => {
-  const url = readHubArtifactUrl(env);
-  return url ? `hub artifact: ${url}` : "hub artifact: not set (afk hub artifact --url <url>)";
 };
 
 const log = ({ flags, positional }, env) => {
@@ -139,8 +130,8 @@ const ask = ({ flags }, env) => {
   const asked = (events) => events.some((event) => event.kind === "ask" && event.id === id);
   const event = appendEvent(run.dir, "ask", { id, title, why, options, rec, ...(from ? { from } : {}), ...(epic ? { epic } : {}) }, env, { unless: asked });
   if (!event) return refuse(`question ${id} is already asked in run ${run.id}. Pick another --id.`);
-  if (from) say(`COS: asked cos:${id} from ${from} at ${event.ts}. \`afk cos checkin\` lists it until \`afk cos answer --id=${id}\` closes it; the hub shows it to the owner as a card he can answer: ${HUB_URL}`);
-  else say(`COS: asked cos:${id} at ${event.ts}. It shows on the hub until a response answers it: ${HUB_URL}`);
+  if (from) say(`COS: asked cos:${id} from ${from} at ${event.ts}. \`afk cos checkin\` lists it until \`afk cos answer --id=${id}\` closes it.`);
+  else say(`COS: asked cos:${id} at ${event.ts}. Put it to the owner in chat; \`afk cos checkin\` closes it once its --epic finishes or its PR merges or closes.`);
   return 0;
 };
 
@@ -160,7 +151,7 @@ const answer = ({ flags, positional }, env) => {
     unless: (events) => {
       const ask = events.find((e) => e.kind === "ask" && e.id === id);
       if (!ask) why = `no question ${id} was asked in run ${run.id}.`;
-      else if (!ask.from) why = `${id} is the owner's question, not an Orchestrator's; it is answered in the hub: ${HUB_URL}`;
+      else if (!ask.from) why = `${id} is the owner's question, not an Orchestrator's; ask the owner in chat and record his answer with \`afk cos log --kind=decision\`.`;
       else if (events.some((e) => e.kind === "answer" && e.id === id)) why = `question ${id} is already answered in run ${run.id}.`;
       return why !== null;
     },
@@ -187,7 +178,7 @@ const report = ({ flags }, env) => {
     else writeFileSync(path, body);
     return { path, append, sections: sectionKeys(text), from: flags.file };
   }, env);
-  say(`COS: ${append ? "appended to" : "stored"} the report at ${path} (run ${run.id}, sections: ${event.sections.join(", ") || "none"}). The hub shows it: ${HUB_URL}`);
+  say(`COS: ${append ? "appended to" : "stored"} the report at ${path} (run ${run.id}, sections: ${event.sections.join(", ") || "none"}).`);
   for (const line of parseReport(text).stray) say(`COS: heading "${line}" names no epic section; write it as "## <repo>#<epic>"`);
   return 0;
 };
@@ -207,7 +198,7 @@ const plan = ({ flags }, env) => {
     return refuse(`plan refused: ${errors.length} problem(s) in ${flags.file}. Nothing stored.`);
   }
   const event = appendEvent(run.dir, "plan", { from: flags.file, epics: valid.epics }, env);
-  say(`COS: stored the plan for ${valid.epics.map((row) => `#${row.epic}`).join(", ")} in run ${run.id} at ${event.ts}. The hub draws it under Tonight's plan: ${HUB_URL}`);
+  say(`COS: stored the plan for ${valid.epics.map((row) => `#${row.epic}`).join(", ")} in run ${run.id} at ${event.ts}.`);
   return 0;
 };
 
