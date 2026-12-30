@@ -109,6 +109,25 @@ adds for this run only. It reads the list from the checkout you run it in, and o
 Never use `afk start` here. It detaches the run, and an idle session's machine pauses after about
 5 minutes and loses detached processes.
 
+## Watch a run
+
+The run starts its dashboard as it does on a Mac, but nobody can open the cloud machine's `127.0.0.1`. So the
+dashboard process also writes what it shows to `/mnt/project-files/afk-dashboard/`, the folder every
+session of the claude.ai project shares: `<checkout>-<epic>.json` every 15 seconds and
+`<checkout>-<epic>.logs.json` every 45. One claude.ai page reads them. No model takes part, and the page
+says how old the last report is, so a paused machine never looks like a running one.
+
+The page is made once for each claude.ai project and then shows every later run, one tab each:
+
+1. Ask Claude to run `node <path to coduo-afk>/scripts/cloud-dashboard.mjs --page=<file.html>` and publish
+   the file as an artifact.
+2. Ask Claude to declare the `files` capability on it, with the project's id: `{"files": {"project": "chan_…"}}`.
+3. Open the page and allow it to read the project's files.
+
+Publish it again only when `scripts/dashboard.html` or `scripts/cloud-dashboard.*` changes. For a run that an older runner
+started, run `afk dashboard` from an updated runner in the run's checkout, with another `PORT`; it only
+reads. `AFK_DASHBOARD_MIRROR=` (empty) turns the copy off.
+
 ## If something stops
 
 - **The runner hit a fatal error and restarted itself.** The new process is detached. Run `afk ps` to

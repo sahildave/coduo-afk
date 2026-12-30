@@ -786,7 +786,7 @@
 
       function ago(iso) {
         const age = since(iso);
-        return age ? `written ${age} ago` : "age unknown";
+        return age ? `changed ${age} ago` : "age unknown";
       }
 
       function getPhase(t, all) {
@@ -924,7 +924,7 @@
           // A dead run's age is the number that matters most, so this is not on
           // the running branch of the pill.
           age ? bit(`${age} elapsed`) : "",
-          bit(`${runtime.liveWorkers ?? 0} builder${(runtime.liveWorkers ?? 0) === 1 ? "" : "s"}`),
+          bit(`${esc(runtime.liveWorkers ?? 0)} builder${(runtime.liveWorkers ?? 0) === 1 ? "" : "s"}`),
           lanes("running") ? bit(`${lanes("running")} lane worktree${lanes("running") === 1 ? "" : "s"}`) : "",
           stale.length ? bit(`<b>${stale.length} stale</b>`) : "",
           lanes("leftover") ? bit(`${lanes("leftover")} leftover`) : "",
@@ -966,7 +966,7 @@
           `<div class="run-epic">` +
           (epic ? `<span class="run-epic-n">#${esc(epic.id)}</span>` : "") +
           `<span class="run-epic-t">${esc(epic ? epic.title || "untitled epic" : "no epic — ad-hoc run")}</span>` +
-          `<span class="run-count"><b>${p.passed}</b>/${p.total} passed</span></div>` +
+          `<span class="run-count"><b>${esc(p.passed)}</b>/${esc(p.total)} passed</span></div>` +
           `<div class="bar">${seg(count("done"), "var(--success)")}${seg(count("active"), "var(--accent)")}` +
           `${seg(count("review") + count("gate"), "var(--warn)")}${seg(count("failed") + count("stale"), "var(--danger)")}</div>` +
           `<div class="tally">${tally}</div>` +
@@ -1123,7 +1123,7 @@
               items
                 .map(
                   (w) =>
-                    `<div class="worktree-card" data-task-id="${w.taskId || ""}"><span class="task-id">${w.taskId || "—"}</span><span class="task-title">${w.name}</span><span class="deps">${w.branch || "detached"}</span><span class="badge ${badge}">${state}</span></div>`,
+                    `<div class="worktree-card" data-task-id="${esc(w.taskId)}"><span class="task-id">${esc(w.taskId || "—")}</span><span class="task-title">${esc(w.name)}</span><span class="deps">${esc(w.branch || "detached")}</span><span class="badge ${badge}">${state}</span></div>`,
                 )
                 .join("") +
               `</div>`
@@ -1167,7 +1167,7 @@
           html += `<div class="group-label">${g.label}</div>`;
           for (const t of g.items) {
             const deps = t.dependsOn.length
-              ? `<span class="deps">&larr; ${t.dependsOn.join(", ")}</span>`
+              ? `<span class="deps">&larr; ${esc(t.dependsOn.join(", "))}</span>`
               : "";
             const lock = t.humanGated
               ? `<span class="lock" title="human-gated">${LOCK_ICON}</span>`
@@ -1247,7 +1247,7 @@
                   : "var(--text3)";
             return (
               `<button class="peer${here ? " on" : ""}" data-peer="${origin}"` +
-              ` title="${esc(peer.root ?? "")} — ${status === "unknown" ? "started before this dashboard could report its run; restart it to fill this in" : status}">` +
+              ` title="${esc(peer.root ?? "")} — ${status === "unknown" ? "started before this dashboard could report its run; restart it to fill this in" : esc(status)}">` +
               `<span class="dot${status === "running" ? " live" : ""}${status === "unknown" ? " hollow" : ""}" style="color:${colour}"></span>` +
               `<span>${esc(peer.project || String(peer.root ?? "").split("/").filter(Boolean).at(-1) || "run")}</span>` +
               `<span class="peer-epic${known ? "" : " unknown"}">${epic}</span></button>`
@@ -1404,14 +1404,14 @@
             document.getElementById("taskLogSummary").textContent = "";
             renderPhases([]);
             document.getElementById("taskLogPre").innerHTML =
-              '<span class="err">' + data.error + "</span>";
+              '<span class="err">' + esc(data.error) + "</span>";
             return;
           }
           openAttempt = data.attempt;
           document.getElementById("taskLogAttempts").innerHTML = data.attempts
             .map(
               (a) =>
-                `<button class="attempt ${a === data.attempt ? "on" : ""}" data-attempt="${a}">${a}</button>`,
+                `<button class="attempt ${a === data.attempt ? "on" : ""}" data-attempt="${esc(a)}">${esc(a)}</button>`,
             )
             .join(" ");
           renderPhases(data.phases);

@@ -15,6 +15,7 @@ import { basename, dirname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { format, parseStream, timeline } from "./agent-stats.mjs";
 import { serveMachineView } from "./machine-views.mjs";
+import { mirrorDirFor, startMirror } from "./dashboard-mirror.mjs";
 import {
   COMPLETE_LIFECYCLES,
   mergeDashboardState,
@@ -558,6 +559,37 @@ const handler = async (req, res) => {
   }
 };
 
+const okBody = ({ status, body }) => (status === 200 ? body : null);
+
+const mirroredRun = async () => {
+  const state = merged();
+  return state && { health: healthReport(), state, log: await activity(), agents: roleRuns() };
+};
+
+const mirroredLogs = async ({ state, agents }) => {
+  const tasks = {};
+  for (const { id } of state.tasks) {
+    const newest = okBody(await taskLog(id, ""));
+    if (!newest) continue;
+    const attempts = { [newest.attempt]: newest };
+    for (const attempt of newest.attempts) attempts[attempt] ??= okBody(await taskLog(id, attempt));
+    tasks[id] = { newest: newest.attempt, attempts };
+  }
+  return { tasks, agents: Object.fromEntries(agents.map(({ key }) => [key, okBody(roleLog(key))])) };
+};
+
+const LAST_COPY_MS = 4_000;
+const mirrorRun = () => {
+  const dir = mirrorDirFor();
+  if (!dir) return;
+  const mirror = startMirror({ dir, readRun: mirroredRun, readLogs: mirroredLogs });
+  process.once("SIGTERM", () => {
+    server.close();
+    setTimeout(() => process.kill(process.pid, "SIGKILL"), LAST_COPY_MS);
+    mirror.finish().finally(() => process.exit(0));
+  });
+};
+
 const server = createServer(handler);
 server.on("error", (error) => {
   if (error.code !== "EADDRINUSE") throw error;
@@ -566,6 +598,7 @@ server.on("error", (error) => {
 });
 server.listen(PORT, DASHBOARD_HOST, () => {
   console.log(`Dashboard: ${dashboardUrl(PORT)}`);
+  mirrorRun();
   const lanes = JSON.stringify(new URL("./lanes.mjs", import.meta.url).href);
   const warm = new Worker(
     `import(${lanes}).then((m) => { m.lanesReport(); m.compareLanes(); }).catch(() => {});`,
