@@ -820,6 +820,7 @@ export const main = async (argv, { backend } = {}) => {
     env.AFK_COS_ROOT = join(suiteWorktrees, "cos");
     env.AFK_QUIET_HOST_LOAD = "off";
     env.AFK_MAX_LANES_MACHINE = "off";
+    env.AFK_DASHBOARD_MIRROR = "";
     delete env[BACKEND_ENV];
     delete env.RUNNER_TASK_ID;
     delete env.TYPESAFE_API_KEY;

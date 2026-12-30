@@ -1123,7 +1123,7 @@
               items
                 .map(
                   (w) =>
-                    `<div class="worktree-card" data-task-id="${w.taskId || ""}"><span class="task-id">${w.taskId || "—"}</span><span class="task-title">${w.name}</span><span class="deps">${w.branch || "detached"}</span><span class="badge ${badge}">${state}</span></div>`,
+                    `<div class="worktree-card" data-task-id="${esc(w.taskId)}"><span class="task-id">${esc(w.taskId || "—")}</span><span class="task-title">${esc(w.name)}</span><span class="deps">${esc(w.branch || "detached")}</span><span class="badge ${badge}">${state}</span></div>`,
                 )
                 .join("") +
               `</div>`
@@ -1167,7 +1167,7 @@
           html += `<div class="group-label">${g.label}</div>`;
           for (const t of g.items) {
             const deps = t.dependsOn.length
-              ? `<span class="deps">&larr; ${t.dependsOn.join(", ")}</span>`
+              ? `<span class="deps">&larr; ${esc(t.dependsOn.join(", "))}</span>`
               : "";
             const lock = t.humanGated
               ? `<span class="lock" title="human-gated">${LOCK_ICON}</span>`
@@ -1404,14 +1404,14 @@
             document.getElementById("taskLogSummary").textContent = "";
             renderPhases([]);
             document.getElementById("taskLogPre").innerHTML =
-              '<span class="err">' + data.error + "</span>";
+              '<span class="err">' + esc(data.error) + "</span>";
             return;
           }
           openAttempt = data.attempt;
           document.getElementById("taskLogAttempts").innerHTML = data.attempts
             .map(
               (a) =>
-                `<button class="attempt ${a === data.attempt ? "on" : ""}" data-attempt="${a}">${a}</button>`,
+                `<button class="attempt ${a === data.attempt ? "on" : ""}" data-attempt="${esc(a)}">${esc(a)}</button>`,
             )
             .join(" ");
           renderPhases(data.phases);
