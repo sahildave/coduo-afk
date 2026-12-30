@@ -1,7 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { HUB_PORT } from "../dashboard-process.mjs";
 import { anchorLabel, readItems } from "../hub/inbox.mjs";
 import { listRuns } from "../hub/runs.mjs";
 import { targetState } from "../hub/targets.mjs";
@@ -30,7 +29,7 @@ const orchestratorOf = (epic) => `orch-${epic}`;
 const nextAction = (epic) => {
   if (epic.queued.length) return `read \`afk hub queue ${epic.orchestrator}\` first: The owner sent ${epic.queued.length} item(s) while it was away.`;
   if (epic.finished) return `the run closed; close out PR ${epic.pr?.number ? `#${epic.pr.number}` : "(none recorded)"}.`;
-  if (epic.gates.length) return `gate ${epic.gates.join(", ")} waits for the owner on the hub (http://127.0.0.1:${HUB_PORT}); once he accepts, \`afk epic ${epic.epic} --accept=${epic.gates[0]}\`.`;
+  if (epic.gates.length) return `gate ${epic.gates.join(", ")} waits for the owner; once he accepts, \`afk epic ${epic.epic} --accept=${epic.gates[0]}\`.`;
   if (epic.deploy === "deploy_cap") return "Vercel deploy cap reached (0 deploys left today); wait for the reset, change no code for it.";
   if (epic.deploy === "red") return `the Vercel check on PR #${epic.pr?.number ?? "?"} is red; open ${epic.pr?.url ?? "the PR"}.`;
   if (epic.stalled) return `no runner progress; open ${epic.dashboard ?? epic.statePath}.`;
@@ -92,7 +91,6 @@ export const buildHandoff = async ({ run, session, notes = "", env = process.env
     "",
     `Run: ${run.id} (mode ${run.meta?.mode ?? "?"}, opened ${run.meta?.startedAt ?? "?"})`,
     `Store: ${run.dir}`,
-    `Hub: http://127.0.0.1:${HUB_PORT}`,
     `Last check-in: ${checkin ? `${checkin.ts}, deploys left ${checkin.deploysLeft ?? "?"}` : "none yet"}`,
     ...flagLines([...run.flagged, ...inboxFlagged]),
   ];

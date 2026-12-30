@@ -54,11 +54,11 @@ const alive = (pid) => {
   return stat !== "" && !stat.startsWith("Z");
 };
 
-test("start opens a run, installs the check-in agent and prints the hub URL", () => {
+test("start opens a run, installs the check-in agent and prints no hub link", () => {
   const m = machine();
   const r = m.cos("start", "--mode=night", "226");
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.match(r.stdout, /Hub: http:\/\/127\.0\.0\.1:4099/);
+  assert.doesNotMatch(r.stdout, /hub|127\.0\.0\.1/i);
   const plist = readFileSync(join(m.home, "Library", "LaunchAgents", "com.afk-claude.cos-checkin.plist"), "utf8");
   assert.match(plist, /<key>StartInterval<\/key>\s*<integer>2700<\/integer>/, "night checks in every 45 min");
   assert.match(plist, /<string>cos<\/string>\s*<string>checkin<\/string>/);
@@ -635,13 +635,13 @@ test("answer: an Orchestrator ask left open at `afk cos stop` can still be close
   assert.equal(m.events().at(-1).kind, "answer");
 });
 
-test("answer: refuses an owner ask (no --from); the owner answers it in the hub", () => {
+test("answer: refuses an owner ask (no --from); the owner answers it in chat", () => {
   const m = machine();
   assert.equal(m.cos("start", "--mode=night").status, 0);
   assert.equal(m.cos("ask", "--id=merge", "--title=Merge #9?", "--option=y|Yes", "--option=n|No").status, 0);
   const r = m.cos("answer", "--id=merge", "cos decided yes");
   assert.equal(r.status, 1, r.stdout);
-  assert.match(r.stdout, /merge is the owner's question.*answered in the hub/);
+  assert.match(r.stdout, /merge is the owner's question.*in chat/);
   assert.equal(m.events().at(-1).kind, "ask", "no answer event was written");
 });
 
@@ -715,11 +715,11 @@ test("report: warns for every ## heading that names #<digits> but opens no secti
   ]);
 });
 
-test("#274: start prints the saved hub artifact URL, and the not-set line when none is saved", () => {
+test("#274: start prints no hub artifact line, whether or not one is saved", () => {
   const m = machine();
   const first = m.cos("start", "--mode=day");
   assert.equal(first.status, 0, first.stdout + first.stderr);
-  assert.match(first.stdout, /^hub artifact: not set \(afk hub artifact --url <url>\)$/m);
+  assert.doesNotMatch(first.stdout, /hub artifact/);
   assert.equal(m.cos("stop").status, 0);
   const url = "https://claude.ai/artifact/VFXc9gP9P2QUeDpjA9YMe2";
   const saved = spawnSync(process.execPath, [afk, "hub", "artifact", "--url", url], { env: m.env, encoding: "utf8" });
@@ -727,7 +727,7 @@ test("#274: start prints the saved hub artifact URL, and the not-set line when n
   assert.equal(JSON.parse(readFileSync(join(m.env.AFK_COS_ROOT, "hub-artifact.json"), "utf8")).url, url);
   const second = m.cos("start", "--mode=night");
   assert.equal(second.status, 0, second.stdout + second.stderr);
-  assert.match(second.stdout, new RegExp(`^hub artifact: ${url}$`, "m"));
+  assert.doesNotMatch(second.stdout, /hub artifact|claude\.ai\/artifact/);
   const bad = spawnSync(process.execPath, [afk, "hub", "artifact", "--url", "https://example.com/x"], { env: m.env, encoding: "utf8" });
   assert.equal(bad.status, 1);
   assert.match(bad.stdout, /is not a claude\.ai artifact URL/);

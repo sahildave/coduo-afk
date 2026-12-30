@@ -2,6 +2,9 @@
 
 ## Unreleased — lanes clean up after themselves, and nothing of the runner's is committed
 
+- **`afk cos` prints no hub links (2026-12-30).**
+  `afk cos start`, `ask`, `answer`, `report`, `plan` and `handoff` no longer print the local hub's address or the hub artifact's URL, and the handoff's gate line no longer points at the hub. An owner's question is put to the owner in chat and recorded with `afk cos log --kind=decision`. `afk hub` and its commands are unchanged. No config change.
+
 - **A cloud run's dashboard can be opened from claude.ai (2026-12-30).**
   In a Claude Code cloud session of a project, the dashboard process copies what it shows to `/mnt/project-files/afk-dashboard/` every 15 seconds: the state, the ticket graph, the runner log, and each ticket's and agent's log. A private claude.ai page, written by `node scripts/cloud-dashboard.mjs --page=<file.html>`, reads that folder, so no model keeps it current (`docs/cloud.md`, "Watch a run"). Everyone who can open the project can read those logs. New environment variable `AFK_DASHBOARD_MIRROR`: a folder to copy to instead, or empty to copy nothing. Runs outside a cloud session copy nothing unless it is set. No config change.
 
