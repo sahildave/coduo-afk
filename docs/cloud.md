@@ -124,6 +124,12 @@ The page is made once for each claude.ai project and then shows every later run,
 2. Ask Claude to declare the `files` capability on it, with the project's id: `{"files": {"project": "chan_…"}}`.
 3. Open the page and allow it to read the project's files.
 
+To see several projects' runs at once, make one more page that embeds each project's page with the input
+`{"view": "summary"}`. An embedded page given that input shows one line per run from the last day (epic,
+tickets done, live or quiet, and anything waiting for you) instead of the full dashboard, sizes itself to fit,
+and sends the same lines to the page around it as `{runs: [...]}`. Each project's page still reads only its own
+project's files, so nothing else has to change.
+
 Publish it again only when `scripts/dashboard.html` or `scripts/cloud-dashboard.*` changes. For a run that an older runner
 started, run `afk dashboard` from an updated runner in the run's checkout, with another `PORT`; it only
 reads. `AFK_DASHBOARD_MIRROR=` (empty) turns the copy off.

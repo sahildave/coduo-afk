@@ -16,3 +16,72 @@
         color: var(--danger);
         font-weight: 600;
       }
+      #summary {
+        display: none;
+      }
+      html.summary body > :not(#summary) {
+        display: none;
+      }
+      html.summary #summary {
+        display: block;
+      }
+      html.summary body {
+        padding: 12px;
+      }
+      .sum-list {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: grid;
+        gap: 10px;
+      }
+      .sum-row {
+        padding: 10px 12px;
+        border-radius: 10px;
+        border: 1px solid var(--border);
+      }
+      .sum-row.needs {
+        border-color: var(--danger);
+      }
+      .sum-head {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 4px 12px;
+      }
+      .sum-head span,
+      .sum-meta,
+      .sum-quiet {
+        font-size: 13px;
+        color: var(--text2);
+      }
+      .sum-row.live .sum-head span::before {
+        content: "";
+        display: inline-block;
+        width: 8px;
+        height: 8px;
+        margin-right: 6px;
+        border-radius: 50%;
+        background: var(--success);
+      }
+      .sum-row.lost .sum-head span {
+        color: var(--danger);
+      }
+      .sum-bar {
+        height: 6px;
+        margin: 8px 0 6px;
+        border-radius: 3px;
+        background: var(--border);
+        overflow: hidden;
+      }
+      .sum-bar i {
+        display: block;
+        height: 100%;
+        background: var(--success);
+      }
+      .sum-need {
+        margin-top: 4px;
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--danger);
+      }

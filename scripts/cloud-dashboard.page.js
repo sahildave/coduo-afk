@@ -178,4 +178,78 @@
       return url.pathname.endsWith("-log") ? { ok: false, status: 503, json: async () => ({ error: problem }) } : never();
     }
   };
+
+  const SUMMARY_EVERY_MS = 30_000;
+  const EMBED_WAIT_MS = 3_000;
+  const RECENT_MS = 24 * 3_600_000;
+  const escape = (text) => String(text ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  const tally = (tasks) => {
+    const count = (...statuses) => tasks.filter((task) => statuses.includes(task.status)).length;
+    return { done: count("passed", "no-op"), failed: count("failed", "integration_failed", "infra_failed"), gate: count("awaiting_acceptance"), stale: count("stale") };
+  };
+  const stateOf = (run) => (isLive(run) ? "live" : reporting(run) ? "idle" : run.final ? "ended" : "lost");
+  const summaryOf = ({ path, run }) => {
+    const state = honest(run);
+    const { done, failed, gate, stale } = tally(state.tasks ?? []);
+    const runtime = state.runtime ?? {};
+    const needs = [
+      runtime.fatal ? "The runner stopped with an error" : "",
+      failed ? `${failed} ticket${failed > 1 ? "s" : ""} failed` : "",
+      gate || runtime.epicClose?.outstanding?.length ? "Waiting for your OK" : "",
+      stateOf(run) === "lost" && stale ? "The machine went quiet mid-run" : "",
+    ].filter(Boolean);
+    return {
+      path,
+      project: run.health?.project ?? "",
+      epic: run.health?.epic?.id ?? "",
+      title: run.health?.epic?.title ?? "",
+      state: stateOf(run),
+      at: run.at,
+      done,
+      total: (state.tasks ?? []).length,
+      lanes: runtime.liveWorkers ?? 0,
+      needs,
+    };
+  };
+  const STATE_WORDS = { live: "Live", idle: "Runner not running", ended: "Ended", lost: "Machine quiet" };
+  const summaryRows = (rows) => rows.map((row) => `
+    <li class="sum-row ${row.state}${row.needs.length ? " needs" : ""}">
+      <div class="sum-head"><strong>#${escape(row.epic)} ${escape(row.title)}</strong><span>${escape(STATE_WORDS[row.state])}, ${escape(ageText(Date.now() - Date.parse(row.at)))} ago</span></div>
+      <div class="sum-bar"><i style="width:${row.total ? Math.round((100 * row.done) / row.total) : 0}%"></i></div>
+      <div class="sum-meta">${row.done} of ${row.total} tickets done${row.lanes ? ` · ${row.lanes} lane${row.lanes > 1 ? "s" : ""} working` : ""}</div>
+      ${row.needs.map((need) => `<div class="sum-need">${escape(need)}</div>`).join("")}
+    </li>`).join("");
+
+  const showSummary = async (embed) => {
+    document.documentElement.classList.add("summary");
+    const box = document.getElementById("summary");
+    const draw = async () => {
+      try {
+        const runs = (await allRuns()).map(summaryOf);
+        const recent = runs.filter((row) => row.state === "live" || row.needs.length || Date.now() - Date.parse(row.at) < RECENT_MS);
+        const rows = recent.length ? recent : runs.slice(0, 1);
+        box.innerHTML = `<ul class="sum-list">${summaryRows(rows)}</ul>${recent.length ? "" : '<p class="sum-quiet">No run in the last day. This is the last one.</p>'}`;
+        embed?.emit?.({ runs: rows.map(({ path, ...row }) => row) });
+      } catch (error) {
+        box.innerHTML = `<p class="sum-quiet">${escape(explain(error))}</p>`;
+        embed?.emit?.({ runs: [], problem: error?.code ?? "unavailable" });
+      }
+    };
+    embed?.fit?.(true);
+    await draw();
+    setInterval(draw, SUMMARY_EVERY_MS);
+  };
+
+  const showDashboard = () => {
+    const held = document.getElementById("dashboard-script");
+    const run = document.createElement("script");
+    run.textContent = held.textContent;
+    held.replaceWith(run);
+  };
+
+  const embedding = Promise.resolve(window.claude?.use("embed")).catch(() => null);
+  const asked = embedding.then(async (embed) => ((await embed?.input?.())?.view === "summary" ? embed : null)).catch(() => null);
+  const parsed = new Promise((done) => (document.readyState === "loading" ? document.addEventListener("DOMContentLoaded", done, { once: true }) : done()));
+  Promise.race([asked, wait(EMBED_WAIT_MS).then(() => null)])
+    .then(async (embed) => { await parsed; return embed ? showSummary(embed) : showDashboard(); });
 }

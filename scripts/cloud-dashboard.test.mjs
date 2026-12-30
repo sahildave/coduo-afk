@@ -47,19 +47,24 @@ const mirrorOf = async (t, state = runningEpic) => {
   return { server, mirror, read };
 };
 
-const openPage = ({ mirror, now = Date.now(), beforeRead = () => {} }) => {
+const openPage = ({ mirror, now = Date.now(), beforeRead = () => {}, embed = null }) => {
   const [, shim] = cloudDashboard().match(/<script>\n([\s\S]*?)<\/script>/);
   const note = { textContent: "", className: "" };
+  const summary = { innerHTML: "" };
+  const started = [];
+  const held = { textContent: "dashboard", replaceWith: (script) => started.push(script.textContent) };
+  const elements = { summary, "dashboard-script": held };
+  const classes = new Set();
   const files = {
     list: async () => ({ entries: readdirSync(mirror).map((name) => ({ path: `afk-dashboard/${name}`, isDirectory: false })) }),
     read: async (path) => { await beforeRead(basename(path)); return { bytes: readFileSync(join(mirror, basename(path))) }; },
   };
-  const window = { claude: { use: async () => files } };
+  const window = { claude: { use: async (name) => (name === "embed" ? embed : files) } };
   let time = now;
   class Clock extends Date { static now() { return time; } }
-  vm.runInNewContext(shim, { window, document: { getElementById: () => note }, URL, TextDecoder, setTimeout: (done, ms) => setTimeout(done, ms === 15_000 ? 5_000 : 1).unref(), Date: Clock, Promise, Map, JSON, Math });
+  vm.runInNewContext(shim, { window, document: { getElementById: (id) => elements[id] ?? note, createElement: () => ({}), documentElement: { classList: classes } }, setInterval: () => 0, URL, TextDecoder, setTimeout: (done, ms) => setTimeout(done, ms === 15_000 ? 5_000 : 1).unref(), Date: Clock, Promise, Map, JSON, Math });
   const ask = async (path) => (await window.fetch(`https://page.example${path}`)).json();
-  return { ask, note, later: (ms) => { time += ms; } };
+  return { ask, note, summary, started, classes, later: (ms) => { time += ms; } };
 };
 
 test("a run's dashboard copies itself to the shared folder, and the page shows the same graph and logs", async (t) => {
@@ -169,4 +174,35 @@ test("only a cloud run copies its dashboard, unless a folder is named or it is t
   assert.equal(mirrorDirFor({ CLAUDE_CODE_REMOTE: "true", AFK_DASHBOARD_MIRROR: "" }, mounted), null);
   assert.equal(mirrorDirFor({ AFK_DASHBOARD_MIRROR: "/x" }, mounted), "/x");
   assert.equal(mirrorDirFor({ CLAUDE_CODE_REMOTE: "true", NODE_TEST_CONTEXT: "child-v8" }, mounted), null);
+});
+
+test("on its own the page starts the full dashboard", async (t) => {
+  const { mirror } = await mirrorOf(t);
+  const { started, classes } = openPage({ mirror });
+  await until(() => started.length, "the dashboard to start");
+  assert.deepEqual(started, ["dashboard"]);
+  assert.equal(classes.has("summary"), false);
+});
+
+test("embedded with view summary, the page shows one line per run and tells the host", async (t) => {
+  const { mirror } = await mirrorOf(t);
+  const heard = [];
+  const embed = { input: () => ({ view: "summary" }), emit: (message) => heard.push(message), fit: () => {} };
+  const { summary, started, classes } = openPage({ mirror, embed });
+  await until(() => heard.length, "the summary");
+  assert.equal(classes.has("summary"), true);
+  assert.deepEqual(started, [], "the full dashboard never starts in a summary");
+  const [run] = heard[0].runs;
+  assert.deepEqual([run.epic, run.title, run.state, run.done, run.total], ["40", "Stars", "live", 1, 2]);
+  assert.match(summary.innerHTML, /#40 Stars/);
+  assert.match(summary.innerHTML, /1 of 2 tickets done/);
+});
+
+test("a summary escapes what the run reports", async (t) => {
+  const { mirror } = await mirrorOf(t, { ...runningEpic, dag: { ...runningEpic.dag, epic: { id: "40", title: "<img src=x>" } } });
+  const heard = [];
+  const embed = { input: () => ({ view: "summary" }), emit: (message) => heard.push(message) };
+  const { summary } = openPage({ mirror, embed });
+  await until(() => heard.length, "the summary");
+  assert.doesNotMatch(summary.innerHTML, /<img/);
 });
