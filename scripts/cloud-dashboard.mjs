@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { MIRROR_FOLDER } from "./dashboard-mirror.mjs";
+import { isMainModule } from "./lib.mjs";
 
 const asset = (name) => readFileSync(new URL(name, import.meta.url), "utf8");
 const HUB_ONLY_LINK = /\s*<a class="group-label" href="\/usage\.html">.*<\/a>/;
@@ -22,7 +22,7 @@ export const cloudDashboard = () => {
   return swap(html, "<script>", `<script>\n${asset("./cloud-dashboard.page.js").replace("__FOLDER__", MIRROR_FOLDER)}</script>\n\n    <script>`);
 };
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMainModule(import.meta.url)) {
   const out = process.argv.find((arg) => arg.startsWith("--page="))?.slice("--page=".length);
   if (!out) throw new Error("usage: cloud-dashboard.mjs --page=<file.html>");
   writeFileSync(resolve(out), cloudDashboard());
