@@ -120,8 +120,13 @@ test("a shared folder that blocks does not keep the dashboard alive after its ru
   const saved = process.env.AFK_DASHBOARD_MIRROR;
   process.env.AFK_DASHBOARD_MIRROR = join(root, "shared");
   t.after(() => { if (saved === undefined) delete process.env.AFK_DASHBOARD_MIRROR; else process.env.AFK_DASHBOARD_MIRROR = saved; });
-  const dashboard = await startDashboard({ root, port: await freePort(), logPath: join(root, "log") });
+  const options = { root, port: await freePort(), logPath: join(root, "log") };
+  const dashboard = await startDashboard(options);
   dashboard.stop();
+  await new Promise((done) => setTimeout(done, 100));
+  const next = await startDashboard(options);
+  t.after(() => process.kill(next.pid, "SIGKILL"));
+  assert.equal(next.reused, false, "a run started during the last copy gets a dashboard of its own");
   const gone = () => { try { process.kill(dashboard.pid, 0); return false; } catch { return true; } };
   for (let i = 0; i < 80 && !gone(); i += 1) await new Promise((done) => setTimeout(done, 100));
   assert.ok(gone());

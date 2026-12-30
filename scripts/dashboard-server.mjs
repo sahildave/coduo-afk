@@ -584,6 +584,7 @@ const mirrorRun = () => {
   if (!dir) return;
   const mirror = startMirror({ dir, readRun: mirroredRun, readLogs: mirroredLogs });
   process.once("SIGTERM", () => {
+    server.close();
     setTimeout(() => process.kill(process.pid, "SIGKILL"), LAST_COPY_MS);
     mirror.finish().finally(() => process.exit(0));
   });
