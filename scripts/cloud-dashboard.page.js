@@ -62,7 +62,8 @@
   const readLogs = (path) => cached(`${path}:logs`, LOGS_TTL_MS, () => readJson(path.replace(/\.json$/, ".logs.json")));
 
   const ageOf = (run) => Date.now() - Date.parse(run.at);
-  const isLive = (run) => !run.final && ageOf(run) < LOST_AFTER_MS;
+  const reporting = (run) => !run.final && ageOf(run) < LOST_AFTER_MS;
+  const isLive = (run) => reporting(run) && run.state.runtime?.orchestrator?.alive === true;
   const portOf = (path) => {
     if (!ports.has(path)) ports.set(path, FIRST_PORT + ports.size);
     return ports.get(path);
@@ -88,6 +89,7 @@
   const ageText = (ms) => (ms < 60_000 ? `${Math.max(0, Math.round(ms / 1000))} seconds` : ms < 5_400_000 ? `${Math.round(ms / 60_000)} minutes` : `${Math.round(ms / 3_600_000)} hours`);
   const announce = (run) => {
     if (isLive(run)) say(`Live from the cloud. Reported ${ageText(ageOf(run))} ago.`, "live");
+    else if (reporting(run)) say(`The runner is not running. Its dashboard reported ${ageText(ageOf(run))} ago.`);
     else if (run.final) say(`This run stopped on ${clock(run.at)}. This is how it ended.`);
     else say(`Nothing heard since ${clock(run.at)}, ${ageText(ageOf(run))} ago. The cloud machine has paused or stopped. This is the last thing it reported.`, "lost");
   };
@@ -104,6 +106,7 @@
         orchestrator: { ...runtime.orchestrator, alive: false },
         liveWorkers: 0,
         activeIntegrator: null,
+        worktrees: (runtime.worktrees ?? []).map((one) => (one.state === "running" ? { ...one, state: "stale" } : one)),
         staleTasks: tasks.filter((task) => task.status === "stale").map((task) => task.id),
       },
     };
@@ -130,7 +133,7 @@
       const home = await pathFor(null);
       return (await allRuns()).map(({ path, run }) => ({
         ...run.health,
-        status: isLive(run) ? run.health.status : "idle",
+        status: reporting(run) ? run.health.status : "idle",
         root: "",
         port: portOf(path),
         self: path === home,

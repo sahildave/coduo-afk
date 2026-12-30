@@ -845,13 +845,15 @@ Answers the request and returns true when it is one of the machine views.
 `insights` (trailing 30 days, plus last week's Claude Code share) is the
 same whichever period is asked for.
 
-### `scripts/dashboard-mirror.mjs`: `writeFileSync(`${base}.json`, JSON.stringify({ v: 1, at, final, ...run }));`
+### `scripts/dashboard-mirror.mjs`: `await writeFile(`${base}.json`, JSON.stringify({ v: 1, at, final, ...run }));`
 
 A cloud machine takes no inbound connection, and a claude.ai page may not fetch
 other hosts. The one place both reach without a model is the claude.ai
 project's shared folder. The file is written every tick even when nothing
 changed, because its time is the page's only sign that the machine is alive. A
-failed write is one line in the log and never stops the dashboard.
+failed write is one line in the log and never stops the dashboard. Writes are
+asynchronous and the last one has four seconds, because a shared folder that
+blocks must not keep the dashboard, or the runner that stops it, alive.
 
 ### `scripts/cloud-dashboard.page.js`: `window.fetch = async (address) => {`
 

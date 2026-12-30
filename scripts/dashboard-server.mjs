@@ -578,11 +578,15 @@ const mirroredLogs = async ({ state, agents }) => {
   return { tasks, agents: Object.fromEntries(agents.map(({ key }) => [key, okBody(roleLog(key))])) };
 };
 
+const LAST_COPY_MS = 4_000;
 const mirrorRun = () => {
   const dir = mirrorDirFor();
   if (!dir) return;
   const mirror = startMirror({ dir, readRun: mirroredRun, readLogs: mirroredLogs });
-  process.once("SIGTERM", () => mirror.finish().finally(() => process.exit(0)));
+  process.once("SIGTERM", () => {
+    setTimeout(() => process.kill(process.pid, "SIGKILL"), LAST_COPY_MS);
+    mirror.finish().finally(() => process.exit(0));
+  });
 };
 
 const server = createServer(handler);

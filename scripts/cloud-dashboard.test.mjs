@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import { cloudDashboard } from "./cloud-dashboard.mjs";
 import { mirrorDirFor } from "./dashboard-mirror.mjs";
+import { startDashboard } from "./dashboard-process.mjs";
 import { freePort } from "./free-port.mjs";
 
 const until = async (read, what) => {
@@ -28,13 +29,13 @@ const runningEpic = {
   tasks: { 41: { lifecycle: "passed" }, 42: { lifecycle: "running" } },
 };
 
-const mirrorOf = async (t) => {
+const mirrorOf = async (t, state = runningEpic) => {
   const root = mkdtempSync(join(tmpdir(), "afk-mirrored-"));
   const mirror = join(root, "shared", "afk-dashboard");
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const attempt = join(root, ".afk", "runs", "42", "builder-1");
   mkdirSync(attempt, { recursive: true });
-  writeFileSync(join(root, ".afk", "state.json"), JSON.stringify(runningEpic));
+  writeFileSync(join(root, ".afk", "state.json"), JSON.stringify(state));
   writeFileSync(join(attempt, "agent-output.log"), "red check: stars\n");
   const server = spawn(process.execPath, [fileURLToPath(new URL("./dashboard-server.mjs", import.meta.url))], {
     cwd: root, stdio: "ignore", env: { ...process.env, PORT: String(await freePort()), AFK_DASHBOARD_MIRROR: mirror },
@@ -88,6 +89,42 @@ test("a machine that went quiet is never shown as running", async (t) => {
   assert.equal(state.runtime.orchestrator.alive, false);
   assert.equal(state.tasks[1].status, "stale");
   assert.match(note.textContent, /^Nothing heard since/);
+});
+
+test("a dead runner whose dashboard lives on is not called live", async (t) => {
+  const { mirror } = await mirrorOf(t, { ...runningEpic, orchestratorPid: null, activeWorkers: {} });
+  const { ask, note } = openPage({ mirror });
+  await ask("/state");
+  assert.match(note.textContent, /^The runner is not running/);
+});
+
+test("a lane worktree of a quiet machine is stale, not running", async (t) => {
+  const { mirror, read } = await mirrorOf(t);
+  const run = read(".json");
+  run.state.runtime.worktrees = [{ name: "lane", taskId: "42", state: "running" }];
+  run.final = true;
+  const copy = mkdtempSync(join(tmpdir(), "afk-mirror-copy-"));
+  t.after(() => rmSync(copy, { recursive: true, force: true }));
+  writeFileSync(join(copy, "run.json"), JSON.stringify(run));
+  const state = await openPage({ mirror: copy }).ask("/state");
+  assert.equal(state.runtime.worktrees[0].state, "stale");
+});
+
+test("a shared folder that blocks does not keep the dashboard alive after its runner stops it", { timeout: 20_000 }, async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "afk-blocked-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, ".afk"));
+  mkdirSync(join(root, "shared"));
+  writeFileSync(join(root, ".afk", "state.json"), JSON.stringify(runningEpic));
+  assert.equal(spawnSync("mkfifo", [join(root, "shared", `${basename(root)}-40.json`)]).status, 0);
+  const saved = process.env.AFK_DASHBOARD_MIRROR;
+  process.env.AFK_DASHBOARD_MIRROR = join(root, "shared");
+  t.after(() => { if (saved === undefined) delete process.env.AFK_DASHBOARD_MIRROR; else process.env.AFK_DASHBOARD_MIRROR = saved; });
+  const dashboard = await startDashboard({ root, port: await freePort(), logPath: join(root, "log") });
+  dashboard.stop();
+  const gone = () => { try { process.kill(dashboard.pid, 0); return false; } catch { return true; } };
+  for (let i = 0; i < 80 && !gone(); i += 1) await new Promise((done) => setTimeout(done, 100));
+  assert.ok(gone());
 });
 
 test("only a cloud run copies its dashboard, unless a folder is named or it is turned off", () => {

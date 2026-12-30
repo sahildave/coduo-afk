@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 export const MIRROR_FOLDER = "afk-dashboard";
@@ -16,19 +17,19 @@ export const mirrorName = ({ project, epic }) =>
 
 export const startMirror = ({ dir, readRun, readLogs, now = Date.now, every = MIRROR_EVERY_MS, warn = console.error }) => {
   let logsAt = 0;
-  let busy = false;
+  let writing = null;
   let lastWarning = null;
   const write = async ({ final = false } = {}) => {
     try {
       const run = await readRun();
       if (!run) return;
-      mkdirSync(dir, { recursive: true });
+      await mkdir(dir, { recursive: true });
       const at = new Date(now()).toISOString();
       const base = join(dir, mirrorName(run.health));
-      writeFileSync(`${base}.json`, JSON.stringify({ v: 1, at, final, ...run }));
+      await writeFile(`${base}.json`, JSON.stringify({ v: 1, at, final, ...run }));
       if (final || now() - logsAt >= LOGS_EVERY_MS) {
         logsAt = now();
-        writeFileSync(`${base}.logs.json`, JSON.stringify({ v: 1, at, ...(await readLogs(run)) }));
+        await writeFile(`${base}.logs.json`, JSON.stringify({ v: 1, at, ...(await readLogs(run)) }));
       }
       lastWarning = null;
     } catch (error) {
@@ -36,16 +37,15 @@ export const startMirror = ({ dir, readRun, readLogs, now = Date.now, every = MI
       lastWarning = error.message;
     }
   };
-  const tick = async () => {
-    if (busy) return;
-    busy = true;
-    try { await write(); } finally { busy = false; }
+  const tick = () => {
+    writing ??= write().finally(() => { writing = null; });
   };
   const timer = setInterval(tick, every);
   tick();
   return {
     finish: async () => {
       clearInterval(timer);
+      await writing;
       await write({ final: true });
     },
   };

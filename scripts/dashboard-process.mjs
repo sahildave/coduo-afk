@@ -194,11 +194,13 @@ export const startDashboard = async ({
         reused: false,
         recovered: false,
         stop: () => {
+          child.unref();
           if (child.exitCode === null) child.kill("SIGTERM");
         },
       };
 
     const exitCode = child.exitCode;
+    child.unref();
     try {
       child.kill("SIGTERM");
     } catch {}
