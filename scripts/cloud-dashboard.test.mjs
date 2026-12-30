@@ -52,13 +52,14 @@ const openPage = ({ mirror, now = Date.now(), beforeRead = () => {} }) => {
   const note = { textContent: "", className: "" };
   const files = {
     list: async () => ({ entries: readdirSync(mirror).map((name) => ({ path: `afk-dashboard/${name}`, isDirectory: false })) }),
-    read: async (path) => { beforeRead(basename(path)); return { bytes: readFileSync(join(mirror, basename(path))) }; },
+    read: async (path) => { await beforeRead(basename(path)); return { bytes: readFileSync(join(mirror, basename(path))) }; },
   };
   const window = { claude: { use: async () => files } };
-  class Clock extends Date { static now() { return now; } }
-  vm.runInNewContext(shim, { window, document: { getElementById: () => note }, URL, TextDecoder, setTimeout: (done) => setTimeout(done, 1).unref(), Date: Clock, Promise, Map, JSON, Math });
+  let time = now;
+  class Clock extends Date { static now() { return time; } }
+  vm.runInNewContext(shim, { window, document: { getElementById: () => note }, URL, TextDecoder, setTimeout: (done, ms) => setTimeout(done, ms === 15_000 ? 5_000 : 1).unref(), Date: Clock, Promise, Map, JSON, Math });
   const ask = async (path) => (await window.fetch(`https://page.example${path}`)).json();
-  return { ask, note };
+  return { ask, note, later: (ms) => { time += ms; } };
 };
 
 test("a run's dashboard copies itself to the shared folder, and the page shows the same graph and logs", async (t) => {
@@ -112,6 +113,18 @@ test("a running epic whose file is busy is waited for, never replaced by an old 
   assert.match(note.textContent, /Trying again/);
   await ask("/state");
   assert.match(note.textContent, /^Live from the cloud/);
+});
+
+test("a read that hangs does not keep a quiet run looking live", async (t) => {
+  const { mirror } = await mirrorOf(t);
+  let hang = false;
+  const { ask, note, later } = openPage({ mirror, beforeRead: () => (hang ? new Promise(() => {}) : null) });
+  await ask("/state");
+  assert.match(note.textContent, /^Live from the cloud/);
+  hang = true;
+  later(4 * 60_000);
+  await Promise.race([ask("/state"), new Promise((done) => setTimeout(done, 300))]);
+  assert.match(note.textContent, /^Nothing heard since/);
 });
 
 test("a lane worktree of a quiet machine is stale, not running", async (t) => {

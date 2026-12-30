@@ -30,7 +30,7 @@
 
   const cached = async (key, ttl, load) => {
     const hit = cache.get(key);
-    if (hit?.loading) return hit.loading;
+    if (hit?.loading) return hit.value ?? hit.loading;
     if (hit && Date.now() - hit.at < (typeof ttl === "function" ? ttl(hit.value) : ttl)) return hit.value;
     const loading = load().then(
       (value) => { cache.set(key, { at: Date.now(), value }); return value; },
@@ -41,7 +41,9 @@
       },
     );
     cache.set(key, { ...hit, loading });
-    return loading;
+    if (hit?.value === undefined) return loading;
+    loading.catch(() => {});
+    return hit.value;
   };
 
   const wait = (ms) => new Promise((done) => setTimeout(done, ms));
