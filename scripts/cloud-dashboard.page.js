@@ -2,7 +2,9 @@
   const FOLDER = "__FOLDER__";
   const LOST_AFTER_MS = 3 * 60_000;
   const RUN_TTL_MS = 10_000;
-  const FINISHED_TTL_MS = 5 * 60_000;
+  const QUIET_TTL_MS = 60_000;
+  const READ_TIMEOUT_MS = 15_000;
+  const READ_TRIES = 3;
   const LOGS_TTL_MS = 20_000;
   const LIST_TTL_MS = 30_000;
   const RUNS_SHOWN = 6;
@@ -42,23 +44,39 @@
     return loading;
   };
 
-  const readJson = async (path) => {
-    const files = await connect;
-    const { bytes } = await files.read(path);
-    return JSON.parse(new TextDecoder().decode(bytes));
+  const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+  const inTime = (call) => Promise.race([call, wait(READ_TIMEOUT_MS).then(() => { throw { code: "unavailable" }; })]);
+  const passing = (error) => ["changed", "rate_limited"].includes(error?.code) || error?.name === "SyntaxError";
+  let queue = Promise.resolve();
+  const inTurn = (work) => {
+    const turn = queue.then(work);
+    queue = turn.catch(() => {});
+    return turn;
   };
-  const runPaths = () => cached("list", LIST_TTL_MS, async () => {
+  const readJson = (path) => inTurn(async () => {
+    const files = await connect;
+    for (let tried = 1; ; tried += 1) {
+      try {
+        const { bytes } = await inTime(files.read(path));
+        return JSON.parse(new TextDecoder().decode(bytes));
+      } catch (error) {
+        if (tried === READ_TRIES || !passing(error)) throw error;
+        await wait(error.retryAfterMs ?? 1_000);
+      }
+    }
+  });
+  const runPaths = () => cached("list", LIST_TTL_MS, () => inTurn(async () => {
     const files = await connect;
     const paths = [];
     let cursor;
     do {
-      const page = await files.list({ path: FOLDER, ...(cursor ? { cursor } : {}) });
+      const page = await inTime(files.list({ path: FOLDER, ...(cursor ? { cursor } : {}) }));
       paths.push(...page.entries.filter((entry) => !entry.isDirectory && /\.json$/.test(entry.path) && !/\.logs\.json$/.test(entry.path)).map((entry) => entry.path));
       cursor = page.cursor;
     } while (cursor);
     return paths;
-  });
-  const readRun = (path) => cached(path, (run) => (run.final ? FINISHED_TTL_MS : RUN_TTL_MS), () => readJson(path));
+  }));
+  const readRun = (path) => cached(path, (run) => (reporting(run) ? RUN_TTL_MS : QUIET_TTL_MS), () => readJson(path));
   const readLogs = (path) => cached(`${path}:logs`, LOGS_TTL_MS, () => readJson(path.replace(/\.json$/, ".logs.json")));
 
   const ageOf = (run) => Date.now() - Date.parse(run.at);
@@ -72,7 +90,9 @@
   const allRuns = async () => {
     const settled = await Promise.allSettled((await runPaths()).map(async (path) => ({ path, run: await readRun(path) })));
     const runs = settled.filter((one) => one.status === "fulfilled").map((one) => one.value);
-    if (!runs.length) throw settled[0]?.reason ?? { code: "not_found" };
+    const unread = settled.find((one) => one.status === "rejected")?.reason;
+    if (unread && !shown && !runs.some(({ run }) => isLive(run))) throw unread;
+    if (!runs.length) throw unread ?? { code: "not_found" };
     return runs.sort((a, b) => isLive(b.run) - isLive(a.run) || b.run.at.localeCompare(a.run.at)).slice(0, RUNS_SHOWN);
   };
 

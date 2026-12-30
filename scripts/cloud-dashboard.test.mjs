@@ -47,16 +47,16 @@ const mirrorOf = async (t, state = runningEpic) => {
   return { server, mirror, read };
 };
 
-const openPage = ({ mirror, now = Date.now() }) => {
+const openPage = ({ mirror, now = Date.now(), beforeRead = () => {} }) => {
   const [, shim] = cloudDashboard().match(/<script>\n([\s\S]*?)<\/script>/);
   const note = { textContent: "", className: "" };
   const files = {
     list: async () => ({ entries: readdirSync(mirror).map((name) => ({ path: `afk-dashboard/${name}`, isDirectory: false })) }),
-    read: async (path) => ({ bytes: readFileSync(join(mirror, basename(path))) }),
+    read: async (path) => { beforeRead(basename(path)); return { bytes: readFileSync(join(mirror, basename(path))) }; },
   };
   const window = { claude: { use: async () => files } };
   class Clock extends Date { static now() { return now; } }
-  vm.runInNewContext(shim, { window, document: { getElementById: () => note }, URL, TextDecoder, Date: Clock, Promise, Map, JSON, Math });
+  vm.runInNewContext(shim, { window, document: { getElementById: () => note }, URL, TextDecoder, setTimeout: (done) => setTimeout(done, 1).unref(), Date: Clock, Promise, Map, JSON, Math });
   const ask = async (path) => (await window.fetch(`https://page.example${path}`)).json();
   return { ask, note };
 };
@@ -96,6 +96,22 @@ test("a dead runner whose dashboard lives on is not called live", async (t) => {
   const { ask, note } = openPage({ mirror });
   await ask("/state");
   assert.match(note.textContent, /^The runner is not running/);
+});
+
+test("a running epic whose file is busy is waited for, never replaced by an old run", async (t) => {
+  const { mirror, read } = await mirrorOf(t);
+  writeFileSync(join(mirror, "a-old-7.json"), JSON.stringify({ ...read(".json"), at: new Date(Date.now() - 3_600_000).toISOString() }));
+  let busy = 5;
+  const beforeRead = (name) => {
+    if (name === "a-old-7.json" || busy-- <= 0) return;
+    throw Object.assign(new Error("busy"), { code: "rate_limited" });
+  };
+  const { ask, note } = openPage({ mirror, beforeRead });
+  const first = await Promise.race([ask("/state"), new Promise((done) => setTimeout(done, 300, "waiting"))]);
+  assert.equal(first, "waiting");
+  assert.match(note.textContent, /Trying again/);
+  await ask("/state");
+  assert.match(note.textContent, /^Live from the cloud/);
 });
 
 test("a lane worktree of a quiet machine is stale, not running", async (t) => {
@@ -139,4 +155,5 @@ test("only a cloud run copies its dashboard, unless a folder is named or it is t
   assert.equal(mirrorDirFor({ CLAUDE_CODE_REMOTE: "true" }, mounted), "/mnt/project-files/afk-dashboard");
   assert.equal(mirrorDirFor({ CLAUDE_CODE_REMOTE: "true", AFK_DASHBOARD_MIRROR: "" }, mounted), null);
   assert.equal(mirrorDirFor({ AFK_DASHBOARD_MIRROR: "/x" }, mounted), "/x");
+  assert.equal(mirrorDirFor({ CLAUDE_CODE_REMOTE: "true", NODE_TEST_CONTEXT: "child-v8" }, mounted), null);
 });

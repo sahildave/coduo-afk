@@ -9,6 +9,7 @@ const CLOUD_PROJECT_FILES = "/mnt/project-files";
 
 export const mirrorDirFor = (env = process.env, exists = existsSync) => {
   if (env.AFK_DASHBOARD_MIRROR !== undefined) return env.AFK_DASHBOARD_MIRROR || null;
+  if (env.NODE_TEST_CONTEXT) return null;
   return env.CLAUDE_CODE_REMOTE && exists(CLOUD_PROJECT_FILES) ? join(CLOUD_PROJECT_FILES, MIRROR_FOLDER) : null;
 };
 
